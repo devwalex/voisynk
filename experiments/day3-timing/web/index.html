@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Voisynk Timing Experiment</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 720px;
+        margin: 2rem auto;
+        padding: 0 1rem;
+        line-height: 1.6;
+      }
+      .controls {
+        display: flex;
+        gap: 0.5rem;
+        margin-bottom: 1.5rem;
+      }
+      #text {
+        font-size: 1.5rem;
+        white-space: pre-wrap;
+      }
+      #text span {
+        border-radius: 4px;
+        transition: background-color 60ms linear;
+      }
+      #text span.active {
+        background: #ffe066;
+      }
+      #error {
+        color: #c92a2a;
+      }
+      #unmapped {
+        font-family: ui-monospace, monospace;
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Voisynk Day 3: Timing Experiment</h1>
+
+    <div class="controls">
+      <select id="sample" aria-label="Sample">
+        <option value="hello">hello</option>
+        <option value="messy">messy</option>
+      </select>
+      <button id="play">Play</button>
+      <button id="stop">Stop</button>
+      <select id="speed" aria-label="Speed">
+        <option value="0.75">0.75×</option>
+        <option value="1" selected>1×</option>
+        <option value="1.5">1.5×</option>
+      </select>
+    </div>
+
+    <p id="error" hidden></p>
+    <p id="text"></p>
+
+    <h2>Unmapped words</h2>
+    <ul id="unmapped"></ul>
+
+    <audio id="audio" preload="auto"></audio>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
