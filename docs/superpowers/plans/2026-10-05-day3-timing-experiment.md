@@ -12,7 +12,6 @@
 
 **Conventions:**
 - All paths below are relative to the repo root `/Users/usmansalami/projects/voisynk`. The experiment lives in `experiments/day3-timing/`.
-- Every commit message ends with the trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. The commit commands below pass it as a second `-m`.
 - `out/`, `node_modules/` and `.venv/` are already in the root `.gitignore`.
 
 ---
@@ -143,7 +142,7 @@ Expected: `tsc` prints nothing and exits 0, and Vitest prints `No test files fou
 
 ```bash
 git add experiments/day3-timing/web/package.json experiments/day3-timing/web/package-lock.json experiments/day3-timing/web/tsconfig.json experiments/day3-timing/web/vite.config.ts experiments/day3-timing/web/src/types.ts
-git commit -m "chore(day3): scaffold Vite + TS web project with SpeechResult types" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git commit -m "chore(day3): scaffold Vite + TS web project with SpeechResult types"
 ```
 
 ---
@@ -244,7 +243,7 @@ Expected: PASS, 6 tests.
 
 ```bash
 git add experiments/day3-timing/web/src/lookup.ts experiments/day3-timing/web/src/lookup.test.ts
-git commit -m "feat(day3): add wordAt time-to-word lookup" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git commit -m "feat(day3): add wordAt time-to-word lookup"
 ```
 
 ---
@@ -414,7 +413,7 @@ Expected: no output, exit code 0.
 
 ```bash
 git add experiments/day3-timing/web/src/align.ts experiments/day3-timing/web/src/align.test.ts
-git commit -m "feat(day3): add mapWords to place timed words onto source text" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git commit -m "feat(day3): add mapWords to place timed words onto source text"
 ```
 
 ---
@@ -599,7 +598,7 @@ This is the spec's "assumption to verify early". Keep the output for FINDINGS.md
 
 ```bash
 git add experiments/day3-timing/inputs experiments/day3-timing/speech/pyproject.toml experiments/day3-timing/speech/.python-version experiments/day3-timing/speech/uv.lock experiments/day3-timing/speech/generate.py
-git commit -m "feat(day3): add Kokoro speech + word timing generator" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git commit -m "feat(day3): add Kokoro speech + word timing generator"
 ```
 
 ---
@@ -832,7 +831,7 @@ Expected: `200` and `200`.
 
 ```bash
 git add experiments/day3-timing/web/index.html experiments/day3-timing/web/src/main.ts
-git commit -m "feat(day3): add playback page with live word highlighting" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git commit -m "feat(day3): add playback page with live word highlighting"
 ```
 
 ---
@@ -901,5 +900,5 @@ Voice: af_heart
 
 ```bash
 git add experiments/day3-timing/FINDINGS.md
-git commit -m "docs(day3): record timing experiment findings" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git commit -m "docs(day3): record timing experiment findings"
 ```
