@@ -1,0 +1,822 @@
+# Voisynk Day 3: Technical Decisions
+
+## Goal
+
+Turn the architecture from Day 2 into concrete technical decisions.
+
+The goal is not to build the application yet.
+
+The goal is to answer:
+
+* What language should the Core use?
+* How will speech generation work?
+* How will word timing work?
+* How will the Core communicate with speech engines?
+* How will audio playback work?
+* What should the MVP stack look like?
+* What is the smallest experiment that proves the architecture works?
+
+---
+
+# 1. Runtime and Language
+
+Voisynk will use **TypeScript for the Core** and **Python for TTS/AI components**.
+
+```text
+TypeScript
+    ↓
+Voisynk Core
+    ↓
+Speech Interface
+    ↓
+Python TTS / AI
+```
+
+## Why TypeScript for the Core?
+
+The Core is primarily responsible for:
+
+* text processing
+* reading state
+* playback state
+* timing coordination
+* speech engine orchestration
+* events
+* application logic
+
+It does not need heavy numerical or machine-learning computation.
+
+TypeScript is also a language I already know well.
+
+Therefore, using TypeScript allows me to move faster while keeping the Core strongly typed.
+
+## Why Python for TTS?
+
+Most modern open-source TTS and AI models have strong Python support.
+
+Python is therefore a better boundary for:
+
+* TTS models
+* speech processing
+* audio processing
+* alignment models
+* future AI functionality
+
+This gives Voisynk a clear separation:
+
+```text
+Application Logic
+      ↓
+TypeScript
+      ↓
+Speech Boundary
+      ↓
+AI / TTS
+      ↓
+Python
+```
+
+---
+
+# 2. The Core Must Not Depend on a Specific TTS Model
+
+Voisynk should not directly depend on:
+
+```text
+Qwen3-TTS
+```
+
+or:
+
+```text
+Piper
+```
+
+or:
+
+```text
+Kokoro
+```
+
+Instead:
+
+```text
+Voisynk Core
+      ↓
+Speech Engine Interface
+      ↓
+┌───────────────┬───────────────┬───────────────┐
+│               │               │
+Piper         Kokoro        Qwen3-TTS
+```
+
+The Core only knows that a Speech Engine can turn text into speech.
+
+It should not care which model is doing the work.
+
+This gives us **Speech Engine Replaceability**.
+
+For example:
+
+```text
+Core → Piper
+```
+
+can later become:
+
+```text
+Core → Qwen3-TTS
+```
+
+without changing the Core's reading logic.
+
+---
+
+# 3. Local-First Architecture
+
+The MVP should work completely locally.
+
+There should be no requirement for:
+
+* cloud APIs
+* accounts
+* authentication
+* internet access
+* remote servers
+* uploading text
+
+The basic flow is:
+
+```text
+Voisynk
+   ↓
+Local Speech Engine
+   ↓
+Local TTS Model
+   ↓
+Audio
+```
+
+This supports the project's principles:
+
+* Offline first
+* Privacy first
+* Free
+* Open source
+
+---
+
+# 4. TTS Engine Decision
+
+Possible initial TTS candidates include:
+
+* Piper
+* Kokoro
+* Qwen3-TTS
+
+The decision should not be based only on voice quality.
+
+Voisynk has an additional requirement:
+
+> We need reliable word-level timing.
+
+The important question is therefore:
+
+```text
+Can the engine produce:
+
+Text → Audio + Word Timings
+```
+
+rather than only:
+
+```text
+Text → Audio
+```
+
+A TTS engine with excellent voice quality but poor timing support may require an additional alignment step.
+
+Therefore, we should benchmark the candidates before committing to one.
+
+---
+
+# 5. Word Timing Is a Core Requirement
+
+Voisynk is not simply:
+
+```text
+Text → Audio
+```
+
+It is:
+
+```text
+Text → Audio + Word Timing
+```
+
+The timing allows Voisynk to know which word is currently being spoken.
+
+For example:
+
+```text
+Text:
+
+Hello, welcome to Voisynk.
+```
+
+Could produce:
+
+```text
+Word              Start       End
+-------------------------------------
+Hello             0.00s       0.42s
+welcome           0.50s       0.91s
+to                0.95s       1.08s
+Voisynk           1.12s       1.75s
+```
+
+During playback:
+
+```text
+Current audio time = 0.63s
+```
+
+Voisynk can determine:
+
+```text
+Current word = "welcome"
+```
+
+The UI can then highlight:
+
+```text
+Hello, [welcome] to Voisynk.
+```
+
+---
+
+# 6. TTS Does Not Always Provide Timing
+
+Some TTS systems can produce:
+
+```text
+Text
+  ↓
+Audio
+```
+
+but not:
+
+```text
+Text
+  ↓
+Audio + Word Timings
+```
+
+This creates an important architectural problem.
+
+Voisynk therefore needs to separate:
+
+**Speech generation**
+
+from:
+
+**Speech alignment**
+
+---
+
+# 7. Alignment Engine
+
+The architecture becomes:
+
+```text
+                 Text
+                   ↓
+                TTS Engine
+                   ↓
+                 Audio
+                   ↓
+              Alignment
+                   ↓
+             Word Timings
+```
+
+If the TTS engine already provides timing:
+
+```text
+Text
+ ↓
+TTS
+ ↓
+Audio + Word Timings
+```
+
+No additional alignment is required.
+
+If it does not:
+
+```text
+Text
+ ↓
+TTS
+ ↓
+Audio
+ ↓
+Aligner
+ ↓
+Word Timings
+```
+
+The Core should not care where the timing came from.
+
+It only needs the final result:
+
+```text
+SpeechResult
+
+    ├── audio
+    │
+    └── wordTimings
+```
+
+This gives us **Timing Independence**.
+
+---
+
+# 8. SpeechResult
+
+Conceptually, the Core should receive something like:
+
+```text
+SpeechResult {
+    audio,
+    words: [
+        {
+            text,
+            start,
+            end
+        }
+    ]
+}
+```
+
+For example:
+
+```text
+SpeechResult {
+    audio: "speech.wav",
+
+    words: [
+        {
+            text: "Hello",
+            start: 0.00,
+            end: 0.42
+        },
+        {
+            text: "welcome",
+            start: 0.50,
+            end: 0.91
+        },
+        {
+            text: "to",
+            start: 0.95,
+            end: 1.08
+        },
+        {
+            text: "Voisynk",
+            start: 1.12,
+            end: 1.75
+        }
+    ]
+}
+```
+
+The Core does not need to know whether these timings came from:
+
+* the TTS engine
+* an alignment model
+* another timing algorithm
+
+---
+
+# 9. Audio
+
+For the MVP, audio does not need to be complicated.
+
+We can start with:
+
+```text
+WAV / PCM
+```
+
+There is no need to immediately optimize for:
+
+* streaming
+* compression
+* advanced codecs
+* remote audio delivery
+* audio caching infrastructure
+
+The first goal is simply:
+
+```text
+Generate audio
+→
+Play audio
+→
+Track playback time
+```
+
+Optimization can come later.
+
+---
+
+# 10. Reading State
+
+Voisynk needs a central reading state.
+
+Conceptually:
+
+```text
+ReaderState {
+    document,
+    currentWord,
+    currentSentence,
+    currentTime,
+    isPlaying,
+    speed
+}
+```
+
+The Core should control this state.
+
+The UI should display it.
+
+For example:
+
+```text
+Core
+
+currentWord = 15
+currentTime = 8.42
+isPlaying = true
+speed = 1.0
+```
+
+The UI simply reflects that state.
+
+---
+
+# 11. Playback Controls
+
+The Core should expose simple reading operations:
+
+```text
+play()
+pause()
+resume()
+stop()
+
+setSpeed()
+```
+
+The UI should not implement its own playback logic.
+
+Instead:
+
+```text
+UI
+ ↓
+Core.play()
+```
+
+and:
+
+```text
+Core
+ ↓
+Playback
+ ↓
+State changes
+ ↓
+UI
+```
+
+---
+
+# 12. Events
+
+The Core can communicate important changes to the UI through events.
+
+Examples:
+
+```text
+wordChanged
+playbackStarted
+playbackPaused
+playbackStopped
+```
+
+For example:
+
+```text
+Audio time:
+0.20s → word 1
+
+0.50s → word 2
+
+0.95s → word 3
+```
+
+The Core emits:
+
+```text
+wordChanged(1)
+wordChanged(2)
+wordChanged(3)
+```
+
+The UI then highlights the corresponding word.
+
+---
+
+# 13. Desktop Application
+
+For the first real desktop UI, the proposed stack is:
+
+```text
+React
+   +
+Tauri
+   +
+TypeScript
+```
+
+However, the Core must not depend on Tauri.
+
+The architecture should remain:
+
+```text
+             Voisynk Core
+                  ↑
+                  │
+              Interface
+                  │
+                Tauri
+                  │
+                React
+```
+
+This is important because Voisynk eventually needs multiple interfaces:
+
+```text
+Desktop
+Browser
+Terminal
+Mobile
+```
+
+The Core should remain reusable.
+
+---
+
+# 14. Proposed MVP Stack
+
+| Layer                  | Technology                 |
+| ---------------------- | -------------------------- |
+| UI                     | React                      |
+| Desktop Shell          | Tauri                      |
+| Core                   | TypeScript                 |
+| TTS / AI               | Python                     |
+| Speech Boundary        | Local process/API boundary |
+| Initial TTS Candidates | Piper / Kokoro             |
+| Future Advanced TTS    | Qwen3-TTS                  |
+| Audio                  | WAV / PCM                  |
+| Storage                | None initially             |
+| Database               | None                       |
+| Cloud                  | None                       |
+| Authentication         | None                       |
+| Backend Server         | None                       |
+
+---
+
+# 15. Do Not Build a Node Backend Yet
+
+Because I am a backend engineer, it may be tempting to create:
+
+```text
+React
+   ↓
+Node.js API
+   ↓
+Python API
+   ↓
+TTS
+```
+
+But the MVP does not need this.
+
+Everything can initially run locally:
+
+```text
+Tauri / React
+       ↓
+Voisynk Core
+       ↓
+Local Speech Engine
+       ↓
+Local TTS
+```
+
+A separate local service/process boundary should only be introduced when it provides a real benefit.
+
+The architecture should not become complicated just because I know backend development.
+
+---
+
+# 16. The Three Core Architectural Principles
+
+After Day 3, Voisynk has three important principles.
+
+## 1. Source Independence
+
+Anything that can produce text should eventually be able to feed the Core.
+
+```text
+PDF
+Web
+Clipboard
+OCR
+Terminal
+Text
+   ↓
+Text
+   ↓
+Voisynk Core
+```
+
+The Core does not care where the text came from.
+
+---
+
+## 2. Speech Engine Replaceability
+
+The Core depends on a speech capability rather than a specific TTS model.
+
+```text
+Core
+ ↓
+Speech Engine
+ ↓
+Piper / Kokoro / Qwen3-TTS / Future Engine
+```
+
+Changing the speech engine should not require rewriting the Core.
+
+---
+
+## 3. Timing Independence
+
+The Core needs word timing, but it should not care who produces it.
+
+```text
+TTS with timing
+       ↓
+Word Timings
+```
+
+or:
+
+```text
+TTS
+ ↓
+Audio
+ ↓
+Aligner
+ ↓
+Word Timings
+```
+
+Both should produce the same result for the Core:
+
+```text
+SpeechResult
+ ├── Audio
+ └── Word Timings
+```
+
+---
+
+# 17. Current Architecture
+
+The architecture after Day 3 is:
+
+```text
+                         INPUT
+                           ↓
+                          TEXT
+                           ↓
+                  ┌─────────────────┐
+                  │  VOISYNK CORE   │
+                  └────────┬────────┘
+                           ↓
+                     Speech Engine
+                           ↓
+                 ┌─────────┴─────────┐
+                 ↓                   ↓
+            TTS + Timing             TTS
+                                      ↓
+                                   Aligner
+                                      ↓
+                                Word Timings
+                 └─────────┬─────────┘
+                           ↓
+                     SpeechResult
+                    ┌──────┴──────┐
+                    ↓             ↓
+                  Audio      Word Timings
+                    │             │
+                    └──────┬──────┘
+                           ↓
+                          UI
+                           ↓
+                    Word Highlighting
+```
+
+---
+
+# 18. Day 3 Experiment
+
+Before building a polished application, prove the hardest part in isolation.
+
+The experiment should be:
+
+```text
+"Hello, welcome to Voisynk."
+            ↓
+       Local TTS
+            ↓
+        audio.wav
+            +
+       word timings
+            ↓
+        Audio Playback
+            ↓
+     Current playback time
+            ↓
+      Determine current word
+            ↓
+       Print/highlight word
+```
+
+The experiment should prove that:
+
+1. Local speech generation works.
+2. Audio can be played locally.
+3. Word timings can be obtained.
+4. Playback time can be tracked.
+5. The current word can be determined from playback time.
+6. The current word can be highlighted.
+
+Only after this works should we build the polished UI.
+
+---
+
+# 19. Day 3 Outcome
+
+The most important realization from Day 3 is:
+
+> Voisynk is not primarily a TTS application.
+
+It is a **reading engine**.
+
+TTS is one component.
+
+The real experience is:
+
+```text
+Text
+ ↓
+Understand text structure
+ ↓
+Generate speech
+ ↓
+Know where speech is in the text
+ ↓
+Play speech
+ ↓
+Track reading position
+ ↓
+Highlight what is being read
+```
+
+The core product capability is therefore:
+
+```text
+Text + Speech + Timing + Playback
+```
+
+Everything else can eventually plug into this foundation.
+
+---
+
