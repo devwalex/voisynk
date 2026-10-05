@@ -107,7 +107,7 @@ describe("mapWords", () => {
   });
 
   it("treats curly and straight apostrophes as the same", () => {
-    expect(ranges("I don't know", ["I", "do", "n't", "know"])).toEqual([
+    expect(ranges("I don’t know", ["I", "do", "n't", "know"])).toEqual([
       [0, 1],
       [2, 4],
       [4, 7],
