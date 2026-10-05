@@ -97,11 +97,14 @@ interface MappedWord extends TimedWord {
 
 - Pure function with no dependencies.
 - Walks the source text and the timed words in order, using a cursor into the source text.
-- For each timed word, it normalizes the word: lowercases it and strips leading and trailing non-letter/non-digit characters. It then searches the lowercased source text for that string, starting at the cursor.
-- The match is a substring search, not a whole-word search. This means tokenizer splits still map: Kokoro may split `"don't"` into `"do"` and `"n't"`, and both pieces land inside the source word.
+- Both the source text and each timed word are folded: lowercased, with curly apostrophes (‘ ’) changed to `'`. Each timed word is also stripped of leading and trailing non-letter/non-digit characters. The folded word is then searched for in the folded source, starting at the cursor.
+- A match must start either at the start of a word (the preceding character is not a letter or digit) or exactly at the cursor. The cursor exception lets tokenizer splits map: Kokoro may split `"don't"` into `"do"` and `"n't"`, and both pieces land inside the source word. The word-start rule stops short words from matching inside other words, such as `"and"` inside `"Sandy"`.
 - On a match, it records `charStart` and `charEnd` (which exclude surrounding punctuation automatically) and moves the cursor to `charEnd`.
-- The forward search is limited to a small window: the match must end within the next 3 whitespace-separated source words from the cursor. This stops one mismatch from making the matcher jump far ahead and skip correct matches.
-- If there is no match within the window, or the normalized word is empty, the word gets `charStart = charEnd = -1`, the cursor does not move, and the word is reported as unmapped.
+- The forward search is limited to a window: the match must end within the next `3 × (misses + 1)` whitespace-separated source words from the cursor, where `misses` counts consecutive unmapped words and resets to 0 on a match. The base window stops one mismatch from making the matcher jump far ahead. Widening it lets a dropout of several words recover instead of leaving every later word unmapped.
+- If there is no match within the window, or the normalized word is empty, the word gets `charStart = charEnd = -1`, the cursor does not move, and the word is reported as unmapped. Empty (punctuation-only) words don't count as misses.
+- Known risks, to watch for in the experiment:
+  - **Wrong far-ahead match:** after several misses, a wider window could match a common word far ahead (for example, a spoken "five" from "1.5" matching a later "five"). This only happens if Kokoro reports spoken-form words.
+  - **Length-changing lowercasing:** a few Unicode characters (e.g. `"İ"`) change length when lowercased, which would shift ranges.
 - Output has the same length and order as the `words` input.
 
 ### `web/src/lookup.ts`: `wordAt(words, time): number`
@@ -155,8 +158,13 @@ Vitest, TypeScript only.
 - a normalized word that doesn't match (`"Doctor"` against `"Dr."`) gets `-1`, and the next word still maps correctly
 - repeated words (`"the cat and the dog"`) map to the correct occurrence
 - tokenizer splits (`"do"`, `"n't"` against `"don't"`) map to adjacent ranges
-- a word that exists only beyond the window is not jumped to
+- a word that exists only beyond the window is not jumped to; a match ending in the 3rd word ahead maps, but not the 4th
 - a punctuation-only word is unmapped
+- an unmapped word doesn't move the cursor
+- a word never matches inside another word (`"and"` against `"Sandy"`)
+- after a dropped word, the widened window recovers on the next words
+- curly and straight apostrophes are treated as the same
+- `normalize` keeps inner punctuation (`"don't"`, `"3.14"`)
 
 Python has no unit tests. `generate.py` is a thin wrapper and its printed table is the check.
 
