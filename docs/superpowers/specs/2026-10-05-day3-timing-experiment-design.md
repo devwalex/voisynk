@@ -87,7 +87,7 @@ interface MappedWord extends TimedWord {
 - Usage: `uv run generate.py <path-to-text-file>` writes `out/<basename>.wav` and `out/<basename>.json`.
 - Runs Kokoro's pipeline (American English) over the whole text.
 - Kokoro splits long text into chunks. For each chunk, it collects every token's text, start time and end time, and adds the chunk's offset (the total audio length so far) so that times run continuously across the whole file.
-- Skips tokens that have no timestamps, such as punctuation.
+- Skips tokens that have no timestamps, or whose text has no letter or digit (punctuation such as `","` or `"$"`).
 - Concatenates the chunk audio and writes a WAV file at Kokoro's sample rate (24 kHz).
 - Prints a `word | start | end` table to stdout.
 - **Fails loudly** (exits non-zero with a clear message) if Kokoro returns audio but no word timestamps. That outcome is itself a key finding.
@@ -97,10 +97,11 @@ interface MappedWord extends TimedWord {
 
 - Pure function with no dependencies.
 - Walks the source text and the timed words in order, using a cursor into the source text.
-- For each timed word, it searches forward from the cursor for a source word that matches after normalization. Normalization lowercases the word and strips leading and trailing punctuation from both sides.
-- On a match, it records `charStart` and `charEnd` (excluding the stripped punctuation) and moves the cursor past the match.
-- The forward search is limited to a small window (the next 3 source words). This stops one mismatch from making the matcher jump far ahead and skip correct matches.
-- If there is no match within the window, the word gets `charStart = charEnd = -1`, the cursor does not move, and the word is reported as unmapped.
+- For each timed word, it normalizes the word: lowercases it and strips leading and trailing non-letter/non-digit characters. It then searches the lowercased source text for that string, starting at the cursor.
+- The match is a substring search, not a whole-word search. This means tokenizer splits still map: Kokoro may split `"don't"` into `"do"` and `"n't"`, and both pieces land inside the source word.
+- On a match, it records `charStart` and `charEnd` (which exclude surrounding punctuation automatically) and moves the cursor to `charEnd`.
+- The forward search is limited to a small window: the match must end within the next 3 whitespace-separated source words from the cursor. This stops one mismatch from making the matcher jump far ahead and skip correct matches.
+- If there is no match within the window, or the normalized word is empty, the word gets `charStart = charEnd = -1`, the cursor does not move, and the word is reported as unmapped.
 - Output has the same length and order as the `words` input.
 
 ### `web/src/lookup.ts`: `wordAt(words, time): number`
@@ -153,6 +154,9 @@ Vitest, TypeScript only.
 - case and punctuation differences match (`"hello"` against `"Hello,"`); the range excludes the comma
 - a normalized word that doesn't match (`"Doctor"` against `"Dr."`) gets `-1`, and the next word still maps correctly
 - repeated words (`"the cat and the dog"`) map to the correct occurrence
+- tokenizer splits (`"do"`, `"n't"` against `"don't"`) map to adjacent ranges
+- a word that exists only beyond the window is not jumped to
+- a punctuation-only word is unmapped
 
 Python has no unit tests. `generate.py` is a thin wrapper and its printed table is the check.
 
