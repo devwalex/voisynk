@@ -17,6 +17,7 @@ let words: MappedWord[] = [];
 let spans = new Map<number, HTMLSpanElement>();
 let current = -1;
 let frame = 0;
+let loadId = 0;
 
 function showError(message: string): void {
   errorBox.textContent = message;
@@ -28,6 +29,7 @@ function render(text: string): void {
   textBox.replaceChildren();
   unmappedList.replaceChildren();
   spans = new Map();
+  current = -1;
 
   let pos = 0;
   words.forEach((word, i) => {
@@ -71,6 +73,7 @@ function tick(): void {
 function stop(): void {
   audio.pause();
   audio.currentTime = 0;
+  cancelAnimationFrame(frame);
   highlight(-1);
 }
 
@@ -81,7 +84,11 @@ function applySpeed(): void {
 }
 
 async function load(name: string): Promise<void> {
+  const id = ++loadId;
   stop();
+  // Drop the previous sample's audio so Play can't play it while this one loads.
+  audio.removeAttribute("src");
+  audio.load();
   errorBox.hidden = true;
   words = [];
   render("");
@@ -91,12 +98,13 @@ async function load(name: string): Promise<void> {
       throw new Error(`/${name}.json not found (HTTP ${response.status}). Run speech/generate.py first.`);
     }
     const result = (await response.json()) as SpeechResult;
+    if (id !== loadId) return; // a newer load started; let it win
     words = mapWords(result.text, result.words);
     render(result.text);
     audio.src = `/${result.audio}`;
     applySpeed();
   } catch (err) {
-    showError(err instanceof Error ? err.message : String(err));
+    if (id === loadId) showError(err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -105,10 +113,12 @@ audio.addEventListener("play", () => {
   cancelAnimationFrame(frame);
   frame = requestAnimationFrame(tick);
 });
-audio.addEventListener("pause", () => {
+function onStopped(): void {
   playButton.textContent = "Play";
   cancelAnimationFrame(frame);
-});
+}
+audio.addEventListener("pause", onStopped);
+audio.addEventListener("ended", onStopped);
 audio.addEventListener("error", () => showError(`Could not load audio: ${audio.src}`));
 
 playButton.addEventListener("click", () => {
