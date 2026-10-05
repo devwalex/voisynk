@@ -1,0 +1,12 @@
+[project]
+name = "voisynk-day3-speech"
+version = "0.0.0"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "kokoro>=0.9.4",
+    "soundfile>=0.12",
+    "numpy>=1.26",
+    "transformers>=4.40",
+    # misaki (Kokoro's G2P) installs the spaCy model via pip on first run.
+    "pip",
+]
