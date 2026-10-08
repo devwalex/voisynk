@@ -136,7 +136,7 @@ export const DETECTORS: Detector[]; // in priority order
 - Splits a name into parts at camelCase boundaries (`getUserById` → get, User, By, Id), at acronym boundaries (`HTTPServer` → HTTP, Server), at `_` and at inner `-`.
 - `_` and inner `-` are silent separators.
 - Each part becomes a piece spoken via `speakPart`, lowercased unless it is spelled out.
-- **SCREAMING_SNAKE_CASE** (contains `_`, no lowercase letters): each part is read as a lowercase word (`NODE_ENV` → "node env"). It is spelled out only if it is in an `ACRONYMS` list (API, URL, HTTP, …) or has no vowel (`API_KEY` → "A P I key").
+- **SCREAMING_SNAKE_CASE** (contains `_`, no lowercase letters): each part is read as a lowercase word (`NODE_ENV` → "node env"). It is spelled out only if it is in an `ACRONYMS` list (API, URL, HTTP, AI, CI, UTF, …) or has no vowel (`API_KEY` → "A P I key").
 
 **Detectors, in priority order.** A detector matches only at a word start, meaning the preceding character is not a letter, digit or `_`.
 
@@ -144,7 +144,7 @@ export const DETECTORS: Detector[]; // in priority order
 | --- | --- | --- | --- |
 | 1 | url | `https?://` + non-space chars | See below. |
 | 2 | email | `name@domain.tld` | Local part via `splitName`; `@` "at"; domain parts joined by `.` "dot". |
-| 3 | ip | Four numbers 0–255 joined by `.`, optional `:port` | `.` "dot"; `:` "colon"; numbers as written. Comes before `version`, so `192.168.1.1` isn't read with "point". |
+| 3 | ip | Four numbers 0–255 joined by `.`, optional `:port`, not followed by a `-tag` (so `1.2.3.4-beta` stays a version) | `.` "dot"; `:` "colon"; numbers as written. Comes before `version`, so `192.168.1.1` isn't read with "point". |
 | 4 | path | Anchored (`./`, `../`, `/`, `~/`) with 1+ segments, or unanchored with 2+ segments. A segment may start with `.` (`.github`). An unanchored path without a known extension needs 3+ segments **and** at least one technical-looking segment (a digit, `_`, `-` or `.`, camelCase, or a common directory name such as `src`, `lib` or `components`). So `and/or`, `km/h`, `he/she/they` and `Mon/Wed/Fri` stay prose. | Each `/` "slash"; each segment via `splitName`; a leading `.` "dot"; `~` silent. |
 | 5 | dotfile | `.name` (`.env`, `.gitignore`, `.env.local`), only after a start, whitespace, bracket or quote, so `wait...then` stays prose | `.` "dot"; name via `splitName`. |
 | 6 | fileName | `name.ext` where `ext` is in `FILE_EXTENSIONS` (case-insensitive), not an abbreviation (see below) | Name via `splitName`; `.` "dot"; extension via `speakPart`. |
@@ -152,8 +152,8 @@ export const DETECTORS: Detector[]; // in priority order
 | 8 | dottedName | identifier(.identifier)+, not an abbreviation | Parts via `splitName`; `.` "dot". |
 | 9 | flag | `-`/`--` + letter, then letters/digits/`-` | Each leading `-` "dash"; rest via `splitName`. |
 | 10 | keyCombo | modifier(+key)+, where the first part is ctrl/cmd/alt/shift/option/meta (case-insensitive) | Each part via `speakPart`; `+` silent. |
-| 11 | identifier | A name containing `_`, or a lowercase letter followed by an uppercase one, or an acronym before a word (`HTTPServer`). Without `_`, names of 4 characters or fewer (`PhD`, `NaN`, `iOS`) and surnames (`McDonald`, `DiCaprio`, `MacBook`) stay prose. | `splitName`. |
-| 12 | operator | A token from `OPERATOR_NAMES` between operands on the same line: preceded by a letter, digit, `_`, closing bracket or quote, then spaces or tabs; and followed by spaces or tabs, then a letter, digit, `_`, opening bracket, quote, `$`, `!` or `-`. So list (`* item`), quote (`> text`) and divider (`* * *`) markers stay prose. | One piece. |
+| 11 | identifier | A name containing `_`, or a lowercase letter followed by an uppercase one, or an acronym before a word (`HTTPServer`). Without `_`, short capitalised words (up to 4 characters: `PhD`, `NaN`), brand-style names starting with one lowercase letter (`iPad`, `eBay`, `iOS`) and surnames (`McDonald`, `DiCaprio`) stay prose. Short code like `getX` and `byId`, and `OAuth`, are still split. | `splitName`. |
+| 12 | operator | A token from `OPERATOR_NAMES` between operands on the same line: preceded by a letter, digit, `_`, closing bracket, quote or backtick, then spaces or tabs; and followed by spaces or tabs, then a letter, digit, `_`, opening bracket, quote, backtick, `$`, `!`, `-` or `.digit`. So `` `a` === `b` `` and `x = .5` are read as operators. So list (`* item`), quote (`> text`) and divider (`* * *`) markers stay prose. | One piece. |
 | 13 | pronounced | A whole letters-only word whose lowercase form is in `PRONUNCIATIONS`, except `id`, `shift` and `alt` (ordinary prose words) | One piece via `speakPart`, e.g. a bare `npm` → "N P M", `src` → "source". |
 
 **Abbreviation rule** (for `fileName` and `dottedName`): if every dot-separated part is 1–2 letters, and either all parts are single letters or the first starts with a capital, the match is prose. That keeps `e.g.`, `D.C.`, `A.C.`, `U.S.`, `Ph.D.` and `M.Sc.` as written.

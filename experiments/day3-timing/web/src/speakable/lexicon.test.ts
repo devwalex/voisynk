@@ -48,6 +48,9 @@ describe("splitName", () => {
     expect(spoken(splitName("MAX_SIZE", 0))).toBe("max size");
     expect(spoken(splitName("API_KEY", 0))).toBe("A P I key");
     expect(spoken(splitName("HTTP_PROXY", 0))).toBe("H T T P proxy");
+    expect(spoken(splitName("OPENAI_API_KEY", 0))).toBe("openai A P I key");
+    expect(spoken(splitName("AI_MODEL", 0))).toBe("A I model");
+    expect(spoken(splitName("UTF_8", 0))).toBe("U T F 8");
   });
 
   it("records absolute source offsets for each part", () => {

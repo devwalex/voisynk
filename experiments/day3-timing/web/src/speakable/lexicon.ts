@@ -56,6 +56,7 @@ export const PRONUNCIATIONS: Readonly<Record<string, string>> = {
 const ACRONYMS: ReadonlySet<string> = new Set([
   "api", "url", "uri", "http", "https", "html", "css", "xml", "sql", "ui", "ux", "cpu", "gpu",
   "os", "db", "aws", "sdk", "cli", "jwt", "uuid", "tls", "ssl", "dns", "ip", "tcp", "udp",
+  "ai", "ci", "cd", "utf", "sso", "eof", "orm", "iam", "seo", "otp", "pii", "oidc",
 ]);
 
 export const FILE_EXTENSIONS: ReadonlySet<string> = new Set([

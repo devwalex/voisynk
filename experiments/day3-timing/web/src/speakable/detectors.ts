@@ -60,7 +60,7 @@ const email: Detector = {
 
 const ip: Detector = {
   name: "ip",
-  pattern: /\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?![\w.]?\w)/y,
+  pattern: /\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?![\w.-]?\w)/y,
   split(match, start) {
     const [address] = match.split(":");
     if (address.split(".").some((n) => Number(n) > 255)) return [];
@@ -170,13 +170,15 @@ const keyCombo: Detector = {
 };
 
 /** Surnames with an inner capital ("McDonald", "DiCaprio") are prose, not camelCase. */
-const PROSE_NAME = /^(?:Mc|Mac|Di|De|Le|La|Van|Von|O)[A-Z][a-z]+$/;
+const PROSE_NAME = /^(?:Mc|Di|De|Le|La|Van|Von)[A-Z][a-z]+$/;
+/** Short capitalised words ("PhD", "NaN") and brand names ("iPad", "eBay", "iOS") are prose. */
+const PROSE_SHORT = /^[A-Z][A-Za-z]{0,3}$|^[a-z][A-Z]/;
 
 const identifier: Detector = {
   name: "identifier",
   pattern: /[A-Za-z_][A-Za-z0-9_]*(?![\w])/y,
   split(match, start) {
-    if (!match.includes("_") && (match.length <= 4 || PROSE_NAME.test(match))) return []; // PhD, McDonald
+    if (!match.includes("_") && (PROSE_SHORT.test(match) || PROSE_NAME.test(match))) return []; // PhD, iPad, McDonald
     const isCode = match.includes("_") || /[a-z][A-Z]/.test(match) || /[A-Z]{2,}[a-z]{2,}/.test(match);
     return isCode ? splitName(match, start) : [];
   },
@@ -186,7 +188,7 @@ const operator: Detector = {
   name: "operator",
   // Between operands on the same line, so list ("* item") and quote ("> text") markers stay prose.
   pattern: new RegExp(
-    `(?<=[\\w)\\]}"'][ \\t]+)(?:${OPERATORS.map(escape).join("|")})(?=[ \\t]+[\\w(\\[{"'$!-])`,
+    `(?<=[\\w)\\]}"'\`][ \\t]+)(?:${OPERATORS.map(escape).join("|")})(?=[ \\t]+(?:[\\w(\\[{"'\`$!-]|\\.\\d))`,
     "y",
   ),
   split(match, start) {

@@ -59,6 +59,11 @@ describe("ip", () => {
   it("rejects numbers above 255", () => {
     expect(run("ip", "999.1.1.1")).toBeNull();
   });
+
+  it("leaves four-part versions with a tag to the version detector", () => {
+    expect(run("ip", "1.2.3.4-beta")).toBeNull();
+    expect(run("version", "1.2.3.4-beta")).toBe("1 point 2 point 3 point 4 beta");
+  });
 });
 
 describe("path", () => {
@@ -167,6 +172,13 @@ describe("identifier", () => {
     expect(run("identifier", "DiCaprio")).toBeNull();
     expect(run("identifier", "PhD")).toBeNull();
     expect(run("identifier", "NaN")).toBeNull();
+    expect(run("identifier", "iPad")).toBeNull();
+  });
+
+  it("still splits short camelCase code and code names that look like surnames", () => {
+    expect(run("identifier", "getX")).toBe("get x");
+    expect(run("identifier", "byId")).toBe("by I D");
+    expect(run("identifier", "OAuth")).toBe("o auth");
   });
 });
 
@@ -186,6 +198,12 @@ describe("operator", () => {
     expect(at("in < 2s", 3)).toBe("less than");
     expect(at("type >Reload", 5)).toBeNull();
     expect(at("tool - a", 5)).toBeNull();
+  });
+
+  it("names operators between backticked operands", () => {
+    expect(at("Set `count` = `limit`", 12)).toBe("equals");
+    expect(at("`a` > `b`", 4)).toBe("greater than");
+    expect(at("x = .5", 2)).toBe("equals");
   });
 
   it("ignores list, quote and divider markers", () => {
