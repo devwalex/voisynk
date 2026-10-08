@@ -89,9 +89,10 @@ segments:   verbatim "see " → "see "
 
 **Invariants** (checked in tests and by `prepare.ts`):
 1. Segments are ordered, and their `sourceStart` and `spokenStart` increase strictly, so ranges never overlap in either string.
-2. Every non-space character of `speakable` lies inside exactly one segment. The only text outside segments is the single spaces inserted between pieces.
+2. Every non-space character of `speakable` lies inside exactly one segment. The only text outside segments is the single spaces inserted between pieces; two uncovered spaces in a row are a violation.
 3. Every verbatim segment's source and spoken slices are identical.
 4. Every piece segment has non-empty spoken text.
+5. No source whitespace lies outside every segment. Only silent characters inside technical words may be skipped, so dropped prose is caught.
 
 ## Units
 
@@ -113,7 +114,7 @@ segments:   verbatim "see " → "see "
   - `readme` "read me"
   - `ctrl` "control", `cmd` "command", `alt` "alt", `shift` "shift"
 - `FILE_EXTENSIONS`: json, ts, tsx, js, jsx, mjs, cjs, md, py, txt, yaml, yml, toml, html, css, sh, rs, go, java, c, h, cpp, wav, png, jpg, svg, pdf, lock.
-- `speakPart(part)`: how one name part is spoken.
+- `speakPart(part)`: how one name part is spoken. After the lexicon and the 2–4 capitals rule, 2–4 lowercase letters with no vowel (`tsx`, `pdf`, `rc`) are also spelled out ("T S X"). The lexicon also maps `yml` → "yaml", `cpp` → "C plus plus" and `pkg` → "package", and keeps `json` as "json".
   1. If it's in `PRONUNCIATIONS`, use that.
   2. Otherwise, if it is 2–4 capital letters (`HTTP`), spell it out ("H T T P").
   3. Otherwise, return the part unchanged.
@@ -135,6 +136,7 @@ export const DETECTORS: Detector[]; // in priority order
 - Splits a name into parts at camelCase boundaries (`getUserById` → get, User, By, Id), at acronym boundaries (`HTTPServer` → HTTP, Server), at `_` and at inner `-`.
 - `_` and inner `-` are silent separators.
 - Each part becomes a piece spoken via `speakPart`, lowercased unless it is spelled out.
+- **SCREAMING_SNAKE_CASE** (contains `_`, no lowercase letters): each part is read as a lowercase word (`NODE_ENV` → "node env"). It is spelled out only if it is in an `ACRONYMS` list (API, URL, HTTP, …) or has no vowel (`API_KEY` → "A P I key").
 
 **Detectors, in priority order.** A detector matches only at a word start, meaning the preceding character is not a letter, digit or `_`.
 
@@ -142,19 +144,23 @@ export const DETECTORS: Detector[]; // in priority order
 | --- | --- | --- | --- |
 | 1 | url | `https?://` + non-space chars | See below. |
 | 2 | email | `name@domain.tld` | Local part via `splitName`; `@` "at"; domain parts joined by `.` "dot". |
-| 3 | path | Name segments joined by `/`, matched only if it starts with `./`, `../`, `/` or `~/`, **or** has 3+ segments, **or** the last segment has a known extension. E.g. `src/utils/fetch-user.ts`, `./a/b`, `docs/README.md`. So `and/or` and `km/h` stay prose. | Each `/` "slash"; each segment via `splitName`; the last segment goes through the file-name rule when it has a known extension. |
-| 4 | fileName | `name.ext` where `ext` is in `FILE_EXTENSIONS` (case-insensitive) | Name via `splitName`; `.` "dot"; extension via `speakPart`. |
-| 5 | version | `v` + digits(.digits)+, or digits(.digits){2,}, optional `-tag` | `v` "version"; numbers verbatim as pieces; `.` "point"; tag via `splitName`. |
-| 6 | dottedName | identifier(.identifier)+, rejected when every part is one letter | Parts via `splitName`; `.` "dot". |
-| 7 | flag | `-`/`--` + letter, then letters/digits/`-` | Each leading `-` "dash"; rest via `splitName`. |
-| 8 | keyCombo | modifier(+key)+, where the first part is ctrl/cmd/alt/shift/option/meta (case-insensitive) | Each part via `speakPart`; `+` silent. |
-| 9 | identifier | A name containing `_`, or a lowercase letter followed by an uppercase one | `splitName`. |
-| 10 | operator | A token from `OPERATOR_NAMES`, with whitespace on both sides | One piece. |
-| 11 | pronounced | A whole letters-only word whose lowercase form is in `PRONUNCIATIONS`, except `id`, `shift` and `alt` (ordinary prose words) | One piece via `speakPart`, e.g. a bare `npm` → "N P M", `src` → "source". |
+| 3 | ip | Four numbers 0–255 joined by `.`, optional `:port` | `.` "dot"; `:` "colon"; numbers as written. Comes before `version`, so `192.168.1.1` isn't read with "point". |
+| 4 | path | Anchored (`./`, `../`, `/`, `~/`) with 1+ segments, or unanchored with 2+ segments. A segment may start with `.` (`.github`). An unanchored path without a known extension needs 3+ segments **and** at least one technical-looking segment (a digit, `_`, `-` or `.`, camelCase, or a common directory name such as `src`, `lib` or `components`). So `and/or`, `km/h`, `he/she/they` and `Mon/Wed/Fri` stay prose. | Each `/` "slash"; each segment via `splitName`; a leading `.` "dot"; `~` silent. |
+| 5 | dotfile | `.name` (`.env`, `.gitignore`, `.env.local`), only after a start, whitespace, bracket or quote, so `wait...then` stays prose | `.` "dot"; name via `splitName`. |
+| 6 | fileName | `name.ext` where `ext` is in `FILE_EXTENSIONS` (case-insensitive), not an abbreviation (see below) | Name via `splitName`; `.` "dot"; extension via `speakPart`. |
+| 7 | version | `v` + digits(.digits)+, or digits(.digits){2,}, optional `-tag` (the tag may contain dots: `-rc.1`) | `v` "version"; numbers verbatim as pieces; `.` "point"; in the tag, `.` is "dot". |
+| 8 | dottedName | identifier(.identifier)+, not an abbreviation | Parts via `splitName`; `.` "dot". |
+| 9 | flag | `-`/`--` + letter, then letters/digits/`-` | Each leading `-` "dash"; rest via `splitName`. |
+| 10 | keyCombo | modifier(+key)+, where the first part is ctrl/cmd/alt/shift/option/meta (case-insensitive) | Each part via `speakPart`; `+` silent. |
+| 11 | identifier | A name containing `_`, or a lowercase letter followed by an uppercase one, or an acronym before a word (`HTTPServer`). Without `_`, names of 4 characters or fewer (`PhD`, `NaN`, `iOS`) and surnames (`McDonald`, `DiCaprio`, `MacBook`) stay prose. | `splitName`. |
+| 12 | operator | A token from `OPERATOR_NAMES` between operands on the same line: preceded by a letter, digit, `_`, closing bracket or quote, then spaces or tabs; and followed by spaces or tabs, then a letter, digit, `_`, opening bracket, quote, `$`, `!` or `-`. So list (`* item`), quote (`> text`) and divider (`* * *`) markers stay prose. | One piece. |
+| 13 | pronounced | A whole letters-only word whose lowercase form is in `PRONUNCIATIONS`, except `id`, `shift` and `alt` (ordinary prose words) | One piece via `speakPart`, e.g. a bare `npm` → "N P M", `src` → "source". |
+
+**Abbreviation rule** (for `fileName` and `dottedName`): if every dot-separated part is 1–2 letters, and either all parts are single letters or the first starts with a capital, the match is prose. That keeps `e.g.`, `D.C.`, `A.C.`, `U.S.`, `Ph.D.` and `M.Sc.` as written.
 
 **url split:**
 - `http://`, `https://` and a leading `www.` are silent.
-- Trailing `.`, `,`, `;`, `:`, `!`, `?`, `)` and `]` are excluded from the match.
+- Trailing `.`, `,`, `;`, `:`, `!`, `?`, `)`, `]`, `}`, quotes, backticks, `>`, `*` and `_` are excluded from the match, so `"https://x.com"` and `<https://x.com>` keep their closing characters.
 - The host parts are joined by `.` "dot".
 - Path segments are joined by `/` "slash", and each goes through the file-name rule or `splitName`.
 - `?` "question mark", `=` "equals", `&` "and", `#` "hash".
@@ -163,7 +169,9 @@ export const DETECTORS: Detector[]; // in priority order
 - `e.g.`, `a.m.`, `U.S.`, `Dr. Smith`
 - `in 2026.`, `3.14`, `1.5`, `95%`
 - `well-known`, `>Reload`, `x-ray`
-- `and/or`, `km/h`
+- `and/or`, `km/h`, `he/she/they`, `Mon/Wed/Fri`, `10/08/2026`
+- `Washington, D.C.`, `a Ph.D. in`, `McDonald's`, `a PhD`, `NaN`
+- `Items:` followed by `* first` lines, `> quoted` lines, `wait...then`
 - `Voisynk - a reading tool` (spaced hyphen)
 - ordinary words, including `ID`, `Shift` and `Alt` on their own
 
@@ -175,7 +183,7 @@ export const DETECTORS: Detector[]; // in priority order
 - Text between matches becomes one verbatim segment, copied unchanged. Empty runs are skipped.
 - A match's pieces are appended in order, separated by single spaces.
   - A single space is also inserted between a piece and adjacent verbatim text when there's no whitespace at the boundary. For example, `applyDiscount(total` gives "apply discount (total".
-  - Exceptions: no space before closing punctuation (`. , ; : ! ? ) ] } " ' `` ` ``) and none after opening punctuation (`( [ { " ' `` ` ``). So `see users.json.` gives "see users dot json." and `` `npm `` gives "`N P M".
+  - Precisely: between two pieces there is always a space. A piece followed by verbatim text gets a space only if that text starts with a letter, digit or opening bracket `( [ {`. Verbatim text followed by a piece gets a space only if it ends with a letter, digit or closing bracket `) ] }`. All other punctuation stays attached: `see users.json.` → "see users dot json.", `` `npm `` → "`N P M", `Map<string, UserId>` → "Map<string, user I D>". This matters because a *spaced* `<` or `>` would be read aloud as "less than" or "greater than".
   - These added spaces belong to no segment.
 - Never throws. Text no detector matches is verbatim.
 - Plain prose with no technical words gives `speakable === source` and one verbatim segment.
