@@ -1,5 +1,8 @@
 import { mapWords } from "./align";
 import { wordAt } from "./lookup";
+import { identitySpeakable } from "./speakable/build";
+import { toSourceWords } from "./speakable/map";
+import type { SpeakableText } from "./speakable/types";
 import type { MappedWord, SpeechResult } from "./types";
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -8,12 +11,17 @@ const sampleSelect = el<HTMLSelectElement>("sample");
 const playButton = el<HTMLButtonElement>("play");
 const stopButton = el<HTMLButtonElement>("stop");
 const speedSelect = el<HTMLSelectElement>("speed");
+const showSpoken = el<HTMLInputElement>("show-spoken");
 const errorBox = el<HTMLParagraphElement>("error");
 const textBox = el<HTMLParagraphElement>("text");
+const spokenBox = el<HTMLPreElement>("spoken");
 const unmappedList = el<HTMLUListElement>("unmapped");
 const audio = el<HTMLAudioElement>("audio");
 
+/** Timed words with charStart/charEnd in *source* coordinates. */
 let words: MappedWord[] = [];
+/** Indices of words that matched the speakable text but have no source characters. */
+let noSource = new Set<number>();
 let spans = new Map<number, HTMLSpanElement>();
 let current = -1;
 let frame = 0;
@@ -24,7 +32,7 @@ function showError(message: string): void {
   errorBox.hidden = false;
 }
 
-/** Render the source text with one span per mapped word, and list unmapped words. */
+/** Render the source text with one span per distinct source range, and list unmapped words. */
 function render(text: string): void {
   textBox.replaceChildren();
   unmappedList.replaceChildren();
@@ -32,21 +40,34 @@ function render(text: string): void {
   current = -1;
 
   let pos = 0;
+  let last: { end: number; span: HTMLSpanElement } | null = null;
   words.forEach((word, i) => {
     if (word.charStart < 0) return;
+    if (last && word.charStart < last.end) {
+      // Same source range as the previous word, e.g. spoken "N", "P", "M" all → "npm".
+      if (word.charEnd > last.end) {
+        last.span.textContent += text.slice(last.end, word.charEnd);
+        last.end = word.charEnd;
+        pos = word.charEnd;
+      }
+      spans.set(i, last.span);
+      return;
+    }
     textBox.append(text.slice(pos, word.charStart));
     const span = document.createElement("span");
     span.textContent = text.slice(word.charStart, word.charEnd);
     textBox.append(span);
     spans.set(i, span);
+    last = { end: word.charEnd, span };
     pos = word.charEnd;
   });
   textBox.append(text.slice(pos));
 
-  const unmapped = words.filter((w) => w.charStart < 0);
+  const unmapped = words.flatMap((w, i) => (w.charStart < 0 ? [{ ...w, noSource: noSource.has(i) }] : []));
   for (const w of unmapped) {
     const item = document.createElement("li");
-    item.textContent = `"${w.text}" @ ${w.start.toFixed(2)}–${w.end.toFixed(2)}s`;
+    const reason = w.noSource ? " (no source)" : "";
+    item.textContent = `"${w.text}" @ ${w.start.toFixed(2)}–${w.end.toFixed(2)}s${reason}`;
     unmappedList.append(item);
   }
   if (unmapped.length === 0) {
@@ -83,6 +104,21 @@ function applySpeed(): void {
   audio.playbackRate = rate;
 }
 
+async function fetchSpeech(name: string): Promise<SpeechResult> {
+  const response = await fetch(`/${name}.json`);
+  if (!response.ok) {
+    throw new Error(`/${name}.json not found (HTTP ${response.status}). Run speech/generate.py first.`);
+  }
+  return (await response.json()) as SpeechResult;
+}
+
+/** The sample's speakable text, or null if it has none. Vite answers missing files with index.html. */
+async function fetchSpeakable(name: string): Promise<SpeakableText | null> {
+  const response = await fetch(`/${name}.speakable.json`);
+  const isJson = response.headers.get("content-type")?.includes("json") ?? false;
+  return response.ok && isJson ? ((await response.json()) as SpeakableText) : null;
+}
+
 async function load(name: string): Promise<void> {
   const id = ++loadId;
   stop();
@@ -91,16 +127,24 @@ async function load(name: string): Promise<void> {
   audio.load();
   errorBox.hidden = true;
   words = [];
+  noSource = new Set();
+  spokenBox.textContent = "";
   render("");
   try {
-    const response = await fetch(`/${name}.json`);
-    if (!response.ok) {
-      throw new Error(`/${name}.json not found (HTTP ${response.status}). Run speech/generate.py first.`);
-    }
-    const result = (await response.json()) as SpeechResult;
+    const [result, fetched] = await Promise.all([fetchSpeech(name), fetchSpeakable(name)]);
     if (id !== loadId) return; // a newer load started; let it win
-    words = mapWords(result.text, result.words);
-    render(result.text);
+    const st = fetched ?? identitySpeakable(result.text);
+    if (st.speakable !== result.text) {
+      throw new Error(
+        `${name}.json was not generated from ${name}.speakable.json. ` +
+          `Run speech/generate.py on ../out/speakable/${name}.txt.`,
+      );
+    }
+    const placed = toSourceWords(st, mapWords(st.speakable, result.words));
+    words = placed.words;
+    noSource = new Set(placed.noSource);
+    render(st.source);
+    spokenBox.textContent = st.speakable;
     audio.src = `/${result.audio}`;
     applySpeed();
   } catch (err) {
@@ -131,5 +175,10 @@ playButton.addEventListener("click", () => {
 stopButton.addEventListener("click", stop);
 speedSelect.addEventListener("change", applySpeed);
 sampleSelect.addEventListener("change", () => void load(sampleSelect.value));
+const applyShowSpoken = () => {
+  spokenBox.hidden = !showSpoken.checked;
+};
+showSpoken.addEventListener("change", applyShowSpoken);
 
+applyShowSpoken();
 void load(sampleSelect.value);

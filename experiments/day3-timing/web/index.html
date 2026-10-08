@@ -35,6 +35,14 @@
         font-family: ui-monospace, monospace;
         font-size: 0.9rem;
       }
+      #spoken {
+        white-space: pre-wrap;
+        font-family: ui-monospace, monospace;
+        font-size: 0.9rem;
+        background: #f1f3f5;
+        padding: 0.75rem;
+        border-radius: 6px;
+      }
     </style>
   </head>
   <body>
@@ -54,10 +62,12 @@
         <option value="1" selected>1×</option>
         <option value="1.5">1.5×</option>
       </select>
+      <label><input type="checkbox" id="show-spoken" /> Show what's spoken</label>
     </div>
 
     <p id="error" hidden></p>
     <p id="text"></p>
+    <pre id="spoken" hidden></pre>
 
     <h2>Unmapped words</h2>
     <ul id="unmapped"></ul>
