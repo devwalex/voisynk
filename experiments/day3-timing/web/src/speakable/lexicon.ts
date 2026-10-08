@@ -1,0 +1,102 @@
+import type { Piece } from "./types";
+
+/** How single symbols are spoken inside technical words. */
+export const SYMBOL_NAMES: Readonly<Record<string, string>> = {
+  ".": "dot",
+  "/": "slash",
+  "@": "at",
+  "?": "question mark",
+  "=": "equals",
+  "&": "and",
+  "#": "hash",
+  "+": "plus",
+};
+
+/** Operators spoken when they stand alone between spaces. Spaced "-" and "/" are prose. */
+export const OPERATOR_NAMES: Readonly<Record<string, string>> = {
+  "===": "strictly equals",
+  "!==": "strictly not equal to",
+  "=>": "arrow",
+  "->": "arrow",
+  ">=": "greater than or equal to",
+  "<=": "less than or equal to",
+  "==": "equals",
+  "!=": "not equal to",
+  "&&": "and",
+  "||": "or",
+  "=": "equals",
+  "+": "plus",
+  "*": "times",
+  "%": "mod",
+  "<": "less than",
+  ">": "greater than",
+};
+
+/** Special pronunciations for whole name parts, keyed by lowercase. */
+export const PRONUNCIATIONS: Readonly<Record<string, string>> = {
+  src: "source",
+  npm: "N P M",
+  io: "I O",
+  id: "I D",
+  ts: "T S",
+  js: "J S",
+  md: "M D",
+  readme: "read me",
+  ctrl: "control",
+  cmd: "command",
+  alt: "alt",
+  shift: "shift",
+};
+
+export const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "json", "ts", "tsx", "js", "jsx", "mjs", "cjs", "md", "py", "txt", "yaml", "yml", "toml",
+  "html", "css", "sh", "rs", "go", "java", "c", "h", "cpp", "wav", "png", "jpg", "svg", "pdf", "lock",
+]);
+
+/** How one name part is spoken: lexicon, else 2–4 capitals spelled out, else unchanged. */
+export function speakPart(part: string): string {
+  const known = PRONUNCIATIONS[part.toLowerCase()];
+  if (known) return known;
+  if (/^[A-Z]{2,4}$/.test(part)) return part.split("").join(" ");
+  return part;
+}
+
+/** Name parts: camelCase words, acronyms, lowercase runs, digit runs. "_" and "-" are skipped. */
+const NAME_PART = /[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+/g;
+
+/**
+ * Split a name like "getUserById", "HTTPServer", "user_id" or "fetch-user" into pieces.
+ * `start` is the name's absolute offset in the source. Separators ("_", "-") are silent.
+ */
+export function splitName(text: string, start: number): Piece[] {
+  const pieces: Piece[] = [];
+  for (const match of text.matchAll(NAME_PART)) {
+    const part = match[0];
+    const spoken = speakPart(part);
+    pieces.push({
+      sourceStart: start + match.index,
+      sourceEnd: start + match.index + part.length,
+      spoken: spoken === part ? part.toLowerCase() : spoken,
+    });
+  }
+  return pieces;
+}
+
+/**
+ * Speak a technical word symbol by symbol: name runs via `splitName`, symbols in
+ * SYMBOL_NAMES by name, anything else silent. Used for URLs, emails, paths, file names
+ * and dotted names.
+ */
+export function speakTechnical(text: string, start: number): Piece[] {
+  const pieces: Piece[] = [];
+  for (const match of text.matchAll(/[A-Za-z0-9_-]+|[^A-Za-z0-9_-]/g)) {
+    const token = match[0];
+    const at = start + match.index;
+    if (/^[A-Za-z0-9_-]/.test(token)) {
+      pieces.push(...splitName(token, at));
+    } else if (SYMBOL_NAMES[token]) {
+      pieces.push({ sourceStart: at, sourceEnd: at + 1, spoken: SYMBOL_NAMES[token] });
+    }
+  }
+  return pieces;
+}
