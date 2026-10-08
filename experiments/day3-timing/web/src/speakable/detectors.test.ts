@@ -21,7 +21,7 @@ function matched(name: string, text: string): string | null {
 describe("detector order", () => {
   it("lists detectors in priority order", () => {
     expect(DETECTORS.map((d) => d.name)).toEqual([
-      "url", "email", "path", "fileName", "version", "dottedName",
+      "url", "email", "ip", "path", "dotfile", "fileName", "version", "dottedName",
       "flag", "keyCombo", "identifier", "operator", "pronounced",
     ]);
   });
@@ -38,6 +38,9 @@ describe("url", () => {
   it("excludes trailing punctuation", () => {
     expect(matched("url", "https://x.com/a.")).toBe("https://x.com/a");
     expect(matched("url", "https://x.com),")).toBe("https://x.com");
+    expect(matched("url", 'https://x.com"')).toBe("https://x.com");
+    expect(matched("url", "https://x.com>")).toBe("https://x.com");
+    expect(matched("url", "https://x.com`")).toBe("https://x.com");
   });
 });
 
@@ -47,17 +50,40 @@ describe("email", () => {
   });
 });
 
+describe("ip", () => {
+  it("speaks dots and the port", () => {
+    expect(run("ip", "192.168.1.1")).toBe("192 dot 168 dot 1 dot 1");
+    expect(run("ip", "127.0.0.1:8080")).toBe("127 dot 0 dot 0 dot 1 colon 8080");
+  });
+
+  it("rejects numbers above 255", () => {
+    expect(run("ip", "999.1.1.1")).toBeNull();
+  });
+});
+
 describe("path", () => {
   it("speaks slashes and the file name", () => {
     expect(run("path", "src/utils/fetch-user.ts")).toBe("source slash utils slash fetch user dot T S");
     expect(run("path", "docs/README.md")).toBe("docs slash read me dot M D");
     expect(run("path", "./a/b")).toBe("dot slash a slash b");
+    expect(run("path", "components/ui/button")).toBe("components slash ui slash button");
+    expect(run("path", ".github/workflows/ci.yml")).toBe("dot github slash workflows slash ci dot yaml");
+    expect(run("path", "~/.bashrc")).toBe("slash dot bashrc");
   });
 
   it("leaves short prose slashes and dates alone", () => {
     expect(run("path", "and/or")).toBeNull();
     expect(run("path", "km/h")).toBeNull();
     expect(run("path", "10/08/2026")).toBeNull();
+    expect(run("path", "he/she/they")).toBeNull();
+    expect(run("path", "Mon/Wed/Fri")).toBeNull();
+  });
+});
+
+describe("dotfile", () => {
+  it("speaks a leading dot", () => {
+    expect(run("dotfile", ".env")).toBe("dot env");
+    expect(run("dotfile", ".env.local")).toBe("dot env dot local");
   });
 });
 
@@ -75,12 +101,18 @@ describe("fileName", () => {
     expect(run("fileName", "e.g")).toBeNull();
     expect(run("fileName", "x.price")).toBeNull();
   });
+
+  it("ignores dotted abbreviations that look like extensions", () => {
+    expect(run("fileName", "D.C")).toBeNull();
+    expect(run("fileName", "A.C")).toBeNull();
+  });
 });
 
 describe("version", () => {
   it("speaks v as version and dots as point", () => {
     expect(run("version", "v2.3.1-beta")).toBe("version 2 point 3 point 1 beta");
     expect(run("version", "1.2.3")).toBe("1 point 2 point 3");
+    expect(run("version", "1.0.0-rc.1")).toBe("1 point 0 point 0 R C dot 1");
   });
 
   it("leaves two-part numbers to the speech engine", () => {
@@ -98,6 +130,8 @@ describe("dottedName", () => {
   it("leaves single-letter abbreviations alone", () => {
     expect(run("dottedName", "e.g")).toBeNull();
     expect(run("dottedName", "U.S")).toBeNull();
+    expect(run("dottedName", "Ph.D")).toBeNull();
+    expect(run("dottedName", "M.Sc")).toBeNull();
   });
 });
 
@@ -129,6 +163,10 @@ describe("identifier", () => {
     expect(run("identifier", "Voisynk")).toBeNull();
     expect(run("identifier", "NASA")).toBeNull();
     expect(run("identifier", "IDs")).toBeNull();
+    expect(run("identifier", "McDonald")).toBeNull();
+    expect(run("identifier", "DiCaprio")).toBeNull();
+    expect(run("identifier", "PhD")).toBeNull();
+    expect(run("identifier", "NaN")).toBeNull();
   });
 });
 
@@ -148,6 +186,12 @@ describe("operator", () => {
     expect(at("in < 2s", 3)).toBe("less than");
     expect(at("type >Reload", 5)).toBeNull();
     expect(at("tool - a", 5)).toBeNull();
+  });
+
+  it("ignores list, quote and divider markers", () => {
+    expect(at("Items:\n* first", 7)).toBeNull();
+    expect(at("Quote:\n> hello", 7)).toBeNull();
+    expect(at("* * *", 2)).toBeNull();
   });
 });
 

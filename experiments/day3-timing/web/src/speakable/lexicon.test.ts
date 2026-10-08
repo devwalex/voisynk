@@ -20,6 +20,13 @@ describe("speakPart", () => {
     expect(speakPart("P")).toBe("P");
     expect(speakPart("README5")).toBe("README5");
   });
+
+  it("spells out short lowercase parts with no vowels", () => {
+    expect(speakPart("tsx")).toBe("T S X");
+    expect(speakPart("pdf")).toBe("P D F");
+    expect(speakPart("yml")).toBe("yaml");
+    expect(speakPart("JSON")).toBe("json");
+  });
 });
 
 describe("splitName", () => {
@@ -34,6 +41,13 @@ describe("splitName", () => {
   it("treats _ and - as silent separators", () => {
     expect(spoken(splitName("user_id", 0))).toBe("user I D");
     expect(spoken(splitName("fetch-user", 0))).toBe("fetch user");
+  });
+
+  it("reads SCREAMING_SNAKE_CASE parts as words, spelling only acronyms", () => {
+    expect(spoken(splitName("NODE_ENV", 0))).toBe("node env");
+    expect(spoken(splitName("MAX_SIZE", 0))).toBe("max size");
+    expect(spoken(splitName("API_KEY", 0))).toBe("A P I key");
+    expect(spoken(splitName("HTTP_PROXY", 0))).toBe("H T T P proxy");
   });
 
   it("records absolute source offsets for each part", () => {

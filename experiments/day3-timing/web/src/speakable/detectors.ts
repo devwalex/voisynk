@@ -22,10 +22,30 @@ const OPERATORS = Object.keys(OPERATOR_NAMES).sort((a, b) => b.length - a.length
 /** Words in PRONUNCIATIONS that are also ordinary prose words. */
 const PROSE_WORDS = new Set(["id", "shift", "alt"]);
 
+/** Directory names that make an unanchored, extension-less path look technical. */
+const COMMON_DIRS = new Set([
+  "src", "lib", "app", "apps", "bin", "dist", "build", "out", "node_modules", "docs", "test", "tests",
+  "scripts", "packages", "components", "api", "utils", "public", "assets", "config", "server", "client",
+  "pages", "routes", "internal", "cmd", "pkg", "vendor", "include", "etc", "usr", "var", "tmp", "home",
+]);
+
+/** "D.C", "e.g", "Ph.D", "M.Sc": 1–2 letter parts, all single letters or starting with a capital. */
+function isAbbreviation(match: string): boolean {
+  const parts = match.split(".");
+  if (!parts.every((part) => /^[A-Za-z]{1,2}$/.test(part))) return false;
+  return parts.every((part) => part.length === 1) || /^[A-Z]/.test(parts[0]);
+}
+
+/** A path segment that only code would contain: digits, _ - ., camelCase, or a common directory. */
+function looksTechnical(segment: string): boolean {
+  return /[\d_.-]/.test(segment) || /[a-z][A-Z]/.test(segment) || COMMON_DIRS.has(segment.toLowerCase());
+}
+
 const url: Detector = {
   name: "url",
-  // Last char may not be trailing punctuation, so "see https://x.com." keeps its full stop.
-  pattern: /https?:\/\/\S*[^\s.,;:!?)\]]/y,
+  // Last char may not be trailing punctuation or a closing quote/bracket, so "see https://x.com."
+  // keeps its full stop and "<https://x.com>" keeps its ">".
+  pattern: /https?:\/\/\S*[^\s.,;:!?)\]"'`>*_}]/y,
   split(match, start) {
     const scheme = /^https?:\/\/(?:www\.)?/.exec(match)![0];
     return speakTechnical(match.slice(scheme.length), start + scheme.length);
@@ -38,24 +58,58 @@ const email: Detector = {
   split: speakTechnical,
 };
 
+const ip: Detector = {
+  name: "ip",
+  pattern: /\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?![\w.]?\w)/y,
+  split(match, start) {
+    const [address] = match.split(":");
+    if (address.split(".").some((n) => Number(n) > 255)) return [];
+    const pieces: Piece[] = [];
+    for (const m of match.matchAll(/\d+|[.:]/g)) {
+      const at = start + m.index;
+      const spoken = m[0] === "." ? "dot" : m[0] === ":" ? "colon" : m[0];
+      pieces.push({ sourceStart: at, sourceEnd: at + m[0].length, spoken });
+    }
+    return pieces;
+  },
+};
+
+/** One path segment; may start with "." (dotfiles like ".github"). */
+const SEGMENT = String.raw`\.?[\w-]+(?:\.[\w-]+)*`;
+
 const path: Detector = {
   name: "path",
-  pattern: /(?:\.{1,2}\/|~\/|\/)?[\w-]+(?:\.[\w-]+)*(?:\/[\w-]+(?:\.[\w-]+)*)+(?![\w/])/y,
+  // Anchored ("/usr", "./a", "~/.bashrc") with 1+ segments, or unanchored with 2+ segments.
+  pattern: new RegExp(
+    String.raw`(?:(?:\.{1,2}\/|~\/|\/)${SEGMENT}(?:\/${SEGMENT})*|${SEGMENT}(?:\/${SEGMENT})+)(?![\w/])`,
+    "y",
+  ),
   split(match, start) {
     const segments = match.replace(/^(?:\.{1,2}|~)?\//, "").split("/");
     const anchored = /^(?:\.{1,2}\/|~\/|\/)/.test(match);
     const last = segments[segments.length - 1];
     const ext = last.includes(".") ? last.slice(last.lastIndexOf(".") + 1).toLowerCase() : "";
     if (segments.every((s) => /^\d+$/.test(s))) return []; // dates like 10/08/2026
-    if (!anchored && segments.length < 3 && !FILE_EXTENSIONS.has(ext)) return []; // and/or, km/h
+    if (!anchored && !FILE_EXTENSIONS.has(ext)) {
+      if (segments.length < 3) return []; // and/or, km/h
+      if (!segments.some(looksTechnical)) return []; // he/she/they, Mon/Wed/Fri
+    }
     return speakTechnical(match, start);
   },
+};
+
+const dotfile: Detector = {
+  name: "dotfile",
+  // Only after a space, bracket, quote or path start, so "wait...then" stays prose.
+  pattern: /(?<=^|[\s(\["'`])\.[A-Za-z][\w-]*(?:\.[\w-]+)*(?![\w])/y,
+  split: speakTechnical,
 };
 
 const fileName: Detector = {
   name: "fileName",
   pattern: /[\w-]+(?:\.[\w-]+)*\.[A-Za-z0-9]+(?![\w])/y,
   split(match, start) {
+    if (isAbbreviation(match)) return []; // D.C., A.C.
     const ext = match.slice(match.lastIndexOf(".") + 1).toLowerCase();
     return FILE_EXTENSIONS.has(ext) ? speakTechnical(match, start) : [];
   },
@@ -63,7 +117,7 @@ const fileName: Detector = {
 
 const version: Detector = {
   name: "version",
-  pattern: /v?\d+(?:\.\d+)+(?:-[A-Za-z0-9]+)?(?![\w.]?\w)/y,
+  pattern: /v?\d+(?:\.\d+)+(?:-[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)?(?![\w.]?\w)/y,
   split(match, start) {
     const hasV = match.startsWith("v");
     const dash = match.indexOf("-");
@@ -75,7 +129,7 @@ const version: Detector = {
       const at = start + (hasV ? 1 : 0) + m.index;
       pieces.push({ sourceStart: at, sourceEnd: at + m[0].length, spoken: m[0] === "." ? "point" : m[0] });
     }
-    if (dash !== -1) pieces.push(...splitName(match.slice(dash + 1), start + dash + 1));
+    if (dash !== -1) pieces.push(...speakTechnical(match.slice(dash + 1), start + dash + 1));
     return pieces;
   },
 };
@@ -84,7 +138,7 @@ const dottedName: Detector = {
   name: "dottedName",
   pattern: /[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+(?![\w])/y,
   split(match, start) {
-    if (match.split(".").every((part) => part.length === 1)) return []; // e.g., a.m., U.S.
+    if (isAbbreviation(match)) return []; // e.g., a.m., U.S., Ph.D.
     return speakTechnical(match, start);
   },
 };
@@ -115,10 +169,14 @@ const keyCombo: Detector = {
   },
 };
 
+/** Surnames with an inner capital ("McDonald", "DiCaprio") are prose, not camelCase. */
+const PROSE_NAME = /^(?:Mc|Mac|Di|De|Le|La|Van|Von|O)[A-Z][a-z]+$/;
+
 const identifier: Detector = {
   name: "identifier",
   pattern: /[A-Za-z_][A-Za-z0-9_]*(?![\w])/y,
   split(match, start) {
+    if (!match.includes("_") && (match.length <= 4 || PROSE_NAME.test(match))) return []; // PhD, McDonald
     const isCode = match.includes("_") || /[a-z][A-Z]/.test(match) || /[A-Z]{2,}[a-z]{2,}/.test(match);
     return isCode ? splitName(match, start) : [];
   },
@@ -126,7 +184,11 @@ const identifier: Detector = {
 
 const operator: Detector = {
   name: "operator",
-  pattern: new RegExp(`(?<=\\s)(?:${OPERATORS.map(escape).join("|")})(?=\\s|$)`, "y"),
+  // Between operands on the same line, so list ("* item") and quote ("> text") markers stay prose.
+  pattern: new RegExp(
+    `(?<=[\\w)\\]}"'][ \\t]+)(?:${OPERATORS.map(escape).join("|")})(?=[ \\t]+[\\w(\\[{"'$!-])`,
+    "y",
+  ),
   split(match, start) {
     return [{ sourceStart: start, sourceEnd: start + match.length, spoken: OPERATOR_NAMES[match] }];
   },
@@ -146,7 +208,9 @@ const pronounced: Detector = {
 export const DETECTORS: readonly Detector[] = [
   url,
   email,
+  ip,
   path,
+  dotfile,
   fileName,
   version,
   dottedName,

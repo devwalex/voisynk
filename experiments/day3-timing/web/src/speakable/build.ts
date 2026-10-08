@@ -2,9 +2,10 @@ import { DETECTORS } from "./detectors";
 import type { Piece, Segment, SpeakableText } from "./types";
 
 const WORD_CHAR = /[A-Za-z0-9_]/;
-/** No space is inserted before these (after a piece) or after these (before a piece). */
-const CLOSING = /^[.,;:!?)\]}"'`]/;
-const OPENING = /[(\[{"'`]$/;
+/** Verbatim text ending like this gets a space before a following piece ("x) foo"). */
+const SPACE_BEFORE_PIECE = /[A-Za-z0-9)\]}]$/;
+/** Verbatim text starting like this gets a space after a preceding piece ("discount (total"). */
+const SPACE_AFTER_PIECE = /^[A-Za-z0-9(\[{]/;
 
 /** Detectors only start where the previous character is not part of a word. */
 function isWordStart(source: string, i: number): boolean {
@@ -30,15 +31,16 @@ export function toSpeakable(source: string): SpeakableText {
   let lastKind: Segment["kind"] | null = null;
 
   const append = (kind: Segment["kind"], text: string, sourceStart: number, sourceEnd: number) => {
-    // Separate pieces from their neighbours with a space so each piece is its own spoken word,
-    // except before closing punctuation ("json.") or after opening punctuation ("`npm").
+    // Separate pieces from each other, and from glued words or brackets, so each piece is its own
+    // spoken word. Other punctuation stays attached ("json.", "`npm", "<my", "id>") so a spaced
+    // "<" or ">" is never read aloud as "less than" / "greater than".
     const needsSpace =
       lastKind !== null &&
       !/\s$/.test(speakable) &&
       !/^\s/.test(text) &&
       (kind === "piece"
-        ? lastKind === "piece" || !OPENING.test(speakable)
-        : !CLOSING.test(text));
+        ? lastKind === "piece" || SPACE_BEFORE_PIECE.test(speakable)
+        : SPACE_AFTER_PIECE.test(text));
     if (needsSpace) speakable += " ";
     segments.push({ kind, sourceStart, sourceEnd, spokenStart: speakable.length, spokenEnd: speakable.length + text.length });
     speakable += text;

@@ -27,6 +27,8 @@ describe("toSpeakable", () => {
   it("separates pieces from glued text, except around brackets and quotes", () => {
     expect(speak("applyDiscount(total * 0.9);")).toBe("apply discount (total times 0.9);");
     expect(speak("run `npm install`")).toBe("run `N P M install`");
+    expect(speak("Map<string, UserId>")).toBe("Map<string, user I D>");
+    expect(speak("Render <MyComponent /> here")).toBe("Render <my component /> here");
   });
 
   it("leaves plain prose unchanged", () => {
@@ -39,6 +41,8 @@ describe("toSpeakable", () => {
     for (const text of [
       "e.g.", "a.m.", "U.S.", "Dr. Smith", "in 2026.", "3.14", "1.5", "95%", "well-known",
       ">Reload", "x-ray", "and/or", "km/h", "Voisynk - a reading tool", "the ID card", "press Shift",
+      "Washington, D.C.", "a Ph.D. in", "McDonald's", "he/she/they", "Items:\n* first\n* second",
+      "Quote:\n> hello", "wait...then", "a PhD", "NaN",
     ]) {
       expect(speak(text)).toBe(text);
     }
@@ -79,6 +83,30 @@ describe("findViolation", () => {
   it("reports a verbatim segment whose text differs", () => {
     const st = identitySpeakable("abc");
     expect(findViolation({ ...st, speakable: "abd" })).toMatch(/verbatim text differs/);
+  });
+
+  it("reports source whitespace dropped from every segment", () => {
+    const st = {
+      source: "a b",
+      speakable: "ab",
+      segments: [
+        { kind: "verbatim" as const, sourceStart: 0, sourceEnd: 1, spokenStart: 0, spokenEnd: 1 },
+        { kind: "verbatim" as const, sourceStart: 2, sourceEnd: 3, spokenStart: 1, spokenEnd: 2 },
+      ],
+    };
+    expect(findViolation(st)).toMatch(/dropped source whitespace/);
+  });
+
+  it("reports a double inserted space", () => {
+    const st = {
+      source: "a.b",
+      speakable: "a  b",
+      segments: [
+        { kind: "piece" as const, sourceStart: 0, sourceEnd: 1, spokenStart: 0, spokenEnd: 1 },
+        { kind: "piece" as const, sourceStart: 2, sourceEnd: 3, spokenStart: 3, spokenEnd: 4 },
+      ],
+    };
+    expect(findViolation(st)).toMatch(/double space/);
   });
 
   it("reports uncovered spoken text", () => {

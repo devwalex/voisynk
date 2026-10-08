@@ -46,19 +46,45 @@ export const PRONUNCIATIONS: Readonly<Record<string, string>> = {
   cmd: "command",
   alt: "alt",
   shift: "shift",
+  yml: "yaml",
+  cpp: "C plus plus",
+  pkg: "package",
+  json: "json",
 };
+
+/** Acronyms that stay spelled out even inside SCREAMING_SNAKE_CASE names, keyed by lowercase. */
+const ACRONYMS: ReadonlySet<string> = new Set([
+  "api", "url", "uri", "http", "https", "html", "css", "xml", "sql", "ui", "ux", "cpu", "gpu",
+  "os", "db", "aws", "sdk", "cli", "jwt", "uuid", "tls", "ssl", "dns", "ip", "tcp", "udp",
+]);
 
 export const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "json", "ts", "tsx", "js", "jsx", "mjs", "cjs", "md", "py", "txt", "yaml", "yml", "toml",
   "html", "css", "sh", "rs", "go", "java", "c", "h", "cpp", "wav", "png", "jpg", "svg", "pdf", "lock",
 ]);
 
-/** How one name part is spoken: lexicon, else 2–4 capitals spelled out, else unchanged. */
+const spell = (letters: string) => letters.toUpperCase().split("").join(" ");
+
+/**
+ * How one name part is spoken: lexicon, else 2–4 capitals spelled out, else 2–4 lowercase
+ * letters with no vowel spelled out ("tsx"), else unchanged.
+ */
 export function speakPart(part: string): string {
   const known = PRONUNCIATIONS[part.toLowerCase()];
   if (known) return known;
-  if (/^[A-Z]{2,4}$/.test(part)) return part.split("").join(" ");
+  if (/^[A-Z]{2,4}$/.test(part)) return spell(part);
+  if (/^[a-z]{2,4}$/.test(part) && !/[aeiouy]/.test(part)) return spell(part);
   return part;
+}
+
+/** A part of a SCREAMING_SNAKE_CASE name: a word ("NODE" → "node") unless it is an acronym. */
+function speakConstantPart(part: string): string {
+  const lower = part.toLowerCase();
+  const known = PRONUNCIATIONS[lower];
+  if (known) return known;
+  if (/^\d+$/.test(part)) return part;
+  if (ACRONYMS.has(lower) || !/[AEIOUY]/.test(part)) return spell(part);
+  return lower;
 }
 
 /** Name parts: camelCase words, acronyms, lowercase runs, digit runs. "_" and "-" are skipped. */
@@ -69,10 +95,11 @@ const NAME_PART = /[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+/g;
  * `start` is the name's absolute offset in the source. Separators ("_", "-") are silent.
  */
 export function splitName(text: string, start: number): Piece[] {
+  const isConstant = text.includes("_") && !/[a-z]/.test(text);
   const pieces: Piece[] = [];
   for (const match of text.matchAll(NAME_PART)) {
     const part = match[0];
-    const spoken = speakPart(part);
+    const spoken = isConstant ? speakConstantPart(part) : speakPart(part);
     pieces.push({
       sourceStart: start + match.index,
       sourceEnd: start + match.index + part.length,
