@@ -1,0 +1,97 @@
+# Day 3 Timing Experiment: Findings
+
+Date: 2026-10-08
+Kokoro: 0.9.4 (misaki 0.9.4, torch 2.14.1), voice `af_heart`, American English
+Browser: Chrome
+Audio output device: not recorded
+
+## 1. Do Kokoro native timings work?
+
+**Yes.** Every spoken word in every sample came back with a start and end time. No sample needed an aligner.
+
+| Sample | Words | Audio | Kokoro chunks | Unmapped |
+| --- | --- | --- | --- | --- |
+| hello | 4 | 2.30s | 1 | 0 |
+| messy | 33 | 14.80s | 1 | 0 |
+| long | 226 | 74.20s | 4 | 0 |
+| code | 93 | 60.55s | 7 | 0 |
+
+## 2. Sync quality (by eye, Chrome)
+
+| Sample | 0.75× | 1× | 1.5× | Notes |
+| --- | --- | --- | --- | --- |
+| hello | ✅ | ✅ | ✅ | |
+| messy | | ✅ | | numbers, abbreviations, quotes all in sync |
+| long | | ✅ | | last paragraph as in sync as the first |
+| code | | ✅ | | long single words (URL, file path) start and end in sync |
+
+**Chunk joins:**
+- Times stay continuous across Kokoro chunks.
+- In each chunk, the audio length exactly equals the length implied by its timestamps (zero-sample difference, checked in review).
+- The only pauses at chunk boundaries are about 0.55s of natural silence.
+
+## 3. Token text: written or spoken form?
+
+**Written form.** Kokoro (through misaki and spaCy) reports each token as it appears in the source, and only normalizes the pronunciation:
+
+- **Prose:** `Dr.`, `5` (from `$5`), `3.14`, `2026`, `10:30`, `a.m.`, `Jan.`, `5th` and `e.g.` all keep their written form.
+- **Contractions:** `Don't` and `it's` are single tokens, not `Do` + `n't`.
+- **Code-like strings stay one token:**
+  - `getUserById`, `user_id`, `--save-dev`, `src/utils/fetch-user.ts`, `dev@voisynk.io`, `v2.3.1-beta`, `Ctrl+Shift+P`
+  - the whole URL `https://github.com/voisynk/core/blob/main/README.md`
+- **Whitespace defines tokens,** so pieces of code get glued together: `items.reduce((sum` and `applyDiscount(total` are each one token.
+
+This is why mapping back to the source is nearly trivial: 356/356 words map onto the correct source text.
+
+## 4. Unmapped words
+
+None in any sample.
+
+Some words highlight with their trailing punctuation trimmed. This is expected from `normalize`:
+- `Dr.` → `Dr`, `e.g.` → `e.g`, `a.m.` → `a.m`, `Jan.` → `Jan`
+- `95%` → `95`
+- `>Reload` → `Reload`
+- `--save-dev` → `save-dev`
+
+Tokens with no letter or digit are dropped by `generate.py`, so they never get a highlight: `$`, `—`, quotes, `{ }`, `=>`, `+`, `>=`, `*`, `<`. While they are spoken, the previous word stays highlighted.
+
+## 5. Pronunciation of technical text (main open problem)
+
+These are pronunciation problems, not timing problems. The words that are spoken stay in sync with the highlight.
+
+- **`=>` is under-read:** only "equals" is spoken; the `>` is skipped.
+- **`users.json` sounds wrong:** the dot is treated as a full stop (a pause) instead of being read as "users dot json".
+- **The URL loses its dots:** they are not spoken.
+- **The URL is one 8.3-second word.** It stays in sync, but a single highlight sitting on the whole URL doesn't help the listener follow along.
+
+**What this means for the Core:** technical text must be rewritten into speakable text before it reaches any speech engine. For example, `users.json` becomes "users dot json". Once the engine speaks words that aren't in the source ("dot"), `mapWords` can no longer find them in the source text. So the Core's Text Processing should produce speakable segments that each carry their source range. Timed words then map onto the speakable text (trivial, since the Core wrote it) and go back to the source through that segment table. This needs its own design.
+
+## 6. Verdict
+
+- **Native timings good enough for the MVP:** **yes**, for plain prose and for prose containing code, at 0.75×, 1× and 1.5×, including multi-chunk text.
+- **Separate aligner needed:** **no**, not for Kokoro. Keep the Timing Independence boundary for future engines that lack native timing.
+- **Mapping changes needed in the Core:** `mapWords` and `wordAt` are worth carrying forward. Before `mapWords` moves into the Core:
+  - limit its search to the window (today `indexOf` scans to the end of the text)
+  - cap how far the window can grow
+  - add a test that ranges always increase and never overlap
+
+## 7. Known limitations
+
+- **Spoken-form engines:** an engine that reports spoken forms ("Doctor", "five") would break substring matching. After several misses, the widening window could also match a common word far ahead.
+- **Lowercasing that changes length:** characters like `İ` change length when lowercased, which would shift ranges. No sample contains one.
+- **Timing granularity:** times come from Kokoro's predicted durations, not from aligning against the actual audio. They sit on a grid of roughly 12.5–25ms, and adjacent words share boundaries.
+- **Highlight fade:** the highlight fades in over 60ms, which adds a slight visual lag.
+- **Audio output delay:** the audio device wasn't recorded. Bluetooth output would make the highlight look early.
+- **Only Chrome was tested.**
+- **macOS setup friction:**
+  - the espeak-ng library bundled with `espeakng-loader` needed a data-path workaround (`fix_espeak_data_path` in `generate.py`)
+  - `transformers>=4.40` had to be pinned
+  - the first run downloads about 300MB
+  - the workaround leaves a temp directory behind on each run
+- **Partial timestamp loss would go unnoticed:** `generate.py` fails loudly only if *no* word has a timestamp; losing some words would not be reported. It didn't happen in any sample.
+
+## 8. Changes to TECHNICAL_DECISION.md
+
+- **§4 (TTS engine decision):** choose **Kokoro** as the first engine. It provides native word timings, so the MVP doesn't need an aligner.
+- **§7 (Alignment engine):** keep the boundary, but defer building any aligner.
+- **New, under Text Processing:** a **speakable-text layer** with source-range mapping is required for technical text (code, file names, URLs, symbols). It is the next design topic.
