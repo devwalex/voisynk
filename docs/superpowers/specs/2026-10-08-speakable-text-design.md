@@ -174,7 +174,8 @@ export const DETECTORS: Detector[]; // in priority order
 - Scans from left to right. At each word-start position it tries `DETECTORS` in order, and the first match that returns at least one piece wins.
 - Text between matches becomes one verbatim segment, copied unchanged. Empty runs are skipped.
 - A match's pieces are appended in order, separated by single spaces.
-  - A single space is also inserted between a piece and adjacent verbatim text when that text doesn't already have whitespace at the boundary. For example, `applyDiscount(total` gives "apply discount (total".
+  - A single space is also inserted between a piece and adjacent verbatim text when there's no whitespace at the boundary. For example, `applyDiscount(total` gives "apply discount (total".
+  - Exceptions: no space before closing punctuation (`. , ; : ! ? ) ] } " ' `` ` ``) and none after opening punctuation (`( [ { " ' `` ` ``). So `see users.json.` gives "see users dot json." and `` `npm `` gives "`N P M".
   - These added spaces belong to no segment.
 - Never throws. Text no detector matches is verbatim.
 - Plain prose with no technical words gives `speakable === source` and one verbatim segment.
@@ -185,6 +186,12 @@ export const DETECTORS: Detector[]; // in priority order
   - For a verbatim segment, it uses the exact translated sub-range.
   - For a piece segment, it uses the whole piece source range.
 - Returns the union `[min start, max end]`, or `null` if no segment overlaps (e.g. the range covers only an inserted space).
+
+`toSourceWords(st, words: MappedWord[]): { words: MappedWord[]; noSource: number[] }` applies `toSourceRange` to every word placed by `mapWords`. Words without a source become unmapped, and their indices are returned in `noSource`. The page uses this pure helper so the translation is unit-tested.
+
+### `src/speakable/invariants.ts`: `findViolation(st): string | null`
+
+Checks invariants 1–4 and describes the first violation. It is used by the tests and by `prepare.ts`.
 
 ### `scripts/prepare.ts`
 
@@ -247,13 +254,13 @@ cd ../speech && uv run generate.py ../out/speakable/code.txt
 
 | Source | Speakable |
 | --- | --- |
-| `` `npm install voisynk --save-dev` `` | `N P M install voisynk dash dash save dev` |
+| `` `npm install voisynk --save-dev` `` | `` `N P M install voisynk dash dash save dev` `` |
 | `reader.play({ speed: 1.5 })` | `reader dot play ({ speed: 1.5 })` (brackets stay in verbatim prose; Kokoro already ignores them) |
 | `getUserById` | `get user by I D` |
 | `user_id` | `user I D` |
 | `users.json` | `users dot json` |
 | `src/utils/fetch-user.ts` | `source slash utils slash fetch user dot T S` |
-| `items.reduce((sum, x) => sum + x.price, 0);` | `items dot reduce ((sum, x) arrow sum plus x dot price , 0);` |
+| `items.reduce((sum, x) => sum + x.price, 0);` | `items dot reduce ((sum, x) arrow sum plus x dot price, 0);` |
 | `total >= 100` | `total greater than or equal to 100` |
 | `applyDiscount(total * 0.9)` | `apply discount (total times 0.9)` |
 | URL | `github dot com slash voisynk slash core slash blob slash main slash read me dot M D` |
