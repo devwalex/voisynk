@@ -1437,7 +1437,7 @@ In `experiments/day3-timing/web/index.html`, make three edits:
 - [ ] **Step 3: Typecheck and test**
 
 Run: `cd experiments/day3-timing/web && npm run typecheck && npm test`
-Expected: clean, and 75 tests pass.
+Expected: clean, and 78 tests pass.
 
 - [ ] **Step 4: Regenerate `code` with the speakable step**
 
