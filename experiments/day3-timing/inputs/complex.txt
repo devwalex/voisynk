@@ -1,0 +1,12 @@
+Setting up the dev environment takes about 10 minutes. Clone https://github.com/voisynk/voisynk-core.git, then copy .env.example to .env and set NODE_ENV=development and OPENAI_API_KEY to your key. On macOS, add the alias to ~/.zshrc and restart the terminal with Cmd+Q.
+
+Dr. McDonald, who has a Ph.D. from a university in Washington, D.C., reviewed the design on Jan. 5th at 10:30 a.m. She/he/they all agreed: the parser in src/core/text/parseDocument.ts was too slow, e.g. it took 3.5 seconds on a 2 MB file.
+
+The fix landed in v2.4.0-rc.1. In packages/reader/src/useReaderState.tsx, we replaced the loop with getWordAt(timings, currentTime), and now if elapsed >= duration && !isLooping the player stops. A request to http://localhost:3000/api/v1/documents?id=42&format=json returns in under 50 ms, and the staging server at 10.0.0.12:8080 matches it.
+
+Things to check before release:
+* run npm test and make sure HTTP_PROXY is unset
+* confirm that `maxRetries` = `3` in config/retry.yml
+> Note: the iPad and iOS builds still use the old WebAudioPlayer class.
+
+Questions? Email support@voisynk.io or ping @usman in the #dev channel. Thanks, and happy reading!
