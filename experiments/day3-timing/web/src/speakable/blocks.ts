@@ -34,6 +34,12 @@ interface Line {
 const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
+/** First word of a fence's info string, lowercased, without braces or backticks ("{python}" → "python"). */
+function languageTag(info: string): string | null {
+  const word = info.trim().split(/\s+/)[0].toLowerCase().replace(/[{}`]/g, "").replace(/^\./, "");
+  return word || null;
+}
+
 function splitLines(source: string): Line[] {
   const lines: Line[] = [];
   let start = 0;
@@ -80,7 +86,7 @@ export function splitBlocks(source: string): Region[] {
       kind: "code",
       start: openLine.start,
       end: closeLine.end,
-      lang: info.trim().split(/\s+/)[0].toLowerCase() || null,
+      lang: languageTag(info),
       open: [openLine.start, openLine.end],
       body: [openLine.end, closeLine.start],
       close: [closeLine.start, closeLine.end],

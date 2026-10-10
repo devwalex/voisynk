@@ -21,16 +21,19 @@ export class SpeakableBuilder {
     if (end > start) this.append("verbatim", this.source.slice(start, end), start, end);
   }
 
-  /** Speak `spoken` in place of source[start, end). */
-  addPiece(spoken: string, start: number, end: number): void {
-    this.append("piece", spoken, start, end);
+  /**
+   * Speak `spoken` in place of source[start, end). `separate` forces a space before the piece
+   * even after punctuation (used for "comment" after code like `foo();`).
+   */
+  addPiece(spoken: string, start: number, end: number, separate = false): void {
+    this.append("piece", spoken, start, end, separate);
   }
 
   result(): SpeakableText {
     return { source: this.source, speakable: this.speakable, segments: this.segments };
   }
 
-  private append(kind: Segment["kind"], text: string, sourceStart: number, sourceEnd: number): void {
+  private append(kind: Segment["kind"], text: string, sourceStart: number, sourceEnd: number, separate = false): void {
     // Separate pieces from each other, and from glued words or brackets, so each piece is its own
     // spoken word. Other punctuation stays attached ("json.", "`npm", "<my", "id>") so a spaced
     // "<" or ">" is never read aloud as "less than" / "greater than".
@@ -39,7 +42,7 @@ export class SpeakableBuilder {
       !/\s$/.test(this.speakable) &&
       !/^\s/.test(text) &&
       (kind === "piece"
-        ? this.lastKind === "piece" || SPACE_BEFORE_PIECE.test(this.speakable)
+        ? separate || this.lastKind === "piece" || SPACE_BEFORE_PIECE.test(this.speakable)
         : SPACE_AFTER_PIECE.test(text));
     if (needsSpace) this.speakable += " ";
     this.segments.push({

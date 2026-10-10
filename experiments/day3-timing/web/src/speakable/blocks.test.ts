@@ -36,6 +36,8 @@ describe("splitBlocks", () => {
   it("reads the language from the first word of the info string, lowercased", () => {
     const [block] = splitBlocks("```Python title=x\npass\n```");
     expect(block).toMatchObject({ kind: "code", lang: "python" });
+    const [braced] = splitBlocks("```{python}\npass\n```");
+    expect(braced).toMatchObject({ kind: "code", lang: "python" });
     const [plain] = splitBlocks("```\npass\n```");
     expect(plain).toMatchObject({ kind: "code", lang: null });
   });

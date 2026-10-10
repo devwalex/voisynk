@@ -57,6 +57,38 @@ describe("reading a short block", () => {
   });
 });
 
+describe("language-aware comments", () => {
+  it("does not treat // as a comment in Python or shell", () => {
+    expect(speak("```python\nmid = (lo + hi) // 2\n```")).not.toMatch(/comment/);
+    expect(speak("```sh\necho ${PATH//:/ }\n```")).not.toMatch(/comment/);
+  });
+
+  it("does not treat # as a comment in JavaScript, or $# as one in shell", () => {
+    expect(speak("```js\nconst x = a # b\n```")).not.toMatch(/comment/);
+    expect(speak("```sh\necho $#\n```")).not.toMatch(/comment/);
+  });
+
+  it("has no line comments in HTML or CSS", () => {
+    expect(speak('```html\n<a href="//x.com">x</a>\n```')).not.toMatch(/comment/);
+    expect(speak("```css\na { color: #fff; }\n```")).not.toMatch(/comment/);
+  });
+
+  it("still finds the right markers per language", () => {
+    expect(speak("```py\n# note\n```")).toBe("Python code.\ncomment note\nEnd of code.");
+    expect(speak("```go\nx := 1 // note\n```")).toMatch(/comment note/);
+  });
+
+  it("puts a space before a comment glued to code", () => {
+    expect(speak("```js\nfoo();// note\n```")).toBe("JavaScript code.\nfoo(); comment note\nEnd of code.");
+  });
+
+  it("keeps a URL whole when a comment follows it", () => {
+    expect(speak("```python\nsee https://example.com/# section\n```")).toBe(
+      "Python code.\nsee example dot com slash comment section\nEnd of code.",
+    );
+  });
+});
+
 describe("summarizing a long block", () => {
   const longBlock = (lines: number, lang = "python") =>
     ["```" + lang, ...Array.from({ length: lines }, (_, i) => `x${i} = ${i}`), "```"].join("\n");
@@ -80,6 +112,11 @@ describe("summarizing a long block", () => {
   it("does not count blank lines", () => {
     const source = "```\n" + Array.from({ length: 8 }, (_, i) => `line${i}`).join("\n\n") + "\n```";
     expect(speak(source)).toMatch(/^Code\.\nline0/);
+  });
+
+  it("summarizes a short block that is very wide", () => {
+    const source = "```js\n" + "var a=1;".repeat(100) + "\n```";
+    expect(speak(source)).toBe("JavaScript code block, 1 line, skipped.");
   });
 
   it("says Code block when there is no language", () => {
@@ -109,6 +146,9 @@ describe("languageName and lineCount", () => {
     expect(languageName("cpp")).toBe("C plus plus");
     expect(languageName("html")).toBe("H T M L");
     expect(languageName("zig")).toBe("zig");
+    expect(languageName("c#")).toBe("C sharp");
+    expect(languageName("php")).toBe("P H P");
+    expect(languageName("123")).toBeNull();
     expect(languageName("plaintext")).toBeNull();
     expect(languageName(null)).toBeNull();
   });

@@ -23,14 +23,16 @@ function detect(source: string, i: number): { end: number; pieces: Piece[] } | n
 
 /**
  * Speak source[from, to) as prose: technical words become pieces, everything else is copied
- * verbatim. Matches never extend past `to`.
+ * verbatim. Detectors see `to` as the end of the text, so a match is clipped there rather than
+ * rejected (a URL right before a comment marker stays whole); lookbehinds still see earlier text.
  */
 export function scanProse(builder: SpeakableBuilder, source: string, from: number, to: number): void {
+  const text = to === source.length ? source : source.slice(0, to);
   let verbatimStart = from;
   let i = from;
   while (i < to) {
-    const found = isWordStart(source, i) ? detect(source, i) : null;
-    if (!found || found.end > to) {
+    const found = isWordStart(text, i) ? detect(text, i) : null;
+    if (!found) {
       i++;
       continue;
     }
