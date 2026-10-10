@@ -101,25 +101,44 @@ export function speakCodeBlock(builder: SpeakableBuilder, source: string, region
 | c | C |
 | cpp, c++ | C plus plus |
 | ruby, rb | Ruby |
+| cs, csharp, c# | C sharp |
+| kotlin, kt | Kotlin |
+| swift | Swift |
+| php | P H P |
+| md, markdown | Markdown |
+| xml | X M L |
+| dockerfile | Dockerfile |
 | diff | diff |
 | text, txt, plaintext, or `null` | *(none)* |
 
-- Any other tag is spoken via `speakPart(tag)`.
+- Any other tag is spoken via `speakPart(tag)`. A tag with no letters counts as no language.
+- Tags are cleaned first: `{python}` → `python` (RMarkdown/Quarto style), and backticks are removed.
 - The **label** is `"<Name> code"`, or `"Code"` when there is no name.
 
-### Read mode (non-blank lines ≤ `MAX_READ_LINES`)
+### Read mode (non-blank lines ≤ `MAX_READ_LINES` and non-whitespace characters ≤ `MAX_READ_CHARS` = 600)
 
 | Part | Spoken | Mapped to |
 | --- | --- | --- |
 | Opening fence | `"<label>."`, e.g. "TypeScript code." | `open` range (one piece) |
 | Newlines and blank lines | verbatim source characters (silent) | themselves |
 | Each code line | the code part, scanned exactly like prose (`scanProse`), so detectors apply and brackets, semicolons and indentation stay verbatim | per word or piece |
-| Comment marker | "comment" | the marker characters (one piece) |
+| Comment marker | "comment", always preceded by a space when it follows code (`foo();// x` → "foo(); comment x") | the marker characters (one piece) |
 | Comment text | scanned like prose | per word or piece |
 | Closing fence | "End of code." | `close` range (one piece) |
 
+**Comment markers depend on the language:**
+
+| Languages | Markers |
+| --- | --- |
+| py, python, sh, bash, zsh, shell, console, yaml, yml, toml, rb, ruby, r, perl, make, makefile, dockerfile | `#` only |
+| ts, tsx, js, jsx, mjs, cjs, go, rust, rs, java, c, cpp, c#, cs, csharp, swift, kotlin, kt, php, scss, jsonc | `//` only |
+| css, html, xml, json, md, markdown, diff, text, txt, plaintext | none |
+| anything else, or no language | both |
+
+So Python's floor division `a // b` and shell's `${PATH//:/ }` aren't comments.
+
 **Comment rule**, per line:
-- The comment starts at the first `//`, or at the first `#` that is followed by a space or tab or ends the line. It runs to the end of the line.
+- The comment starts at the first allowed marker. That is `//`, or a `#` that is followed by a space or tab or ends the line and doesn't come right after `$` (shell's `$#`). It runs to the end of the line.
 - So `#include`, `#!/bin/sh` and `a#b` are not comments.
 - The code part before the comment is scanned first.
 - Known limitation: a `//` or `# ` inside a string literal is taken as a comment.
@@ -145,7 +164,9 @@ End of code.
 
 The exact spacing follows the builder's spacing rule.
 
-### Summary mode (non-blank lines > `MAX_READ_LINES`)
+### Summary mode (non-blank lines > `MAX_READ_LINES`, or more than `MAX_READ_CHARS` non-whitespace characters)
+
+The character cutoff catches short but very wide blocks, such as a one-line minified bundle or a base64 blob. These are summarized as "JavaScript code block, 1 line, skipped."
 
 - One piece: `"<label> block, <n> lines, skipped."`, e.g. "Python code block, 12 lines, skipped.", or "Code block, 12 lines, skipped." when there is no language.
 - It is mapped to the **whole region** `[start, end)`, so the page highlights the entire block while the summary is spoken.
@@ -156,7 +177,7 @@ The exact spacing follows the builder's spacing rule.
 | File | Change |
 | --- | --- |
 | `src/speakable/builder.ts` (new) | `SpeakableBuilder`: `addVerbatim(start, end)`, `addPiece(spoken, start, end)`, `result(): SpeakableText`. It owns the segment list and the **existing** spacing rule, moved unchanged from `build.ts`. |
-| `src/speakable/scan.ts` (new) | `scanProse(builder, source, from, to)`: the existing detector loop, moved from `build.ts` and limited to `[from, to)` (a match may not end past `to`). Text between matches goes to `addVerbatim`. It lives in its own file so `code.ts` can use it without a circular import. |
+| `src/speakable/scan.ts` (new) | `scanProse(builder, source, from, to)`: the existing detector loop, moved from `build.ts` and limited to `[from, to)`. Detectors see `to` as the end of the text, so a match is clipped there rather than rejected (a URL right before a comment marker stays whole). Text between matches goes to `addVerbatim`. It lives in its own file so `code.ts` can use it without a circular import. |
 | `src/speakable/build.ts` | `toSpeakable(source)` runs `splitBlocks` and dispatches each region to `scanProse` or `speakCodeBlock`. `identitySpeakable` is unchanged. |
 | `src/speakable/blocks.ts` (new) | `Region`, `splitBlocks` |
 | `src/speakable/code.ts` (new) | `MAX_READ_LINES`, `languageName`, `speakCodeBlock`, comment splitting |
