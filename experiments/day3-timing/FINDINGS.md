@@ -90,8 +90,48 @@ These are pronunciation problems, not timing problems. The words that are spoken
   - the workaround leaves a temp directory behind on each run
 - **Partial timestamp loss would go unnoticed:** `generate.py` fails loudly only if *no* word has a timestamp; losing some words would not be reported. It didn't happen in any sample.
 
+## 7a. Speakable text (technical words)
+
+Spec: `docs/superpowers/specs/2026-10-08-speakable-text-design.md`.
+
+Pipeline:
+```bash
+cd web && npm run speakable -- ../inputs/<name>.txt
+cd ../speech && uv run generate.py ../out/speakable/<name>.txt
+```
+
+Technical words are rewritten into speakable pieces, each mapped to exact source characters, so Kokoro says "users dot json" while `users.json` stays highlighted on screen.
+
+| Sample | Kokoro words | Unmapped | No source | Pieces |
+| --- | --- | --- | --- | --- |
+| code | 163 | 0 | 0 | 69 |
+| complex | 273 | 0 | 0 | 112 |
+
+**Listening check (user, Chrome, `complex` sample):**
+- **Sync:** fine throughout, including the long URLs and paths. The highlight walks through them piece by piece instead of freezing on one 8-second word.
+- **Sounds right:**
+  - URLs, paths, dotfiles (`.env`, `~/.zshrc`), constants (`NODE_ENV`, `OPENAI_API_KEY`)
+  - versions (`v2.4.0-rc.1`), IPs with ports, operators (`>=`, `&&`, `` `maxRetries` = `3` ``), `Cmd+Q`, emails
+  - `macOS` → "mac O S"
+  - `=` glued in `NODE_ENV=development` is spoken as "equals" by Kokoro itself
+- **Prose traps left as written, as intended:** `Dr. McDonald`, `Ph.D.`, `D.C.`, `She/he/they`, `e.g.`, `a.m.`, the `*` bullets and the `>` quote line.
+- **`@usman` and `#dev`:** Kokoro reads them as "at usman" and "dev". Acceptable.
+- **Fixed after listening:** a unary `!` was silently dropped, so `!isLooping` sounded like "is looping" and the meaning flipped. A new `not` detector now speaks it as "not is looping".
+
+**Still wrong or deferred** (found in code review; none is in the samples):
+- `--port=3000` gets a stray space ("dash dash port =3000").
+- `.NET` → "dot N E T".
+- A single anchored segment in prose (`$5 /month`) is read as a path.
+- `localhost:3000` drops the colon.
+- `50 % rise` → "mod".
+- Word starts are ASCII-only (`naïve_func`).
+- Very long runs like `a.a.a.…` are slow (quadratic).
+- If a sample's audio data is missing, the page shows a cryptic syntax error instead of "run generate.py first".
+
+**What this proves:** a speakable-text layer with piece-level source mapping works with Kokoro end to end. Pronunciation fixes live entirely in the Core's text processing, and timing and highlighting don't need to change.
+
 ## 8. Changes to TECHNICAL_DECISION.md
 
 - **§4 (TTS engine decision):** choose **Kokoro** as the first engine. It provides native word timings, so the MVP doesn't need an aligner.
 - **§7 (Alignment engine):** keep the boundary, but defer building any aligner.
-- **New, under Text Processing:** a **speakable-text layer** with source-range mapping is required for technical text (code, file names, URLs, symbols). It is the next design topic.
+- **New, under Text Processing:** a **speakable-text layer** with source-range mapping is required for technical text (code, file names, URLs, symbols). Built and validated in §7a. It should move into `core/text/` with the next Core work.
