@@ -51,7 +51,7 @@ export type Region =
       end: number;              // = close[1]
       lang: string | null;      // first word of the info string, lowercased; null if absent
       open: [number, number];   // opening fence line, without its newline
-      body: [number, number];   // from the line after `open` up to the start of the closing fence line
+      body: [number, number];   // everything between the fence lines, including the line break after `open`
       close: [number, number];  // closing fence line, without its newline
     };
 
@@ -88,7 +88,7 @@ export function speakCodeBlock(builder: SpeakableBuilder, source: string, region
 | ts, tsx, typescript | TypeScript |
 | js, jsx, javascript, mjs, cjs | JavaScript |
 | py, python | Python |
-| sh, bash, zsh, shell, console | shell |
+| sh, bash, zsh, shell, console | Shell |
 | json | JSON |
 | yaml, yml | YAML |
 | toml | TOML |
@@ -156,7 +156,8 @@ The exact spacing follows the builder's spacing rule.
 | File | Change |
 | --- | --- |
 | `src/speakable/builder.ts` (new) | `SpeakableBuilder`: `addVerbatim(start, end)`, `addPiece(spoken, start, end)`, `result(): SpeakableText`. It owns the segment list and the **existing** spacing rule, moved unchanged from `build.ts`. |
-| `src/speakable/build.ts` | `scanProse(builder, source, from, to)`: the existing detector loop, limited to `[from, to)`. Text between matches goes to `addVerbatim`. `toSpeakable(source)` runs `splitBlocks` and dispatches each region. `identitySpeakable` is unchanged. |
+| `src/speakable/scan.ts` (new) | `scanProse(builder, source, from, to)`: the existing detector loop, moved from `build.ts` and limited to `[from, to)` (a match may not end past `to`). Text between matches goes to `addVerbatim`. It lives in its own file so `code.ts` can use it without a circular import. |
+| `src/speakable/build.ts` | `toSpeakable(source)` runs `splitBlocks` and dispatches each region to `scanProse` or `speakCodeBlock`. `identitySpeakable` is unchanged. |
 | `src/speakable/blocks.ts` (new) | `Region`, `splitBlocks` |
 | `src/speakable/code.ts` (new) | `MAX_READ_LINES`, `languageName`, `speakCodeBlock`, comment splitting |
 
