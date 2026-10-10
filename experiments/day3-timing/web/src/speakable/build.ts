@@ -1,11 +1,16 @@
+import { splitBlocks } from "./blocks";
 import { SpeakableBuilder } from "./builder";
+import { speakCodeBlock } from "./code";
 import { scanProse } from "./scan";
 import type { Segment, SpeakableText } from "./types";
 
-/** Rewrite technical words in `source` into speakable text, keeping a map back to the source. */
+/** Rewrite `source` into speakable text (technical words, code blocks), keeping a map back to it. */
 export function toSpeakable(source: string): SpeakableText {
   const builder = new SpeakableBuilder(source);
-  scanProse(builder, source, 0, source.length);
+  for (const region of splitBlocks(source)) {
+    if (region.kind === "prose") scanProse(builder, source, region.start, region.end);
+    else speakCodeBlock(builder, source, region);
+  }
   return builder.result();
 }
 
