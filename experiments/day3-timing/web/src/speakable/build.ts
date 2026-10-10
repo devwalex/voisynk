@@ -1,12 +1,20 @@
 import { splitBlocks } from "./blocks";
 import { SpeakableBuilder } from "./builder";
 import { speakCodeBlock } from "./code";
+import { speakMarkdown } from "./markdown";
 import { scanProse } from "./scan";
 import type { Segment, SpeakableText } from "./types";
 
-/** Rewrite `source` into speakable text (technical words, code blocks), keeping a map back to it. */
-export function toSpeakable(source: string): SpeakableText {
+/** How the source should be read: plain text (with fenced code) or Markdown. */
+export type SourceFormat = "text" | "markdown";
+
+/** Rewrite `source` into speakable text, keeping a map back to it. */
+export function toSpeakable(source: string, options: { format?: SourceFormat } = {}): SpeakableText {
   const builder = new SpeakableBuilder(source);
+  if (options.format === "markdown") {
+    speakMarkdown(builder, source);
+    return builder.result();
+  }
   for (const region of splitBlocks(source)) {
     if (region.kind === "prose") scanProse(builder, source, region.start, region.end);
     else speakCodeBlock(builder, source, region);
