@@ -130,6 +130,37 @@ Technical words are rewritten into speakable pieces, each mapped to exact source
 
 **What this proves:** a speakable-text layer with piece-level source mapping works with Kokoro end to end. Pronunciation fixes live entirely in the Core's text processing, and timing and highlighting don't need to change.
 
+## 7b. Code blocks
+
+Spec: `docs/superpowers/specs/2026-10-10-speakable-code-blocks-design.md`. Sample: `blocks`, with four fenced blocks (TypeScript, shell, a 12-line Python block, and one with no language).
+
+| Sample | Kokoro words | Unmapped | No source |
+| --- | --- | --- | --- |
+| blocks | 131 | 0 | 0 |
+
+How blocks are spoken:
+- **Short blocks** (8 non-blank lines or fewer, and 600 non-whitespace characters or fewer) are announced ("TypeScript code."), read line by line, and closed ("End of code."). The fence lines highlight during the announcement and the closing.
+- **Longer or wider blocks** are summarized ("Python code block, 12 lines, skipped."), and the whole block highlights.
+- **Comments** are read as "comment: …". The colon was added after listening, because without it "comment" ran straight into the comment text. Measured, the colon gives about 0.26 s more pause.
+- **Comment markers depend on the language:**
+  - Python and shell use `#`
+  - C-like languages use `//`
+  - CSS, HTML and JSON have none
+  - unknown languages use both
+
+  So Python's `a // b` stays division.
+
+Listening check (user, Chrome): fine for now. The comment pause could be lengthened later ("Comment. …").
+
+**Known gaps** (from code review; none are in the samples):
+- **Performance:** `toSpeakable` grows faster than linearly on long documents. 5,000 lines take about 0.9 s and 20,000 lines more than 100 s. The likely cause is regex tests on the growing speakable string in `SpeakableBuilder.append`, though this wasn't profiled. **Fix before the Core handles real documents.**
+- **CSS, HTML and JSON blocks:** a stray `//` stays as written, and after 3 or more punctuation-only tokens one following word can lose its highlight.
+- **PHP:** `#` comments aren't recognized, because `php` uses `//` only.
+- **Unusual fence tags** are spoken awkwardly: `{r, echo=FALSE}`, `js{1,3}`, `python3`, `language-js`.
+- **False comment markers:** a `//` or `# ` inside a string literal or mid-URL (`https://x.com/a//b`) is taken as a comment. This is a known limitation from the spec.
+- **Detector side effects inside code:** SQL `SELECT *` → "times", shell `a > b` → "greater than", and `</a>` → "<slash a>". SQL `--` and block comments (`/* */`, `<!-- -->`) aren't recognized as comments.
+- **Unclosed fences** stay prose as designed, but their backticks are left as written (an unclosed ```` ```js ```` is read as "```J S").
+
 ## 8. Changes to TECHNICAL_DECISION.md
 
 - **§4 (TTS engine decision):** choose **Kokoro** as the first engine. It provides native word timings, so the MVP doesn't need an aligner.
