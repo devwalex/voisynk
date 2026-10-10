@@ -21,7 +21,7 @@ describe("reading a short block", () => {
     expect(speak(source)).toBe(
       [
         "TypeScript code.",
-        "comment sum prices",
+        "comment: sum prices",
         "const total equals items dot reduce ((sum, x) arrow sum plus x dot price, 0);",
         "End of code.",
       ].join("\n"),
@@ -30,7 +30,7 @@ describe("reading a short block", () => {
 
   it("reads a trailing comment after the code on the same line", () => {
     expect(speak("```py\nretries = 3  # try a few times\n```")).toBe(
-      "Python code.\nretries equals 3  comment try a few times\nEnd of code.",
+      "Python code.\nretries equals 3  comment: try a few times\nEnd of code.",
     );
   });
 
@@ -74,17 +74,17 @@ describe("language-aware comments", () => {
   });
 
   it("still finds the right markers per language", () => {
-    expect(speak("```py\n# note\n```")).toBe("Python code.\ncomment note\nEnd of code.");
-    expect(speak("```go\nx := 1 // note\n```")).toMatch(/comment note/);
+    expect(speak("```py\n# note\n```")).toBe("Python code.\ncomment: note\nEnd of code.");
+    expect(speak("```go\nx := 1 // note\n```")).toMatch(/comment: note/);
   });
 
   it("puts a space before a comment glued to code", () => {
-    expect(speak("```js\nfoo();// note\n```")).toBe("JavaScript code.\nfoo(); comment note\nEnd of code.");
+    expect(speak("```js\nfoo();// note\n```")).toBe("JavaScript code.\nfoo(); comment: note\nEnd of code.");
   });
 
   it("keeps a URL whole when a comment follows it", () => {
     expect(speak("```python\nsee https://example.com/# section\n```")).toBe(
-      "Python code.\nsee example dot com slash comment section\nEnd of code.",
+      "Python code.\nsee example dot com slash comment: section\nEnd of code.",
     );
   });
 });

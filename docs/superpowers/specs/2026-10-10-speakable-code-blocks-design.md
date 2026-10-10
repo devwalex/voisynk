@@ -122,7 +122,7 @@ export function speakCodeBlock(builder: SpeakableBuilder, source: string, region
 | Opening fence | `"<label>."`, e.g. "TypeScript code." | `open` range (one piece) |
 | Newlines and blank lines | verbatim source characters (silent) | themselves |
 | Each code line | the code part, scanned exactly like prose (`scanProse`), so detectors apply and brackets, semicolons and indentation stay verbatim | per word or piece |
-| Comment marker | "comment", always preceded by a space when it follows code (`foo();// x` → "foo(); comment x") | the marker characters (one piece) |
+| Comment marker | "comment:" (the colon makes Kokoro pause about 0.26 s more before the comment text), always preceded by a space when it follows code (`foo();// x` → "foo(); comment x") | the marker characters (one piece) |
 | Comment text | scanned like prose | per word or piece |
 | Closing fence | "End of code." | `close` range (one piece) |
 

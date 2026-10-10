@@ -76,7 +76,7 @@ export function findComment(
   return null;
 }
 
-/** Speak one non-blank code line, source[start, end): code part, then "comment" and its text. */
+/** Speak one non-blank code line, source[start, end): code part, then "comment:" and its text. */
 function speakLine(
   builder: SpeakableBuilder,
   source: string,
@@ -91,7 +91,7 @@ function speakLine(
   }
   const at = start + comment.at;
   scanProse(builder, source, start, at);
-  builder.addPiece("comment", at, at + comment.marker, at > start);
+  builder.addPiece("comment:", at, at + comment.marker, at > start);
   scanProse(builder, source, at + comment.marker, end);
 }
 
