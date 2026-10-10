@@ -1,0 +1,41 @@
+To compute the cart total, reduce over the items and apply a discount when it is large enough:
+
+```ts
+// sum every item's price
+const total = items.reduce((sum, x) => sum + x.price, 0);
+if (total >= 100) applyDiscount(total * 0.9); // ten percent off
+```
+
+Install the dependencies and start the dev server:
+
+```sh
+# install once
+npm install
+npm run dev -- --port 3000
+```
+
+The parser itself is longer. You don't need to follow it line by line:
+
+```python
+def parse_document(text: str) -> list[str]:
+    """Split text into sentences."""
+    sentences = []
+    current = []
+    for word in text.split():
+        current.append(word)
+        if word.endswith((".", "!", "?")):
+            sentences.append(" ".join(current))
+            current = []
+    if current:
+        sentences.append(" ".join(current))
+    return sentences
+```
+
+Finally, the config file looks like this:
+
+```
+port: 3000
+logLevel: debug
+```
+
+That's everything you need to get started.
