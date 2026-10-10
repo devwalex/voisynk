@@ -18,8 +18,8 @@ export interface CodeRegion {
   open: [number, number];
   /** Everything between the fence lines, including the line break after `open`. */
   body: [number, number];
-  /** The closing fence line, without its line break. */
-  close: [number, number];
+  /** The closing fence line, without its line break; null when there is none (indented code). */
+  close: [number, number] | null;
 }
 
 export type Region = ProseRegion | CodeRegion;
@@ -35,7 +35,7 @@ const OPEN_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 /** First word of a fence's info string, lowercased, without braces or backticks ("{python}" → "python"). */
-function languageTag(info: string): string | null {
+export function languageTag(info: string): string | null {
   const word = info.trim().split(/\s+/)[0].toLowerCase().replace(/[{}`]/g, "").replace(/^\./, "");
   return word || null;
 }

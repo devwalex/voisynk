@@ -43,7 +43,7 @@ export class SpeakableBuilder {
       !/^\s/.test(text) &&
       (kind === "piece"
         ? separate || this.lastKind === "piece" || SPACE_BEFORE_PIECE.test(this.speakable)
-        : SPACE_AFTER_PIECE.test(text));
+        : this.lastKind === "piece" && SPACE_AFTER_PIECE.test(text));
     if (needsSpace) this.speakable += " ";
     this.segments.push({
       kind,

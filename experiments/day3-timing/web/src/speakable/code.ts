@@ -120,5 +120,5 @@ export function speakCodeBlock(builder: SpeakableBuilder, source: string, region
     builder.addVerbatim(textEnd, index < parts.length - 1 ? lineEnd + 1 : lineEnd); // "\r" and "\n"
     pos = lineEnd + 1;
   });
-  builder.addPiece("End of code.", ...region.close);
+  if (region.close) builder.addPiece("End of code.", ...region.close);
 }
