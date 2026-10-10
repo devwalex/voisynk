@@ -29,6 +29,7 @@ describe("toSpeakable", () => {
     expect(speak("run `npm install`")).toBe("run `N P M install`");
     expect(speak("Map<string, UserId>")).toBe("Map<string, user I D>");
     expect(speak("Render <MyComponent /> here")).toBe("Render <my component /> here");
+    expect(speak("if done && !isLooping stop")).toBe("if done and not is looping stop");
   });
 
   it("leaves plain prose unchanged", () => {
@@ -42,7 +43,7 @@ describe("toSpeakable", () => {
       "e.g.", "a.m.", "U.S.", "Dr. Smith", "in 2026.", "3.14", "1.5", "95%", "well-known",
       ">Reload", "x-ray", "and/or", "km/h", "Voisynk - a reading tool", "the ID card", "press Shift",
       "Washington, D.C.", "a Ph.D. in", "McDonald's", "he/she/they", "Items:\n* first\n* second",
-      "Quote:\n> hello", "wait...then", "a PhD", "NaN",
+      "Quote:\n> hello", "wait...then", "a PhD", "NaN", "Great! Thanks!", "Hi!there", "Wow!!",
     ]) {
       expect(speak(text)).toBe(text);
     }

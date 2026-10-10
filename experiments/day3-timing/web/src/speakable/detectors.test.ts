@@ -22,7 +22,7 @@ describe("detector order", () => {
   it("lists detectors in priority order", () => {
     expect(DETECTORS.map((d) => d.name)).toEqual([
       "url", "email", "ip", "path", "dotfile", "fileName", "version", "dottedName",
-      "flag", "keyCombo", "identifier", "operator", "pronounced",
+      "flag", "keyCombo", "not", "identifier", "operator", "pronounced",
     ]);
   });
 });
@@ -154,6 +154,18 @@ describe("keyCombo", () => {
 
   it("needs a modifier first", () => {
     expect(run("keyCombo", "a+b")).toBeNull();
+  });
+});
+
+describe("not", () => {
+  it("speaks a unary ! as not", () => {
+    expect(run("not", "!isLooping")).toBe("not");
+    expect(run("not", "!(a && b)")).toBe("not");
+  });
+
+  it("leaves != and a lone ! alone", () => {
+    expect(run("not", "!= b")).toBeNull();
+    expect(run("not", "! ")).toBeNull();
   });
 });
 

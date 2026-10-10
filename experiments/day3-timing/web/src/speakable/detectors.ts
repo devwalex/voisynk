@@ -169,6 +169,14 @@ const keyCombo: Detector = {
   },
 };
 
+const not: Detector = {
+  name: "not",
+  // A unary "!" glued to an operand ("!isLooping", "!(a && b)"). Kokoro drops "!" silently.
+  // "!=" is an operator, and "Hi!" isn't at a word start, so prose exclamations stay as written.
+  pattern: /!(?=[A-Za-z_$(])/y,
+  split: (_match, start) => [{ sourceStart: start, sourceEnd: start + 1, spoken: "not" }],
+};
+
 /** Surnames with an inner capital ("McDonald", "DiCaprio") are prose, not camelCase. */
 const PROSE_NAME = /^(?:Mc|Di|De|Le|La|Van|Von)[A-Z][a-z]+$/;
 /** Short capitalised words ("PhD", "NaN") and brand names ("iPad", "eBay", "iOS") are prose. */
@@ -218,6 +226,7 @@ export const DETECTORS: readonly Detector[] = [
   dottedName,
   flag,
   keyCombo,
+  not,
   identifier,
   operator,
   pronounced,
