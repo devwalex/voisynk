@@ -47,12 +47,17 @@ export function toSpeakable(source: string, options?: { format?: SourceFormat })
    - The same applies after the last child, up to the node's end.
    - Silent syntax is never whitespace, so `findViolation` invariant 5 still holds.
 4. **Unknown node types** are walked as containers (children are handled, gaps follow the gap rule). Their text is still read and their syntax is silent.
+5. **Quote prefixes:** inside a blockquote, a text node's later lines start with `>` markers in the source that aren't in its value. Each line's leading `[ \t]*(>[ \t]?)*` goes through the gap rule: the `>` is silent and the whitespace is kept.
+6. **Whitespace is always kept, even inside silent syntax.** For example, the space in `[faq]: https://x` or between a URL and its title. This can leave extra spaces, or leading or trailing whitespace in the speakable text. Kokoro ignores both.
+   - `generate.py` trims its input, so the page compares `speakable.trim()` with the speech text's `trim()`.
+   - Trimming only removes whitespace at the ends, so word offsets are unaffected.
 
 ### Rules
 
 | Node | Spoken | Mapped to |
 | --- | --- | --- |
-| `heading` (ATX `#…` or setext underline) | piece "Heading:", then the children | "Heading:" → the `#` run (ATX) or the underline line (setext) |
+| `heading`, ATX (`## Install`) | piece "Heading:", then the children | "Heading:" → the `#` run |
+| `heading`, setext (text, then a `---`/`===` underline) | one piece `"Heading: <plain text>"` over the heading text; the underline is silent | the heading text. The underline comes *after* the text, so "Heading:" can't map to it and still be spoken first; setext headings are rare, so word-level highlighting isn't needed there |
 | `paragraph` | the children | — |
 | `text` | `speakText` (see below) | words and pieces |
 | `emphasis`, `strong`, `delete` | the children; markers silent (gap) | — |
@@ -67,7 +72,8 @@ export function toSpeakable(source: string, options?: { format?: SourceFormat })
 | `thematicBreak` | silent | none |
 | `inlineCode` | `speakText` over the content between the backticks; backticks silent | words and pieces |
 | `code` (fenced) | `speakCodeBlock` with a `CodeRegion` built from the node (`open` = first line, `close` = last line, `lang` = `node.lang`) | as in sub-project 2 |
-| `code` (indented) | as sub-project 2 with no language: "Code." … "End of code.", or a summary | "Code." → the first line's 4-space indent; "End of code." → the last line's indent |
+| `code` (indented) | as sub-project 2 with no language: "Code." then the lines, **with no closing** (there's no closing line after the content to map "End of code." to); or a summary | "Code." → the first line's 4-space indent |
+| `code` (unclosed fence) | read with an announcement and no closing (CommonMark runs it to the end of the document) | "<Lang> code." → the opening fence line |
 | `break` (hard line break) | the newline is copied verbatim (gap rule); a trailing `\` is silent | — |
 | `html` | silent; text between inline tags is a separate `text` node and is read | none |
 | `table` | piece `"Table, <n> rows, skipped."`, where n counts the header row | the whole table |
@@ -78,6 +84,16 @@ export function toSpeakable(source: string, options?: { format?: SourceFormat })
 - Announcements end with ":" so Kokoro pauses before the content, as with "comment:".
 - Fenced code inside Markdown: `node.lang` is used as the language. If the info string is like `{python}`, it goes through the same cleanup as sub-project 2.
 - Detectors (URLs, file names, operators, constants …) apply to all text read by `speakText`.
+
+## Supporting Changes
+
+- **`SpeakableBuilder`:** two verbatim runs in a row are now explicitly *not* separated by a space. The old rule only expected verbatim text after a piece. Text mode never produces verbatim-after-verbatim with non-whitespace, so all six samples stay byte-identical.
+- **`CodeRegion.close`** becomes `[number, number] | null`. `speakCodeBlock` says "End of code." only when it is set. `splitBlocks` always sets it.
+- **`languageTag`** in `blocks.ts` is exported, so `markdown.ts` cleans `node.lang` the same way.
+- **Page (`main.ts`):** the speakable-versus-speech check compares trimmed text (see walk step 6). This is the only page change.
+- **Dependencies:**
+  - `mdast-util-from-markdown`, `micromark-extension-gfm`, `mdast-util-gfm` and `decode-named-character-reference`
+  - dev: `@types/mdast`
 
 ## Escapes and Entities (`src/speakable/markdownText.ts`)
 
