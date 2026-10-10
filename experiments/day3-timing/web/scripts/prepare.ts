@@ -25,7 +25,8 @@ if (!inputPath) fail("usage: npm run speakable -- <path-to-text-file>");
 if (!existsSync(inputPath)) fail(`input file not found: ${inputPath}`);
 
 const name = basename(inputPath, extname(inputPath));
-const st = toSpeakable(readFileSync(inputPath, "utf8").trim());
+const format = /\.(md|markdown)$/i.test(inputPath) ? "markdown" : "text";
+const st = toSpeakable(readFileSync(inputPath, "utf8").trim(), { format });
 const violation = findViolation(st);
 if (violation) fail(`invalid speakable text for ${name}: ${violation}`);
 
@@ -35,4 +36,4 @@ writeFileSync(`${OUT_DIR}speakable/${name}.txt`, st.speakable);
 
 const pieces = st.segments.filter((s) => s.kind === "piece").length;
 console.log(st.speakable);
-console.log(`\n${st.segments.length - pieces} verbatim + ${pieces} piece segments → ${OUT_DIR}${name}.speakable.json`);
+console.log(`\n${format}: ${st.segments.length - pieces} verbatim + ${pieces} piece segments → ${OUT_DIR}${name}.speakable.json`);

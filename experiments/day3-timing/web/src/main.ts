@@ -134,7 +134,8 @@ async function load(name: string): Promise<void> {
     const [result, fetched] = await Promise.all([fetchSpeech(name), fetchSpeakable(name)]);
     if (id !== loadId) return; // a newer load started; let it win
     const st = fetched ?? identitySpeakable(result.text);
-    if (st.speakable !== result.text) {
+    // generate.py trims its input, so compare trimmed text; word offsets are unaffected.
+    if (st.speakable.trim() !== result.text.trim()) {
       throw new Error(
         `${name}.json was not generated from ${name}.speakable.json. ` +
           `Run speech/generate.py on ../out/speakable/${name}.txt.`,
