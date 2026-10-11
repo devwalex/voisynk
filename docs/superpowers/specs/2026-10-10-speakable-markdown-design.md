@@ -104,7 +104,9 @@ export function toSpeakable(source: string, options?: { format?: SourceFormat })
 
 `speakText(builder, source, from, to)` speaks a range of Markdown text whose source may differ from its value. It splits `[from, to)` into runs:
 
-- **Escape** — `\` followed by an ASCII punctuation character: the `\` is silent, and the punctuation character goes into the surrounding plain run (copied verbatim). `\*` is spoken "*".
+- **Escape** — `\` followed by an ASCII punctuation character: the `\` is silent.
+  - If the escaped character is an emphasis or code marker (`*`, `_`, `~`, backtick), it is silent too. These are decoration when read aloud: `\*care\*` is spoken "care", not "asterisk care asterisk". This was changed after listening.
+  - Any other escaped character goes into the surrounding plain run (copied verbatim): `\#1` is spoken "#1".
 - **Entity** — `&name;`, `&#123;` or `&#x1F600;`, when it decodes to a valid character. It becomes a piece with the decoded text, mapped to the whole entity (`&amp;` → "&").
   - An entity that decodes to whitespace (`&nbsp;`) is silent. This is a known limitation.
   - Decoding uses `decode-named-character-reference` (a micromark dependency) for named entities and `String.fromCodePoint` for numeric ones.

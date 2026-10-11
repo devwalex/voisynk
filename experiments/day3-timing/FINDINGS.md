@@ -161,6 +161,33 @@ Listening check (user, Chrome): fine for now. The comment pause could be lengthe
 - **Detector side effects inside code:** SQL `SELECT *` → "times", shell `a > b` → "greater than", and `</a>` → "<slash a>". SQL `--` and block comments (`/* */`, `<!-- -->`) aren't recognized as comments.
 - **Unclosed fences** stay prose as designed, but their backticks are left as written (an unclosed ```` ```js ```` is read as "```J S").
 
+## 7c. Markdown
+
+Spec: `docs/superpowers/specs/2026-10-10-speakable-markdown-design.md`. Sample: `readme` (`inputs/readme.md`). Markdown mode is chosen from the file extension; `.txt` sources are unchanged.
+
+| Sample | Kokoro words | Unmapped | No source |
+| --- | --- | --- | --- |
+| readme | 141 | 0 | 0 |
+
+**How it works:**
+- The page shows the raw Markdown.
+- A CommonMark + GitHub-flavoured parser (mdast) gives exact source positions, and the walk turns them into speech:
+  - **Syntax is silent:** `**`, `_`, `~~`, backticks, link URLs and titles, list markers, `>` and HTML tags.
+  - **Structure is announced** with a colon pause: "Heading:", "Quote:", "Image:", "Done:"/"To do:", GitHub alerts ("Note:", "Warning:" …), and spoken list numbers.
+  - **Tables are summarized** ("Table, 3 rows, skipped.") until the tables sub-project.
+  - **Code blocks** reuse the code-block rules, including inside quotes and list items.
+
+**Listening check (user, Chrome):** everything sounded right, with two follow-ups:
+- `\*care\*` was read with "asterisk". Escaped emphasis and code markers (`*`, `_`, `~`, backtick) are now silent, so it's spoken "care". Other escaped characters are still read (`\#1` → "#1").
+- **Link definitions** (`[install]: https://…`) are silent **by design**. They're invisible when rendered, and the link text is read where the link is used ("the installation guide").
+
+**Known gaps:**
+- **Setext headings** (text with a `---` or `===` underline) are spoken as one piece, so there's no word-level highlight inside them.
+- **Indented code blocks** have no "End of code.".
+- **Entity inside a word:** `caf&eacute;` is spoken "caf é", and `&nbsp;` joins the words on either side.
+- Whitespace inside silent syntax is kept (extra spaces, and trailing whitespace that the page trims). Kokoro ignores it.
+- **Not handled:** reading tables (next sub-project), footnotes (definitions are read as plain paragraphs), and rendered Markdown on the page.
+
 ## 8. Changes to TECHNICAL_DECISION.md
 
 - **§4 (TTS engine decision):** choose **Kokoro** as the first engine. It provides native word timings, so the MVP doesn't need an aligner.
