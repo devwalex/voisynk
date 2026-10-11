@@ -115,6 +115,64 @@ describe("blocks", () => {
   });
 });
 
+describe("containers, alerts and HTML", () => {
+  it("reads fenced code inside a quote without its markers and closes it", () => {
+    expect(speak("> Example:\n>\n> ```js\n> const a = 1;\n> ```\n\nAfter.")).toBe(
+      "Quote: Example:\n\n JavaScript code.\n const a equals 1;\nEnd of code.\n\nAfter.",
+    );
+  });
+
+  it("closes fenced code inside a deeply indented list item", () => {
+    expect(speak("10. Step\n\n    ```sh\n    npm i\n    ```")).toBe(
+      "10. Step\n\n    Shell code.\n    N P M i\nEnd of code.",
+    );
+  });
+
+  it("reads indented code inside a quote without its markers", () => {
+    expect(speak(">     a = 1\n>     b = 2")).toBe("Quote: Code. a equals 1\n     b equals 2");
+  });
+
+  it("announces GitHub alerts by their type", () => {
+    const st = md("> [!NOTE]\n> Useful info.");
+    expect(st.speakable).toBe(" Note:\n Useful info."); // whitespace inside silent syntax is kept
+    expect(highlighted(st, "Note:")).toBe("[!NOTE]");
+    expect(speak("> [!warning]\n> Careful.")).toBe(" Warning:\n Careful.");
+  });
+
+  it("separates words around line-break tags and between adjacent links", () => {
+    expect(speak("Line one<br>Line two<br/>three")).toBe("Line one Line two three");
+    expect(speak("[one](a)[two](b) and H<sub>2</sub>O")).toBe("one two and H2O");
+  });
+
+  it("reads the text inside HTML blocks and silences tags and comments", () => {
+    expect(speak('<h1 align="center">My Project</h1>\n\n<!-- hidden -->\n\nBody.')).toBe(
+      " My Project\n\n  \n\nBody.",
+    );
+    expect(speak("<details><summary>Click to expand</summary>\n\nInside.\n\n</details>")).toBe(
+      "Click to expand\n\nInside.\n\n",
+    );
+  });
+
+  it("reads inline code literally, without decoding entities", () => {
+    expect(speak("Use `&amp;` here.")).toBe("Use &amp; here.");
+  });
+
+  it("silences emphasis markers in image alt text", () => {
+    expect(speak("![**Bold** _alt_](x.png)")).toBe("Image: Bold alt");
+    expect(speak("![Logo](x.png)\n===")).toBe("Heading: Logo\n");
+  });
+
+  it("silences YAML front matter", () => {
+    expect(speak("---\ntitle: x\n---\n\n# Hello")).toBe("\n \n\n\nHeading: Hello");
+  });
+
+  it("keeps CRLF documents well-formed", () => {
+    for (const source of ["# T\r\n\r\n> q\r\n> r\r\n\r\n```js\r\nx\r\n```\r\n\r\n- [ ] a\r\n", "T\r\n---\r\n\r\nB"]) {
+      md(source);
+    }
+  });
+});
+
 describe("nesting and modes", () => {
   it("composes rules inside each other", () => {
     expect(speak("> - read [the **docs**](https://x.com)")).toBe("Quote:  read the docs");

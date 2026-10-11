@@ -95,12 +95,29 @@ function speakLine(
   scanProse(builder, source, at + comment.marker, end);
 }
 
-/** Read a short block line by line with an announcement, or summarize a long one. */
-export function speakCodeBlock(builder: SpeakableBuilder, source: string, region: CodeRegion): void {
+/** Keep the whitespace of source[start, end) and silence everything else (a container prefix). */
+function silencePrefix(builder: SpeakableBuilder, source: string, start: number, end: number): void {
+  for (const run of source.slice(start, end).matchAll(/\s+/g)) {
+    builder.addVerbatim(start + run.index, start + run.index + run[0].length);
+  }
+}
+
+/**
+ * Read a short block line by line with an announcement, or summarize a long one.
+ * `linePrefix` gives the length of a container prefix to silence on each line (e.g. "> " in a
+ * Markdown quote); it defaults to none.
+ */
+export function speakCodeBlock(
+  builder: SpeakableBuilder,
+  source: string,
+  region: CodeRegion,
+  linePrefix: (line: string) => number = () => 0,
+): void {
   const [bodyStart, bodyEnd] = region.body;
   const parts = source.slice(bodyStart, bodyEnd).split("\n");
-  const nonBlank = parts.filter((part) => part.trim()).length;
-  const visibleChars = source.slice(bodyStart, bodyEnd).replace(/\s/g, "").length;
+  const contents = parts.map((part) => part.slice(linePrefix(part)));
+  const nonBlank = contents.filter((content) => content.trim()).length;
+  const visibleChars = contents.join("").replace(/\s/g, "").length;
   const name = languageName(region.lang);
   const label = name ? `${name} code` : "Code";
 
@@ -115,8 +132,10 @@ export function speakCodeBlock(builder: SpeakableBuilder, source: string, region
   parts.forEach((part, index) => {
     const lineEnd = pos + part.length;
     const textEnd = part.endsWith("\r") ? lineEnd - 1 : lineEnd;
-    if (part.trim()) speakLine(builder, source, pos, textEnd, markers);
-    else builder.addVerbatim(pos, textEnd);
+    const contentStart = Math.min(pos + linePrefix(part), textEnd);
+    silencePrefix(builder, source, pos, contentStart);
+    if (contents[index].trim()) speakLine(builder, source, contentStart, textEnd, markers);
+    else builder.addVerbatim(contentStart, textEnd);
     builder.addVerbatim(textEnd, index < parts.length - 1 ? lineEnd + 1 : lineEnd); // "\r" and "\n"
     pos = lineEnd + 1;
   });
