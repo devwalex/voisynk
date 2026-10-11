@@ -33,7 +33,10 @@ export function sentenceStarts(speakable: string, words: readonly MappedWord[]):
 - **Boundaries:**
   - every segment start from `Intl.Segmenter("en", { granularity: "sentence" })` on `speakable`
   - every line start (the offset after each `\n`)
-- **Abbreviation guard:** if the text just before a boundary (trailing whitespace ignored) ends with a known abbreviation, the boundary is dropped. The list: `Dr.`, `Mr.`, `Mrs.`, `Ms.`, `St.`, `Prof.`, `Inc.`, `Ltd.`, `vs.`, `etc.`, `e.g.`, `i.e.`, `a.m.`, `p.m.`, and the month abbreviations `Jan.`–`Dec.`. Line-start boundaries are never dropped.
+- **Guards:** the browser's splitter breaks after "Dr."/"Mrs." before a capitalized name, and after a list number ("1. Run it"). A splitter boundary is dropped if the text just before it (trailing whitespace ignored; only the last 40 characters are examined, so this stays linear) ends with:
+  - a known abbreviation, or
+  - a list number alone at the start of a line (`\n` + optional spaces + `\d{1,9}[.)]`).
+- **Abbreviation list:** `Dr.`, `Mr.`, `Mrs.`, `Ms.`, `St.`, `Prof.`, `Inc.`, `Ltd.`, `vs.`, `etc.`, `e.g.`, `i.e.`, `a.m.`, `p.m.`, and the month abbreviations `Jan.`–`Dec.`. Line-start boundaries are never dropped.
 - **First word of a sentence:** each boundary becomes the index of the first word with `charStart >= boundary`. Unmapped words (`charStart < 0`) are skipped.
 - **Result:** sorted, unique indices. `0` is always included when there are words, and `[]` is returned when there are none.
 
@@ -71,14 +74,18 @@ export function nextSentence(starts: readonly number[], words: readonly TimedWor
 - A click handler on `#text` finds the clicked span, calls `seekTo(Number(span.dataset.word))`, and plays if audio is paused.
 - Spans get `cursor: pointer` and a subtle hover underline.
 
-**Buttons:** "⏮ Sentence" (`#prev`) and "Sentence ⏭" (`#next`) go between Play and Stop. They call `seekTo(previousSentence(...))` and `seekTo(nextSentence(...))`, the latter only when it's not null. The play state is unchanged.
+**Buttons:** "⏮ Sentence" (`#prev`) goes before Play and "Sentence ⏭" (`#next`) after it, with Stop last. Their tooltips name the keys. They call `seekTo(previousSentence(...))` and `seekTo(nextSentence(...))`, the latter only when it's not null. The play state is unchanged.
 
 **Keys** on `document`:
 - **Space**: play/pause
 - **ArrowLeft**: previous sentence
 - **ArrowRight**: next sentence
 
-They are ignored when the event target is a `select`, `input` or `button` (so the dropdowns and checkbox keep their own keys). `preventDefault()` stops page scrolling.
+Keys are ignored:
+- with a modifier (Cmd, Ctrl or Alt)
+- when the event target is inside a `select`, `input` or `textarea`, so dropdowns and the checkbox keep their own keys
+
+Space on a focused button is left to the button: its native click toggles or seeks. The arrows work everywhere else, including after clicking a button. `preventDefault()` stops page scrolling.
 
 ## Testing (Vitest)
 
@@ -89,7 +96,8 @@ They are ignored when the event target is a `select`, `input` or `button` (so th
 - a summary piece line is its own sentence
 - unmapped words are skipped when choosing a sentence's first word
 - empty input gives `[]`
-- real samples: `long.txt`, run through `toSpeakable`, gives one start per sentence (14), with mapped stand-in words
+- a list number at a line start doesn't split its item (`1. Run it` is one sentence)
+- real samples: `long.txt`, run through `toSpeakable`, gives one start per sentence (12), with mapped stand-in words
 
 **`seek.test.ts`:**
 - previous: restarts after 1 s, goes back within 1 s, stays put on the first sentence
