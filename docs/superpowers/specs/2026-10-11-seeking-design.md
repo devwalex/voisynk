@@ -36,7 +36,7 @@ export function sentenceStarts(speakable: string, words: readonly MappedWord[]):
 - **Guards:** the browser's splitter breaks after "Dr."/"Mrs." before a capitalized name, and after a list number ("1. Run it"). A splitter boundary is dropped if the text just before it (trailing whitespace ignored; only the last 40 characters are examined, so this stays linear) ends with:
   - a known abbreviation, or
   - a list number alone at the start of a line (`\n` + optional spaces + `\d{1,9}[.)]`).
-- **Abbreviation list:** `Dr.`, `Mr.`, `Mrs.`, `Ms.`, `St.`, `Prof.`, `Inc.`, `Ltd.`, `vs.`, `etc.`, `e.g.`, `i.e.`, `a.m.`, `p.m.`, and the month abbreviations `Jan.`–`Dec.`. Line-start boundaries are never dropped.
+- **Abbreviation list** (case-sensitive, so ordinary words like "20 ms." still end a sentence; the abbreviation may follow any non-letter, including a quote or bracket): `Dr.`, `Mr.`, `Mrs.`, `Ms.`, `St.`, `Prof.`, `Inc.`, `Ltd.`, `vs.`, `etc.`, `e.g.`, `i.e.`, `a.m.`, `p.m.`, and the month abbreviations `Jan.`–`Dec.`. Line-start boundaries are never dropped.
 - **First word of a sentence:** each boundary becomes the index of the first word with `charStart >= boundary`. Unmapped words (`charStart < 0`) are skipped.
 - **Result:** sorted, unique indices. `0` is always included when there are words, and `[]` is returned when there are none.
 
@@ -71,7 +71,7 @@ export function nextSentence(starts: readonly number[], words: readonly TimedWor
 
 **Click a word:**
 - `render` stores, on each span, the index of the **first** word that maps to it (`span.dataset.word`).
-- A click handler on `#text` finds the clicked span, calls `seekTo(Number(span.dataset.word))`, and plays if audio is paused.
+- A click handler on `#text` ignores clicks that end a text selection. Otherwise it finds the clicked span, calls `seekTo(Number(span.dataset.word))`, and plays if audio is paused.
 - Spans get `cursor: pointer` and a subtle hover underline.
 
 **Buttons:** "⏮ Sentence" (`#prev`) goes before Play and "Sentence ⏭" (`#next`) after it, with Stop last. Their tooltips name the keys. They call `seekTo(previousSentence(...))` and `seekTo(nextSentence(...))`, the latter only when it's not null. The play state is unchanged.
@@ -82,6 +82,7 @@ export function nextSentence(starts: readonly number[], words: readonly TimedWor
 - **ArrowRight**: next sentence
 
 Keys are ignored:
+- when auto-repeating (a held key)
 - with a modifier (Cmd, Ctrl or Alt)
 - when the event target is inside a `select`, `input` or `textarea`, so dropdowns and the checkbox keep their own keys
 
