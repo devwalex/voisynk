@@ -1,5 +1,7 @@
 import { mapWords } from "./align";
 import { wordAt } from "./lookup";
+import { nextSentence, previousSentence } from "./seek";
+import { sentenceStarts } from "./sentences";
 import { identitySpeakable } from "./speakable/build";
 import { toSourceWords } from "./speakable/map";
 import type { SpeakableText } from "./speakable/types";
@@ -9,6 +11,8 @@ const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as
 
 const sampleSelect = el<HTMLSelectElement>("sample");
 const playButton = el<HTMLButtonElement>("play");
+const prevButton = el<HTMLButtonElement>("prev");
+const nextButton = el<HTMLButtonElement>("next");
 const stopButton = el<HTMLButtonElement>("stop");
 const speedSelect = el<HTMLSelectElement>("speed");
 const showSpoken = el<HTMLInputElement>("show-spoken");
@@ -22,6 +26,8 @@ const audio = el<HTMLAudioElement>("audio");
 let words: MappedWord[] = [];
 /** Indices of words that matched the speakable text but have no source characters. */
 let noSource = new Set<number>();
+/** Index of the first word of each sentence (see sentences.ts). */
+let starts: number[] = [];
 let spans = new Map<number, HTMLSpanElement>();
 let current = -1;
 let frame = 0;
@@ -56,6 +62,7 @@ function render(text: string): void {
     textBox.append(text.slice(pos, word.charStart));
     const span = document.createElement("span");
     span.textContent = text.slice(word.charStart, word.charEnd);
+    span.dataset.word = String(i); // first word of this span, for click-to-seek
     textBox.append(span);
     spans.set(i, span);
     last = { end: word.charEnd, span };
@@ -89,6 +96,31 @@ function highlight(index: number): void {
 function tick(): void {
   highlight(wordAt(words, audio.currentTime));
   frame = requestAnimationFrame(tick);
+}
+
+function play(): void {
+  audio.play().catch((err: unknown) => showError(`Playback failed: ${String(err)}`));
+}
+
+function togglePlay(): void {
+  if (audio.paused) play();
+  else audio.pause();
+}
+
+/** Jump playback to the start of word `index` and move the highlight there, even while paused. */
+function seekTo(index: number): void {
+  if (words.length === 0 || !words[index]) return;
+  audio.currentTime = words[index].start;
+  highlight(wordAt(words, audio.currentTime));
+}
+
+function seekPrevious(): void {
+  seekTo(previousSentence(starts, words, audio.currentTime));
+}
+
+function seekNext(): void {
+  const next = nextSentence(starts, words, audio.currentTime);
+  if (next !== null) seekTo(next);
 }
 
 function stop(): void {
@@ -128,6 +160,7 @@ async function load(name: string): Promise<void> {
   errorBox.hidden = true;
   words = [];
   noSource = new Set();
+  starts = [];
   spokenBox.textContent = "";
   render("");
   try {
@@ -141,7 +174,9 @@ async function load(name: string): Promise<void> {
           `Run speech/generate.py on ../out/speakable/${name}.txt.`,
       );
     }
-    const placed = toSourceWords(st, mapWords(st.speakable, result.words));
+    const spokenWords = mapWords(st.speakable, result.words);
+    starts = sentenceStarts(st.speakable, spokenWords);
+    const placed = toSourceWords(st, spokenWords);
     words = placed.words;
     noSource = new Set(placed.noSource);
     render(st.source);
@@ -166,11 +201,28 @@ audio.addEventListener("pause", onStopped);
 audio.addEventListener("ended", onStopped);
 audio.addEventListener("error", () => showError(`Could not load audio: ${audio.src}`));
 
-playButton.addEventListener("click", () => {
-  if (audio.paused) {
-    audio.play().catch((err: unknown) => showError(`Playback failed: ${String(err)}`));
-  } else {
-    audio.pause();
+playButton.addEventListener("click", togglePlay);
+prevButton.addEventListener("click", seekPrevious);
+nextButton.addEventListener("click", seekNext);
+textBox.addEventListener("click", (event) => {
+  const span = (event.target as HTMLElement).closest<HTMLSpanElement>("span[data-word]");
+  if (!span) return;
+  seekTo(Number(span.dataset.word));
+  if (audio.paused) play(); // clicking a word means "read from here"
+});
+document.addEventListener("keydown", (event) => {
+  const target = event.target as HTMLElement;
+  if (event.metaKey || event.ctrlKey || event.altKey || target.closest("select, input, textarea")) return;
+  if (event.key === " ") {
+    if (target.closest("button")) return; // a focused button handles Space itself
+    event.preventDefault();
+    togglePlay();
+  } else if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    seekPrevious();
+  } else if (event.key === "ArrowRight") {
+    event.preventDefault();
+    seekNext();
   }
 });
 stopButton.addEventListener("click", stop);

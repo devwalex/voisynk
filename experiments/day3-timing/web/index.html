@@ -23,7 +23,11 @@
       }
       #text span {
         border-radius: 4px;
+        cursor: pointer;
         transition: background-color 60ms linear;
+      }
+      #text span:hover {
+        text-decoration: underline dotted;
       }
       #text span.active {
         background: #ffe066;
@@ -58,7 +62,9 @@
         <option value="blocks">blocks</option>
         <option value="readme">readme</option>
       </select>
-      <button id="play">Play</button>
+      <button id="prev" title="Previous sentence (←)">⏮ Sentence</button>
+      <button id="play" title="Play / pause (Space)">Play</button>
+      <button id="next" title="Next sentence (→)">Sentence ⏭</button>
       <button id="stop">Stop</button>
       <select id="speed" aria-label="Speed">
         <option value="0.75">0.75×</option>
