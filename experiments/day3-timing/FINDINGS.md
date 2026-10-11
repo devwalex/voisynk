@@ -188,6 +188,31 @@ Spec: `docs/superpowers/specs/2026-10-10-speakable-markdown-design.md`. Sample: 
 - Whitespace inside silent syntax is kept (extra spaces, and trailing whitespace that the page trims). Kokoro ignores it.
 - **Not handled:** reading tables (next sub-project), footnotes (definitions are read as plain paragraphs), and rendered Markdown on the page.
 
+## 7d. Seeking
+
+Spec: `docs/superpowers/specs/2026-10-11-seeking-design.md`.
+
+**How it works:**
+- **Click a word:** jumps there, and starts playing if paused.
+- **⏮ / ⏭** step by sentence. ⏮ restarts the current sentence when you're more than 1 s into it; a quick second press goes back one more.
+- **Keys:** Space, ← and →.
+
+**Where sentences come from:** the *speakable* text (what's spoken), split with `Intl.Segmenter` plus every line start. So headings, list items, code lines, "End of code." and block summaries are separate stops. Two guards stop splits after abbreviations ("Dr. Smith", in quotes too; case-sensitive, so "20 ms." still ends a sentence) and after line-leading list numbers ("1. Run it").
+
+| Sample | Sentence stops |
+| --- | --- |
+| long | 12 |
+| blocks | 21 |
+| readme | 25 |
+
+**User check (Chrome):** everything worked: clicking words, ⏮/⏭ on `long`, `blocks` and `readme`, restart-then-back, the keys, and the highlight after jumps while paused.
+
+**Known gaps:**
+- Abbreviations not on the list still split ("U.S. Embassy").
+- Listed ones still merge real boundaries in rare cases ("in Dec. Then").
+- After choosing from a dropdown, focus stays there, so Space and the arrows do nothing until you click elsewhere.
+- No paragraph or section jumps, no ±N-second skips, no scrubber, and the playback position isn't remembered.
+
 ## 8. Changes to TECHNICAL_DECISION.md
 
 - **§4 (TTS engine decision):** choose **Kokoro** as the first engine. It provides native word timings, so the MVP doesn't need an aligner.
