@@ -19,9 +19,15 @@ describe("speakText", () => {
   });
 
   it("silences the backslash of an escape and reads the character", () => {
-    const st = speak("\\*not bold\\*");
-    expect(st.speakable).toBe("*not bold*");
-    expect(toSourceRange(st, 0, 1)).toEqual([1, 2]); // "*" highlights the escaped character
+    const st = speak("\\#1 and 5\\+3");
+    expect(st.speakable).toBe("#1 and 5+3");
+    expect(toSourceRange(st, 0, 1)).toEqual([1, 2]); // "#" highlights the escaped character
+  });
+
+  it("silences escaped emphasis and code markers entirely", () => {
+    expect(speak("Written with \\*care\\* and \\_love\\_ \\~\\~ \\`x\\`").speakable).toBe(
+      "Written with care and love  x",
+    );
   });
 
   it("speaks entities as their decoded character", () => {

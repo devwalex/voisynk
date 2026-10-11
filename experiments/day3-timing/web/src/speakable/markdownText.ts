@@ -4,7 +4,9 @@ import { scanProse } from "./scan";
 
 /** Characters a backslash can escape in CommonMark (ASCII punctuation). */
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
-const ENTITY = /&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/y;
+/** Escaped characters that are only decoration when read aloud. */
+const SILENT_ESCAPES = /[*_~`]/;
+const ENTITY =/&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/y;
 
 /** Decode an entity like "&amp;", "&#169;" or "&#x1F600;", or null if it isn't a valid one. */
 export function decodeEntity(entity: string): string | null {
@@ -34,7 +36,9 @@ export function speakText(builder: SpeakableBuilder, source: string, from: numbe
   while (i < to) {
     if (source[i] === "\\" && i + 1 < to && ESCAPABLE.test(source[i + 1])) {
       flush(i);
-      runStart = i + 1; // the escaped character is read as plain text
+      // Escaped emphasis and code markers ("\*care\*") are decoration: silent. Any other escaped
+      // character is read as plain text.
+      runStart = SILENT_ESCAPES.test(source[i + 1]) ? i + 2 : i + 1;
       i += 2;
       continue;
     }
