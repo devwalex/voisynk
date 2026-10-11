@@ -175,9 +175,9 @@ async function load(name: string): Promise<void> {
       );
     }
     const spokenWords = mapWords(st.speakable, result.words);
-    starts = sentenceStarts(st.speakable, spokenWords);
     const placed = toSourceWords(st, spokenWords);
     words = placed.words;
+    starts = sentenceStarts(st.speakable, spokenWords); // after words, so a seek never sees starts alone
     noSource = new Set(placed.noSource);
     render(st.source);
     spokenBox.textContent = st.speakable;
@@ -207,12 +207,14 @@ nextButton.addEventListener("click", seekNext);
 textBox.addEventListener("click", (event) => {
   const span = (event.target as HTMLElement).closest<HTMLSpanElement>("span[data-word]");
   if (!span) return;
+  if (window.getSelection()?.isCollapsed === false) return; // finishing a text selection, not a click
   seekTo(Number(span.dataset.word));
   if (audio.paused) play(); // clicking a word means "read from here"
 });
 document.addEventListener("keydown", (event) => {
   const target = event.target as HTMLElement;
-  if (event.metaKey || event.ctrlKey || event.altKey || target.closest("select, input, textarea")) return;
+  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return; // no auto-repeat when held
+  if (target.closest("select, input, textarea")) return;
   if (event.key === " ") {
     if (target.closest("button")) return; // a focused button handles Space itself
     event.preventDefault();

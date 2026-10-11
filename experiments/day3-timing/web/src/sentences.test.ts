@@ -39,6 +39,20 @@ describe("sentenceStarts", () => {
     expect(firstWords("Use e.g. this one at 10:30 a.m. on Jan. 5th. Done.")).toEqual(["Use", "Done."]);
   });
 
+  it("only treats the listed abbreviations as abbreviations, case-sensitively", () => {
+    expect(firstWords("The call took 20 ms. Then it returned. Next one.")).toEqual(["The", "Then", "Next"]);
+    expect(firstWords("We met in st. louis. Then we left.")).toEqual(["We", "Then"]);
+  });
+
+  it("catches abbreviations after quotes and brackets", () => {
+    expect(firstWords('He said "Dr. Smith is here." Then left.')).toEqual(["He", "Then"]);
+    expect(firstWords("(Dr. Smith) agreed. Done.")).toEqual(["(Dr.", "Done."]);
+  });
+
+  it("is not fooled by long runs of whitespace before a boundary", () => {
+    expect(firstWords(`Dr.${" ".repeat(45)}Smith arrived. Done.`)).toEqual(["Dr.", "Done."]);
+  });
+
   it("keeps a code block summary as its own sentence", () => {
     expect(firstWords("Intro text.\nPython code block, 12 lines, skipped.\nOutro.")).toEqual([
       "Intro",

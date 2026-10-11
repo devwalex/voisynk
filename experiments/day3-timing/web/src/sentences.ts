@@ -1,7 +1,12 @@
 import type { MappedWord } from "./types";
 
-/** Abbreviations after which the sentence splitter's boundary is wrong ("Dr. Smith"). */
-const ABBREVIATION = /[\s(](?:Dr|Mr|Mrs|Ms|St|Prof|Inc|Ltd|vs|etc|e\.g|i\.e|a\.m|p\.m|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.$/i;
+/**
+ * Abbreviations after which the sentence splitter's boundary is wrong ("Dr. Smith").
+ * Case-sensitive, so ordinary words like "ms." or "st." still end sentences; any non-letter
+ * may precede them (space, quote, bracket).
+ */
+const ABBREVIATION =
+  /[^\p{L}\p{N}](?:Dr|Mr|Mrs|Ms|St|Prof|Inc|Ltd|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|vs|Vs|etc|Etc|e\.g|E\.g|i\.e|I\.e|a\.m|A\.M|p\.m|P\.M)\.$/u;
 
 /** A list number alone at the start of a line ("1. Run it"): not a sentence end. */
 const LIST_NUMBER = /\n[ \t]*\d{1,9}[.)]$/;
@@ -11,15 +16,26 @@ const WINDOW = 40;
 const segmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 
 /**
+ * Whether the text before `index` (trailing whitespace ignored) ends with an abbreviation or a
+ * line-leading list number. Only a short window is examined, so this stays linear; a line break
+ * stands in for the start of the text.
+ */
+function endsWithGuard(text: string, index: number): boolean {
+  let end = index;
+  while (end > 0 && /\s/.test(text[end - 1])) end--;
+  const from = Math.max(0, end - WINDOW);
+  const before = (from === 0 ? "\n" : "") + text.slice(from, end);
+  return ABBREVIATION.test(before) || LIST_NUMBER.test(before);
+}
+
+/**
  * Offsets in `text` where a sentence starts: the splitter's boundaries (except after an
  * abbreviation or a line-leading list number) and every line start.
  */
 function boundaries(text: string): number[] {
   const starts = new Set<number>();
   for (const { index } of segmenter.segment(text)) {
-    // A short window before the boundary (a line break stands in for the start of the text).
-    const before = (index <= WINDOW ? "\n" : "") + text.slice(Math.max(0, index - WINDOW), index).trimEnd();
-    if (index > 0 && (ABBREVIATION.test(before) || LIST_NUMBER.test(before))) continue;
+    if (index > 0 && endsWithGuard(text, index)) continue;
     starts.add(index);
   }
   for (let i = text.indexOf("\n"); i !== -1; i = text.indexOf("\n", i + 1)) starts.add(i + 1);
