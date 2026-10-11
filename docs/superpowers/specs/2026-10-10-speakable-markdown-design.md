@@ -64,28 +64,33 @@ export function toSpeakable(source: string, options?: { format?: SourceFormat })
 | `link`, `linkReference` | the children (link text); URL, title and brackets are silent | — |
 | GFM autolink literal (`https://x.com` as a link whose text equals its URL) | the children, so the URL detector reads "x dot com" | pieces |
 | `definition` (`[1]: url`) | silent (not rendered) | none |
-| `image`, `imageReference` | piece "Image:" then the alt text via `speakText`, or piece "Image." when there is no alt | "Image:" → the `![`; alt → the alt characters between `![` and the matching `]` |
+| `image`, `imageReference` | piece "Image:" then the alt text (its `*`, `_`, `~` and backtick markers silent), or piece "Image." when there is no alt | "Image:" → the `![`; alt → the alt characters between `![` and the matching `]` |
 | `list` / `listItem` (bullet) | the children; marker silent | — |
 | `listItem` in an ordered list | piece `"<n>."` then the children, where `n = list.start + index` | the marker, e.g. `3.` |
 | `listItem` with `checked !== null` | piece "Done:" (checked) or "To do:" (unchecked), then the children | the `[x]` or `[ ]` |
 | `blockquote` | piece "Quote:", then the children; later `>` markers are silent | "Quote:" → the first `>` |
+| GitHub alert (`> [!NOTE]`, TIP, IMPORTANT, WARNING, CAUTION) | piece "Note:" (etc.) **instead of** "Quote:" | the `[!NOTE]` marker |
 | `thematicBreak` | silent | none |
-| `inlineCode` | `speakText` over the content between the backticks; backticks silent | words and pieces |
-| `code` (fenced) | `speakCodeBlock` with a `CodeRegion` built from the node (`open` = first line, `close` = last line, `lang` = `node.lang`) | as in sub-project 2 |
+| `inlineCode` | `scanProse` over the content between the backticks (**literal**: escapes and entities aren't decoded, as in CommonMark); backticks silent | words and pieces |
+| `code` (fenced) | `speakCodeBlock` with a `CodeRegion` built from the node (`open` = first line, `close` = last line, `lang` = `node.lang`). Inside a quote, each line's `>` prefix is silent (`speakCodeBlock`'s `linePrefix`). The closing fence is recognised after stripping a container prefix, so code in quotes and deeply indented list items still closes. | as in sub-project 2 |
 | `code` (indented) | as sub-project 2 with no language: "Code." then the lines, **with no closing** (there's no closing line after the content to map "End of code." to); or a summary | "Code." → the first line's 4-space indent |
 | `code` (unclosed fence) | read with an announcement and no closing (CommonMark runs it to the end of the document) | "<Lang> code." → the opening fence line |
 | `break` (hard line break) | the newline is copied verbatim (gap rule); a trailing `\` is silent | — |
-| `html` | silent; text between inline tags is a separate `text` node and is read | none |
+| `html` | tags and comments are silent. Text between tags inside an HTML node is read (`<h1 align="center">My Project</h1>` → "My Project"); text between inline tags is a separate `text` node and is read too. After break-like tags (`br`, `p`, `div`, `li`, headings, `details`, `summary`, …) the next word is separated. | text → itself |
 | `table` | piece `"Table, <n> rows, skipped."`, where n counts the header row | the whole table |
 | `footnoteReference` | silent | none |
 | `footnoteDefinition` | the children (read as a paragraph) | — |
 
 **Notes:**
+- **Front matter:** a `---` YAML block at the very start is blanked to spaces before parsing. Offsets are unchanged, so the gap rule silences it (whitespace kept).
+- **Glued words:** a link or image immediately followed by a letter, digit, `[` or `!` asks the builder to separate the next word (`[one](a)[two](b)` → "one two"). `SpeakableBuilder.separateNext()` forces a single inserted space before the next segment.
 - Announcements end with ":" so Kokoro pauses before the content, as with "comment:".
 - Fenced code inside Markdown: `node.lang` is used as the language. If the info string is like `{python}`, it goes through the same cleanup as sub-project 2.
 - Detectors (URLs, file names, operators, constants …) apply to all text read by `speakText`.
 
 ## Supporting Changes
+
+- **`SpeakableBuilder` performance:** spacing decisions look at the last appended character, kept in a field, instead of testing the whole growing speakable string. This made building linear: 20,000 lines went from more than 100 s to about 0.1–0.3 s.
 
 - **`SpeakableBuilder`:** two verbatim runs in a row are now explicitly *not* separated by a space. The old rule only expected verbatim text after a piece. Text mode never produces verbatim-after-verbatim with non-whitespace, so all six samples stay byte-identical.
 - **`CodeRegion.close`** becomes `[number, number] | null`. `speakCodeBlock` says "End of code." only when it is set. `splitBlocks` always sets it.
