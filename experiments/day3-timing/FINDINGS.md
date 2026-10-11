@@ -153,7 +153,7 @@ How blocks are spoken:
 Listening check (user, Chrome): fine for now. The comment pause could be lengthened later ("Comment. …").
 
 **Known gaps** (from code review; none are in the samples):
-- **Performance:** `toSpeakable` grows faster than linearly on long documents. 5,000 lines take about 0.9 s and 20,000 lines more than 100 s. The likely cause is regex tests on the growing speakable string in `SpeakableBuilder.append`, though this wasn't profiled. **Fix before the Core handles real documents.**
+- ~~**Performance:** `toSpeakable` grew faster than linearly on long documents (20,000 lines took more than 100 s).~~ **Fixed in `235491d`.** `SpeakableBuilder` now checks the last appended character instead of the whole growing string. 20,000 lines take 0.1–0.3 s, and a 400 KB Markdown document about 0.8 s, mostly parsing.
 - **CSS, HTML and JSON blocks:** a stray `//` stays as written, and after 3 or more punctuation-only tokens one following word can lose its highlight.
 - **PHP:** `#` comments aren't recognized, because `php` uses `//` only.
 - **Unusual fence tags** are spoken awkwardly: `{r, echo=FALSE}`, `js{1,3}`, `python3`, `language-js`.
