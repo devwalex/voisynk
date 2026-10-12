@@ -48,7 +48,8 @@ uv run generate.py [--voice V ...] [--voices-file PATH] FILE [FILE ...]
   - A voice Kokoro can't load exits non-zero, naming the voice.
   - A missing input file exits as today.
   - Files already written stay valid, and the manifest only lists completed outputs.
-- It prints the existing summary line per file and voice.
+- It prints one summary line per file and voice (`<name> / <voice>: N words, Ts audio → …`). The old per-word table is dropped, because 48 tables would be noise.
+- Voices are downloaded from Hugging Face on first use. An unknown voice exits with Kokoro's "Entry Not Found" error, naming the voice, and the manifest is left untouched.
 - `out/<name>.wav` and `out/<name>.json` (no voice) are no longer written. Existing ones are ignored.
 
 ### `experiments/day3-timing/generate-all.sh`
