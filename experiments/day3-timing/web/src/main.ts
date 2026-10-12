@@ -6,10 +6,12 @@ import { identitySpeakable } from "./speakable/build";
 import { toSourceWords } from "./speakable/map";
 import type { SpeakableText } from "./speakable/types";
 import type { MappedWord, SpeechResult } from "./types";
+import { voiceLabel, wordAtSpoken } from "./voices";
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const sampleSelect = el<HTMLSelectElement>("sample");
+const voiceSelect = el<HTMLSelectElement>("voice");
 const playButton = el<HTMLButtonElement>("play");
 const prevButton = el<HTMLButtonElement>("prev");
 const nextButton = el<HTMLButtonElement>("next");
@@ -28,6 +30,10 @@ let words: MappedWord[] = [];
 let noSource = new Set<number>();
 /** Index of the first word of each sentence (see sentences.ts). */
 let starts: number[] = [];
+/** The same words positioned in the speakable text (identical across voices); used to keep the place on voice switch. */
+let spokenWords: MappedWord[] = [];
+/** Generated voices per sample, from out/voices.json. */
+let manifest: Record<string, string[]> = {};
 let spans = new Map<number, HTMLSpanElement>();
 let current = -1;
 let frame = 0;
@@ -136,12 +142,44 @@ function applySpeed(): void {
   audio.playbackRate = rate;
 }
 
-async function fetchSpeech(name: string): Promise<SpeechResult> {
-  const response = await fetch(`/${name}.json`);
+async function fetchSpeech(name: string, voice: string): Promise<SpeechResult> {
+  const response = await fetch(`/${name}.${voice}.json`);
   if (!response.ok) {
-    throw new Error(`/${name}.json not found (HTTP ${response.status}). Run speech/generate.py first.`);
+    throw new Error(`/${name}.${voice}.json not found (HTTP ${response.status}). Run generate-all.sh first.`);
   }
   return (await response.json()) as SpeechResult;
+}
+
+/** out/voices.json, or null if it hasn't been generated (Vite answers missing files with index.html). */
+async function fetchManifest(): Promise<Record<string, string[]> | null> {
+  const response = await fetch("/voices.json");
+  const isJson = response.headers.get("content-type")?.includes("json") ?? false;
+  return response.ok && isJson ? ((await response.json()) as Record<string, string[]>) : null;
+}
+
+/** Fill the voice dropdown for `sample`, keeping the current voice if it exists there; returns the chosen voice. */
+function fillVoices(sample: string): string | null {
+  const voices = manifest[sample] ?? [];
+  const keep = voices.includes(voiceSelect.value) ? voiceSelect.value : voices[0];
+  voiceSelect.replaceChildren(
+    ...voices.map((voice) => new Option(voiceLabel(voice), voice, false, voice === keep)),
+  );
+  return keep ?? null;
+}
+
+/** Where to continue after a reload: a speakable offset, and whether audio was playing. */
+interface Resume {
+  offset: number;
+  playing: boolean;
+}
+
+/** The current reading position as a speakable offset (the word at the playhead, or the last mapped one before it). */
+function currentResume(): Resume | null {
+  for (let i = wordAt(words, audio.currentTime); i >= 0; i--) {
+    const offset = spokenWords[i]?.charStart ?? -1;
+    if (offset >= 0) return { offset, playing: !audio.paused };
+  }
+  return null;
 }
 
 /** The sample's speakable text, or null if it has none. Vite answers missing files with index.html. */
@@ -151,7 +189,7 @@ async function fetchSpeakable(name: string): Promise<SpeakableText | null> {
   return response.ok && isJson ? ((await response.json()) as SpeakableText) : null;
 }
 
-async function load(name: string): Promise<void> {
+async function load(name: string, voice: string | null, resume: Resume | null = null): Promise<void> {
   const id = ++loadId;
   stop();
   // Drop the previous sample's audio so Play can't play it while this one loads.
@@ -161,20 +199,25 @@ async function load(name: string): Promise<void> {
   words = [];
   noSource = new Set();
   starts = [];
+  spokenWords = [];
   spokenBox.textContent = "";
   render("");
+  if (!voice) {
+    showError(`No audio for ${name}. Run experiments/day3-timing/generate-all.sh.`);
+    return;
+  }
   try {
-    const [result, fetched] = await Promise.all([fetchSpeech(name), fetchSpeakable(name)]);
+    const [result, fetched] = await Promise.all([fetchSpeech(name, voice), fetchSpeakable(name)]);
     if (id !== loadId) return; // a newer load started; let it win
     const st = fetched ?? identitySpeakable(result.text);
     // generate.py trims its input, so compare trimmed text; word offsets are unaffected.
     if (st.speakable.trim() !== result.text.trim()) {
       throw new Error(
-        `${name}.json was not generated from ${name}.speakable.json. ` +
-          `Run speech/generate.py on ../out/speakable/${name}.txt.`,
+        `${name}.${voice}.json was not generated from ${name}.speakable.json. ` +
+          `Run experiments/day3-timing/generate-all.sh.`,
       );
     }
-    const spokenWords = mapWords(st.speakable, result.words);
+    spokenWords = mapWords(st.speakable, result.words);
     const placed = toSourceWords(st, spokenWords);
     words = placed.words;
     starts = sentenceStarts(st.speakable, spokenWords); // after words, so a seek never sees starts alone
@@ -183,6 +226,12 @@ async function load(name: string): Promise<void> {
     spokenBox.textContent = st.speakable;
     audio.src = `/${result.audio}`;
     applySpeed();
+    if (resume) {
+      // Same word in the new voice: every voice speaks the same speakable text.
+      const index = wordAtSpoken(spokenWords, resume.offset);
+      if (index >= 0) seekTo(index);
+      if (resume.playing) play();
+    }
   } catch (err) {
     if (id === loadId) showError(err instanceof Error ? err.message : String(err));
   }
@@ -229,11 +278,20 @@ document.addEventListener("keydown", (event) => {
 });
 stopButton.addEventListener("click", stop);
 speedSelect.addEventListener("change", applySpeed);
-sampleSelect.addEventListener("change", () => void load(sampleSelect.value));
+sampleSelect.addEventListener("change", () => void load(sampleSelect.value, fillVoices(sampleSelect.value)));
+voiceSelect.addEventListener("change", () => void load(sampleSelect.value, voiceSelect.value, currentResume()));
 const applyShowSpoken = () => {
   spokenBox.hidden = !showSpoken.checked;
 };
 showSpoken.addEventListener("change", applyShowSpoken);
 
 applyShowSpoken();
-void load(sampleSelect.value);
+void (async () => {
+  const found = await fetchManifest();
+  if (!found) {
+    showError("No voices found. Run experiments/day3-timing/generate-all.sh first.");
+    return;
+  }
+  manifest = found;
+  await load(sampleSelect.value, fillVoices(sampleSelect.value));
+})();
