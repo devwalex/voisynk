@@ -64,7 +64,7 @@ cd ../speech
 uv run generate.py --voices-file voices.txt ../out/speakable/*.txt
 ```
 
-Estimated cost: 8 samples × 6 voices, about 10–15 minutes once, and about 150 MB in `out/` (gitignored).
+Estimated cost: 7 samples × 6 voices, about 15–25 minutes once, and about 150 MB in `out/` (gitignored).
 
 ## Page
 
