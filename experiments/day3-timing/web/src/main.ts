@@ -34,6 +34,10 @@ let starts: number[] = [];
 let spokenWords: MappedWord[] = [];
 /** Generated voices per sample, from out/voices.json. */
 let manifest: Record<string, string[]> = {};
+/** A voice switch's resume point until that load uses it, so a quick second switch keeps the place too. */
+let pendingResume: Resume | null = null;
+/** Voice to open a sample with when the current one isn't available there. */
+const DEFAULT_VOICE = "af_heart";
 let spans = new Map<number, HTMLSpanElement>();
 let current = -1;
 let frame = 0;
@@ -105,7 +109,10 @@ function tick(): void {
 }
 
 function play(): void {
-  audio.play().catch((err: unknown) => showError(`Playback failed: ${String(err)}`));
+  audio.play().catch((err: unknown) => {
+    // A pause or reload before play() resolves aborts it; that's expected, not a failure.
+    if (!(err instanceof DOMException && err.name === "AbortError")) showError(`Playback failed: ${String(err)}`);
+  });
 }
 
 function togglePlay(): void {
@@ -150,17 +157,29 @@ async function fetchSpeech(name: string, voice: string): Promise<SpeechResult> {
   return (await response.json()) as SpeechResult;
 }
 
-/** out/voices.json, or null if it hasn't been generated (Vite answers missing files with index.html). */
+/**
+ * out/voices.json, or null if it is missing, unreadable or malformed
+ * (Vite answers missing files with index.html).
+ */
 async function fetchManifest(): Promise<Record<string, string[]> | null> {
-  const response = await fetch("/voices.json");
-  const isJson = response.headers.get("content-type")?.includes("json") ?? false;
-  return response.ok && isJson ? ((await response.json()) as Record<string, string[]>) : null;
+  try {
+    const response = await fetch("/voices.json");
+    const isJson = response.headers.get("content-type")?.includes("json") ?? false;
+    if (!response.ok || !isJson) return null;
+    const data: unknown = await response.json();
+    if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
+    const valid = Object.values(data).every((v) => Array.isArray(v) && v.every((x) => typeof x === "string"));
+    return valid ? (data as Record<string, string[]>) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Fill the voice dropdown for `sample`, keeping the current voice if it exists there; returns the chosen voice. */
 function fillVoices(sample: string): string | null {
   const voices = manifest[sample] ?? [];
-  const keep = voices.includes(voiceSelect.value) ? voiceSelect.value : voices[0];
+  const fallback = voices.includes(DEFAULT_VOICE) ? DEFAULT_VOICE : voices[0];
+  const keep = voices.includes(voiceSelect.value) ? voiceSelect.value : fallback;
   voiceSelect.replaceChildren(
     ...voices.map((voice) => new Option(voiceLabel(voice), voice, false, voice === keep)),
   );
@@ -191,6 +210,7 @@ async function fetchSpeakable(name: string): Promise<SpeakableText | null> {
 
 async function load(name: string, voice: string | null, resume: Resume | null = null): Promise<void> {
   const id = ++loadId;
+  pendingResume = resume;
   stop();
   // Drop the previous sample's audio so Play can't play it while this one loads.
   audio.removeAttribute("src");
@@ -229,8 +249,11 @@ async function load(name: string, voice: string | null, resume: Resume | null = 
     if (resume) {
       // Same word in the new voice: every voice speaks the same speakable text.
       const index = wordAtSpoken(spokenWords, resume.offset);
-      if (index >= 0) seekTo(index);
-      if (resume.playing) play();
+      if (index >= 0) {
+        seekTo(index);
+        if (resume.playing) play();
+      }
+      pendingResume = null;
     }
   } catch (err) {
     if (id === loadId) showError(err instanceof Error ? err.message : String(err));
@@ -279,7 +302,10 @@ document.addEventListener("keydown", (event) => {
 stopButton.addEventListener("click", stop);
 speedSelect.addEventListener("change", applySpeed);
 sampleSelect.addEventListener("change", () => void load(sampleSelect.value, fillVoices(sampleSelect.value)));
-voiceSelect.addEventListener("change", () => void load(sampleSelect.value, voiceSelect.value, currentResume()));
+voiceSelect.addEventListener(
+  "change",
+  () => void load(sampleSelect.value, voiceSelect.value, currentResume() ?? pendingResume),
+);
 const applyShowSpoken = () => {
   spokenBox.hidden = !showSpoken.checked;
 };

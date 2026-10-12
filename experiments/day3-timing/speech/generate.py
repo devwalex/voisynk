@@ -9,6 +9,7 @@ For each FILE and voice, writes ../out/<name>.<voice>.wav and ../out/<name>.<voi
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -52,8 +53,6 @@ _pipelines: dict[str, KPipeline] = {}
 def pipeline_for(voice: str) -> KPipeline:
     """One Kokoro pipeline per language (the voice's first letter), created on first use."""
     lang = voice[0]
-    if lang not in LANGUAGES:
-        sys.exit(f"only English voices (a*, b*) are supported: {voice}")
     if lang not in _pipelines:
         _pipelines[lang] = KPipeline(lang_code=lang)
     return _pipelines[lang]
@@ -103,6 +102,8 @@ def read_voices(args: argparse.Namespace) -> list[str]:
     """--voice values plus --voices-file lines ("#" comments allowed), deduplicated in order."""
     voices: list[str] = list(args.voice or [])
     if args.voices_file:
+        if not Path(args.voices_file).is_file():
+            sys.exit(f"voices file not found: {args.voices_file}")
         for line in Path(args.voices_file).read_text(encoding="utf-8").splitlines():
             name = line.split("#", 1)[0].strip()
             if name:
@@ -111,10 +112,22 @@ def read_voices(args: argparse.Namespace) -> list[str]:
 
 
 def record_in_manifest(name: str, voice: str) -> None:
-    """Add `voice` to `name`'s list in out/voices.json (read-modify-write, so runs accumulate)."""
-    manifest = json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.is_file() else {}
+    """Add `voice` to `name`'s list in out/voices.json (read-modify-write, so runs accumulate).
+
+    Written to a temporary file and renamed, so an interrupted run never leaves half a manifest.
+    """
+    manifest: dict = {}
+    if MANIFEST.is_file():
+        try:
+            manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            manifest = None  # type: ignore[assignment]
+        if not isinstance(manifest, dict):
+            sys.exit(f"{MANIFEST} is damaged; delete it and re-run generate-all.sh to rebuild it.")
     manifest[name] = sorted(set(manifest.get(name, [])) | {voice})
-    MANIFEST.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    tmp = MANIFEST.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, MANIFEST)
 
 
 def main() -> None:
@@ -129,6 +142,9 @@ def main() -> None:
         if not src.is_file():
             sys.exit(f"input file not found: {src}")
     voices = read_voices(args)
+    for voice in voices:  # fail before any synthesis, not halfway through a long run
+        if voice[0] not in LANGUAGES:
+            sys.exit(f"only English voices (a*, b*) are supported: {voice}")
 
     fix_espeak_data_path()
     OUT_DIR.mkdir(exist_ok=True)
