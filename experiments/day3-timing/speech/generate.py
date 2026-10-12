@@ -1,11 +1,13 @@
-"""Generate speech and word timings for a text file with Kokoro.
+"""Generate speech and word timings with Kokoro, for one or more text files and voices.
 
 Usage:
-    uv run generate.py <path-to-text-file>
+    uv run generate.py [--voice V ...] [--voices-file PATH] FILE [FILE ...]
 
-Writes ../out/<name>.wav and ../out/<name>.json (a SpeechResult).
+For each FILE and voice, writes ../out/<name>.<voice>.wav and ../out/<name>.<voice>.json
+(a SpeechResult) and records the voice in ../out/voices.json. The default voice is af_heart.
 """
 
+import argparse
 import json
 import sys
 import tempfile
@@ -18,8 +20,10 @@ from kokoro import KPipeline
 from phonemizer.backend.espeak.wrapper import EspeakWrapper
 
 SAMPLE_RATE = 24_000
-VOICE = "af_heart"
+DEFAULT_VOICE = "af_heart"
 OUT_DIR = Path(__file__).resolve().parent.parent / "out"
+MANIFEST = OUT_DIR / "voices.json"
+LANGUAGES = {"a": "American English", "b": "British English"}
 
 
 def fix_espeak_data_path() -> None:
@@ -42,15 +46,31 @@ def has_letter_or_digit(text: str) -> bool:
     return any(ch.isalnum() for ch in text)
 
 
-def synthesize(text: str) -> tuple[np.ndarray, list[dict]]:
+_pipelines: dict[str, KPipeline] = {}
+
+
+def pipeline_for(voice: str) -> KPipeline:
+    """One Kokoro pipeline per language (the voice's first letter), created on first use."""
+    lang = voice[0]
+    if lang not in LANGUAGES:
+        sys.exit(f"only English voices (a*, b*) are supported: {voice}")
+    if lang not in _pipelines:
+        _pipelines[lang] = KPipeline(lang_code=lang)
+    return _pipelines[lang]
+
+
+def synthesize(text: str, voice: str) -> tuple[np.ndarray, list[dict]]:
     """Run Kokoro over the whole text. Returns (audio, words) with times continuous across chunks."""
-    fix_espeak_data_path()
-    pipeline = KPipeline(lang_code="a")
     chunks: list[np.ndarray] = []
     words: list[dict] = []
     offset = 0.0
 
-    for result in pipeline(text, voice=VOICE):
+    try:
+        results = list(pipeline_for(voice)(text, voice=voice))
+    except Exception as err:  # Kokoro raises when a voice can't be downloaded or loaded
+        sys.exit(f"could not synthesize with voice {voice}: {err}")
+
+    for result in results:
         if result.audio is None:
             continue
         audio = result.audio.cpu().numpy()
@@ -70,45 +90,65 @@ def synthesize(text: str) -> tuple[np.ndarray, list[dict]]:
         offset += len(audio) / SAMPLE_RATE
 
     if not chunks:
-        sys.exit("Kokoro produced no audio.")
+        sys.exit(f"Kokoro produced no audio for voice {voice}.")
     if not words:
         sys.exit(
-            "Kokoro produced audio but NO word timestamps. "
+            f"Kokoro produced audio but NO word timestamps for voice {voice}. "
             "Native timing is unavailable with this kokoro version/language; record this in FINDINGS.md."
         )
     return np.concatenate(chunks), words
 
 
-def print_table(words: list[dict]) -> None:
-    print(f"{'word':<16} {'start':>7} {'end':>7}")
-    print("-" * 32)
-    for w in words:
-        print(f"{w['text']:<16} {w['start']:>7.3f} {w['end']:>7.3f}")
+def read_voices(args: argparse.Namespace) -> list[str]:
+    """--voice values plus --voices-file lines ("#" comments allowed), deduplicated in order."""
+    voices: list[str] = list(args.voice or [])
+    if args.voices_file:
+        for line in Path(args.voices_file).read_text(encoding="utf-8").splitlines():
+            name = line.split("#", 1)[0].strip()
+            if name:
+                voices.append(name)
+    return list(dict.fromkeys(voices)) or [DEFAULT_VOICE]
+
+
+def record_in_manifest(name: str, voice: str) -> None:
+    """Add `voice` to `name`'s list in out/voices.json (read-modify-write, so runs accumulate)."""
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.is_file() else {}
+    manifest[name] = sorted(set(manifest.get(name, [])) | {voice})
+    MANIFEST.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
 
 
 def main() -> None:
-    if len(sys.argv) != 2:
-        sys.exit("usage: uv run generate.py <path-to-text-file>")
-    src = Path(sys.argv[1])
-    if not src.is_file():
-        sys.exit(f"input file not found: {src}")
+    parser = argparse.ArgumentParser(description="Generate speech + word timings with Kokoro.")
+    parser.add_argument("--voice", action="append", help="Kokoro voice, e.g. af_heart (repeatable)")
+    parser.add_argument("--voices-file", help='file with one voice per line ("#" starts a comment)')
+    parser.add_argument("files", nargs="+", help="text files to synthesize")
+    args = parser.parse_args()
 
-    text = src.read_text(encoding="utf-8").strip()
-    name = src.stem
-    audio, words = synthesize(text)
+    sources = [Path(f) for f in args.files]
+    for src in sources:
+        if not src.is_file():
+            sys.exit(f"input file not found: {src}")
+    voices = read_voices(args)
 
+    fix_espeak_data_path()
     OUT_DIR.mkdir(exist_ok=True)
-    sf.write(OUT_DIR / f"{name}.wav", audio, SAMPLE_RATE)
-    speech_result = {
-        "text": text,
-        "audio": f"{name}.wav",
-        "sampleRate": SAMPLE_RATE,
-        "words": words,
-    }
-    (OUT_DIR / f"{name}.json").write_text(json.dumps(speech_result, indent=2), encoding="utf-8")
-
-    print_table(words)
-    print(f"\n{len(words)} words, {len(audio) / SAMPLE_RATE:.2f}s audio → {OUT_DIR / name}.{{wav,json}}")
+    for src in sources:
+        text = src.read_text(encoding="utf-8").strip()
+        name = src.stem
+        for voice in voices:
+            audio, words = synthesize(text, voice)
+            stem = f"{name}.{voice}"
+            sf.write(OUT_DIR / f"{stem}.wav", audio, SAMPLE_RATE)
+            speech_result = {
+                "text": text,
+                "audio": f"{stem}.wav",
+                "sampleRate": SAMPLE_RATE,
+                "voice": voice,
+                "words": words,
+            }
+            (OUT_DIR / f"{stem}.json").write_text(json.dumps(speech_result, indent=2), encoding="utf-8")
+            record_in_manifest(name, voice)
+            print(f"{name} / {voice}: {len(words)} words, {len(audio) / SAMPLE_RATE:.2f}s audio → {OUT_DIR / stem}.{{wav,json}}")
 
 
 if __name__ == "__main__":
