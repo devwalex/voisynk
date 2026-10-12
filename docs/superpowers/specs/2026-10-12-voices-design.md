@@ -44,6 +44,9 @@ uv run generate.py [--voice V ...] [--voices-file PATH] FILE [FILE ...]
   - `out/<name>.<voice>.wav`
   - `out/<name>.<voice>.json`: `{ text, audio: "<name>.<voice>.wav", sampleRate, voice, words }`
 - **Manifest:** after each file and voice is written, `out/voices.json` is read (or started as `{}`), `<voice>` is added to `<name>`'s sorted list, and the file is written back. Later runs accumulate.
+  - The write goes to `voices.json.tmp`, which is then renamed, so an interrupted run never leaves a half-written manifest.
+  - A damaged manifest exits with "…voices.json is damaged; delete it and re-run generate-all.sh".
+- **Up-front checks:** every voice's language prefix is checked before any synthesis, so a typo in `voices.txt` fails immediately. A missing `--voices-file` exits with "voices file not found".
 - **Errors:**
   - A voice Kokoro can't load exits non-zero, naming the voice.
   - A missing input file exits as today.
@@ -86,10 +89,10 @@ export function wordAtSpoken(words: readonly MappedWord[], offset: number): numb
 ### `index.html` and `main.ts`
 
 - **The voice dropdown:** `<select id="voice" aria-label="Voice">` goes right after the sample dropdown.
-- **Startup:** fetch `/voices.json`. If it is missing or isn't JSON, show "No voices found. Run experiments/day3-timing/generate-all.sh first." and stop.
+- **Startup:** fetch `/voices.json`. If it is missing, isn't JSON, or isn't an object of string arrays, show "No voices found. Run experiments/day3-timing/generate-all.sh first." and stop.
 - **Choosing a voice for a sample:**
   - Each sample load fills the voice dropdown with `manifest[sample]`, labelled with `voiceLabel`.
-  - The current voice is kept if it is available. Otherwise the first available voice is used.
+  - The current voice is kept if it is available. Otherwise `af_heart` (the previous default) is used if available, else the first voice.
   - A sample with no voices shows "No audio for <sample>. Run generate-all.sh."
 - **`load(sample, voice)`:**
   - fetches `/<sample>.<voice>.json` and `/<sample>.speakable.json`; the audio is `/<sample>.<voice>.wav`
@@ -99,7 +102,9 @@ export function wordAtSpoken(words: readonly MappedWord[], offset: number): numb
   1. Remember `offset = spokenWords[current word].charStart`, using the word at `audio.currentTime` (or nothing if before the first word), and remember whether audio was playing.
   2. Reload the same sample with the new voice.
   3. Find `i = wordAtSpoken(spokenWords, offset)`. If `i >= 0`, call `seekTo(i)`.
-  4. Play if it was playing.
+  4. Play if it was playing (only when the word was found).
+  5. The resume point is kept as `pendingResume` until that load uses it, so a second switch during loading still keeps the place.
+  6. A `play()` aborted by a quick reload (`AbortError`) isn't shown as an error.
 - **Sample change:** loads from the start, as today.
 - **Keys:** the voice dropdown is a `select`, so keyboard shortcuts are ignored while it's focused, the same as the other dropdowns.
 
