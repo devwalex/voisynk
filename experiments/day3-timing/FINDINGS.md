@@ -213,6 +213,38 @@ Spec: `docs/superpowers/specs/2026-10-11-seeking-design.md`.
 - After choosing from a dropdown, focus stays there, so Space and the arrows do nothing until you click elsewhere.
 - No paragraph or section jumps, no ±N-second skips, no scrubber, and the playback position isn't remembered.
 
+## 7e. Voices
+
+Spec: `docs/superpowers/specs/2026-10-12-voices-design.md`.
+
+**Setup:**
+- Default voices: `speech/voices.txt` (6):
+  - US: Heart, Bella and Nicole (female); Michael (male)
+  - UK: Emma (female); George (male)
+- Generate everything with `experiments/day3-timing/generate-all.sh` (about 24 minutes).
+- Add one voice by hand with `uv run generate.py --voice <id> …`.
+
+**How it works:**
+- Audio is generated ahead of time per voice: `out/<sample>.<voice>.{wav,json}`, plus an `out/voices.json` manifest. There is no server.
+- One Kokoro pipeline per language (`a` = US, `b` = UK).
+- Switching voice continues from the **same word**. Every voice speaks the same speakable text, so the word's speakable position finds it in the new voice's timings.
+
+**Results:**
+- All 42 sample × voice combinations map with 0 unmapped words, including Kokoro's British-English mode.
+- Word counts are identical across voices. Speaking rate differs; for example, George reads the README in 78 s against Heart's 69 s.
+
+**User check (Chrome):** everything worked:
+- readable voice names
+- mid-sentence switching keeps the place and play state
+- sync for every voice, the British ones included
+- seeking after switching
+
+**Known gaps:**
+- No on-demand generation. A new voice or new text needs a generation run; a local speech server is the next step for live text.
+- English voices only (`a*`, `b*`).
+- The voice choice isn't remembered across reloads.
+- `out/` holds about 150 MB of audio.
+
 ## 8. Changes to TECHNICAL_DECISION.md
 
 - **§4 (TTS engine decision):** choose **Kokoro** as the first engine. It provides native word timings, so the MVP doesn't need an aligner.
