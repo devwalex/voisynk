@@ -65,7 +65,7 @@ voisynk/
   - Tests therefore get a second config, `tsconfig.test.json`, which adds Node types and is used only for `*.test.ts`.
   - Core's `typecheck` script runs both configs: `tsc -p tsconfig.json && tsc -p tsconfig.test.json`.
 - **Test fixtures belong to Core.** The 7 files in `experiments/day3-timing/inputs/` are copied into `core/fixtures/inputs/`, and Core's tests read only from there. That way Core never depends on the experiment's folder. The experiment keeps its own `inputs/` for `generate-all.sh`.
-- **Dependencies:** `mdast-util-from-markdown`, `mdast-util-gfm`, `micromark-extension-gfm` and `decode-named-character-reference` move to Core's `dependencies`. `@types/mdast` moves to Core's `devDependencies`. Core also gets its own `typescript` and `vitest` dev dependencies, at the same versions the experiment uses. The experiment keeps Vite, tsx, Vitest, TypeScript and `@types/node`.
+- **Dependencies:** `mdast-util-from-markdown`, `mdast-util-gfm`, `micromark-extension-gfm` and `decode-named-character-reference` move to Core's `dependencies`. `@types/mdast` moves to Core's `devDependencies`. Core also gets its own `typescript`, `vitest` and `@types/node` (for test files only) dev dependencies, at the same versions the experiment uses. The existing lockfile becomes the root lockfile, so every installed version stays exactly the same. The experiment keeps Vite, tsx, Vitest, TypeScript and `@types/node`.
 - **`voiceLabel` stays in the experiment.** It parses Kokoro voice IDs, so it belongs in the Kokoro adapter (sub-project 3), not in Core.
 - **Root scripts:**
   - `npm test`: `npm test --workspaces`
@@ -185,6 +185,7 @@ Each one is a thin wrapper around existing code:
 - **`scripts/prepare.ts`:** imports `toSpeakable` and `findViolation` from `@voisynk/core`. The output files and their format don't change.
 - **`voices.ts`:** keeps `voiceLabel` only. The `wordAtSpoken` tests become `wordAtSpokenOffset` tests in Core.
 - **`types.ts`:** keeps `SpeechResult` and imports `TimedWord` from `@voisynk/core`. `MappedWord` moves to Core, as described above.
+- **`FINDINGS.md` §8:** add a note that the speakable layer and the timing code now live in `core/`.
 
 ## Testing
 
