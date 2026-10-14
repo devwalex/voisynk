@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { nextSentence, previousSentence, RESTART_THRESHOLD } from "./seek";
-import type { TimedWord } from "./types";
+import type { TimedWord } from "../words";
 
 // Three sentences starting at words 0, 2 and 4, at 0.5 s, 3 s and 6 s.
 const words: TimedWord[] = [

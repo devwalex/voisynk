@@ -7,7 +7,8 @@ export { identitySpeakable, toSpeakable } from "./text/speakable/build";
 export { findViolation } from "./text/speakable/invariants";
 
 // Timing: follow timed speech through the speakable and source texts.
-export type { Range, SpeechTiming, TimedWord, Timeline, TimelineWord } from "./timing/types";
+export type { Range, TimedWord } from "./words";
+export type { SpeechTiming, Timeline, TimelineWord } from "./timing/types";
 export {
   buildTimeline,
   nextSentence,

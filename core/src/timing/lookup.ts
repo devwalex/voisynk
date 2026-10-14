@@ -1,4 +1,4 @@
-import type { TimedWord } from "./types";
+import type { TimedWord } from "../words";
 
 /**
  * Index of the word being spoken at `time` (seconds), or -1 before the first word.

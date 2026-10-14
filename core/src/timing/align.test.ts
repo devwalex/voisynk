@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mapWords, normalize } from "./align";
-import type { TimedWord } from "./types";
+import type { TimedWord } from "../words";
 
 /** Build timed words with dummy times; mapping ignores timing. */
 const timed = (...texts: string[]): TimedWord[] =>

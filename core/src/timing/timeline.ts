@@ -4,7 +4,8 @@ import { nextSentence as nextStart, previousSentence as previousStart } from "./
 import { sentenceStarts } from "../text/sentences";
 import { toSourceWords } from "../text/speakable/map";
 import type { SpeakableText } from "../text/speakable/types";
-import type { MappedWord, Range, SpeechTiming, Timeline } from "./types";
+import type { MappedWord, Range } from "../words";
+import type { SpeechTiming, Timeline } from "./types";
 
 export { RESTART_THRESHOLD } from "./seek";
 

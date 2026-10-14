@@ -13,7 +13,7 @@ import {
   wordAt,
   wordAtSpokenOffset,
 } from "./timeline";
-import type { TimedWord } from "./types";
+import type { TimedWord } from "../words";
 
 /** Timed words one second apart: word i plays from i to i + 0.5. */
 const timed = (...texts: string[]): TimedWord[] => texts.map((text, i) => ({ text, start: i, end: i + 0.5 }));
