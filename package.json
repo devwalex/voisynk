@@ -1,0 +1,11 @@
+{
+  "name": "voisynk",
+  "private": true,
+  "workspaces": [
+    "experiments/day3-timing/web"
+  ],
+  "scripts": {
+    "test": "npm test --workspaces",
+    "typecheck": "npm run typecheck --workspaces"
+  }
+}
