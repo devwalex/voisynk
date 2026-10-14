@@ -149,12 +149,12 @@ export interface AudioPort {
 | --- | --- |
 | `play()` | Does nothing when the status is `"empty"` or `"loading"`. Clears `error`. From `"ended"`, it first seeks to 0 and resets `currentWord` and `currentSentence` to -1. Then it calls `audio.play()`. If that rejects, it sets `error` and leaves the status alone. |
 | `pause()` | Calls `audio.pause()`. The `"paused"` event then updates the status. |
-| `stop()` | Does nothing when the status is `"empty"` or `"loading"`. Otherwise it calls `audio.pause()` and `audio.seek(0)`, and sets `status = "stopped"`, `currentWord = -1`, `currentSentence = -1`. |
+| `stop()` | Does nothing when the status is `"empty"` or `"loading"`. Otherwise it first sets `status = "stopped"`, `currentWord = -1` and `currentSentence = -1`, then calls `audio.pause()` and `audio.seek(0)`. Setting the status first means the `"paused"` event that follows changes nothing, so listeners hear about the stop once. |
 | `seekToWord(i)` | Does nothing when the status is `"empty"` or `"loading"`, or if `timeline.words[i]` doesn't exist. Otherwise it calls `audio.seek(words[i].start)` and sets `currentWord = wordAt(timeline, words[i].start)` and `currentSentence` immediately, even while paused. |
 | `previousSentence()` | Does nothing when the status is `"empty"` or `"loading"`. Otherwise `seekToWord(previousSentence(timeline, audio.currentTime()))`. |
 | `nextSentence()` | Does nothing when the status is `"empty"` or `"loading"`. Otherwise `n = nextSentence(timeline, audio.currentTime())`, and if `n` isn't null, `seekToWord(n)`. |
 | `setSpeed(r)` | Throws `RangeError` unless `r` is finite and greater than 0. Otherwise it calls `audio.setRate(r)` and sets `speed = r`. |
-| `load(t, src)` | Takes a new load id. Calls `audio.pause()`, then sets `status = "loading"`, `timeline = t`, `currentWord = currentSentence = -1` and `error = null`. Then it awaits `audio.load(src)`. If a newer load or replace has started by the time this one settles, it does nothing more. On success it calls `audio.setRate(speed)` and sets `status = "stopped"`. On failure it sets `status = "empty"`, `timeline = null` and `error` to the failure's message. The returned promise always resolves. |
+| `load(t, src)` | Takes a new load id and drops any pending resume point. Sets `status = "loading"`, `timeline = t`, `currentWord = currentSentence = -1` and `error = null`. Then it awaits `audio.load(src)`; the port stops any current audio itself. If a newer load or replace has started by the time this one settles, it does nothing more. On success it calls `audio.setRate(speed)` and sets `status = "stopped"`. On failure it sets `status = "empty"`, `timeline = null` and `error` to the failure's message. The returned promise always resolves. |
 | `replace(t, src)` | It is exactly `load` when the status is `"empty"`, or `"loading"` with no pending resume point (an ordinary `load` is still in progress). Otherwise it records a resume point, loads like `load`, and then, if still the newest, goes back to the resume point. Details below. |
 | `dispose()` | Takes a new load id, so pending loads are ignored. Unsubscribes from the port, calls `audio.pause()`, and drops all listeners. Commands after `dispose()` do nothing. |
 
@@ -164,10 +164,9 @@ export interface AudioPort {
    - `playing`: whether the status is `"playing"`
    - `offset`: the `spoken.start` of the last word at or before `wordAt(timeline, audio.currentTime())` that has a spoken range, or `null` if there is none
 2. Load exactly as `load(t, src)` does.
-3. If this replace is still the newest and loaded successfully, and `offset` isn't null:
-   - `i = wordAtSpokenOffset(t, offset)`
-   - If `i >= 0`, `seekToWord(i)`.
-   - If `playing`, `play()`.
+3. If this replace is still the newest and loaded successfully:
+   - If `offset` isn't null: `i = wordAtSpokenOffset(t, offset)`, and if `i >= 0`, `seekToWord(i)`.
+   - Then, if `playing`, `play()`, even when there was no word to return to. Switching voices before the first word keeps playing from the start.
 4. Clear the pending resume point once the newest load settles, whether it succeeded or failed.
 
 ### Notifications
@@ -209,6 +208,7 @@ The adapter moves to `interfaces/browser/` in sub-project 4. There are no unit t
   - moves the highlight when `currentWord` changes
   - sets the Play/Pause label from `status`
   - shows `error` when it changes
+- **A sample with no generated voice:** the page calls `reader.stop()`, clears the text and shows the existing "No audio for …" error.
 - **What the page keeps:**
   - Fetching sample JSON, the speakable JSON and the voice manifest.
   - Its own load-id guard for the *fetches*. A slow fetch must not call `load` or `replace` after a newer selection.
