@@ -17,3 +17,7 @@ export {
   wordAt,
   wordAtSpokenOffset,
 } from "./timing/timeline";
+
+// Reader: play one timeline's audio through an AudioPort and track the reading position.
+export type { AudioEvent, AudioPort, AudioSource, Reader, ReaderState, ReaderStatus } from "./reader/types";
+export { createReader } from "./reader/reader";

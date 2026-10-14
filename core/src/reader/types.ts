@@ -56,7 +56,8 @@ export interface ReaderState {
 
 /**
  * Plays one timeline's audio and tracks the reading position. See the Reader spec for exact behavior.
- * Playback commands do nothing while the status is "empty" or "loading".
+ * play, pause, stop, seekToWord and the sentence skips do nothing while the status is "empty" or "loading";
+ * setSpeed always applies, and the speed is kept across loads.
  */
 export interface Reader {
   getState(): ReaderState;
