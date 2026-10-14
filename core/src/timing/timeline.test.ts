@@ -10,6 +10,7 @@ import {
   nextSentence,
   previousSentence,
   RESTART_THRESHOLD,
+  sentenceAt,
   wordAt,
   wordAtSpokenOffset,
 } from "./timeline";
@@ -168,5 +169,19 @@ describe("wordAtSpokenOffset", () => {
   it("returns -1 past the end or for no words", () => {
     expect(wordAtSpokenOffset(timeline, 17)).toBe(-1);
     expect(wordAtSpokenOffset(prose(""), 0)).toBe(-1);
+  });
+});
+
+describe("sentenceAt", () => {
+  // Sentences start at words 0, 1 and 3.
+  const timeline = prose("One. Two three. Four.", "One.", "Two", "three.", "Four.");
+
+  it("finds the sentence holding a word", () => {
+    expect([0, 1, 2, 3].map((i) => sentenceAt(timeline, i))).toEqual([0, 1, 1, 2]);
+  });
+
+  it("returns -1 for no word or no sentences", () => {
+    expect(sentenceAt(timeline, -1)).toBe(-1);
+    expect(sentenceAt(prose(""), 0)).toBe(-1);
   });
 });

@@ -60,3 +60,21 @@ export function nextSentence(timeline: Timeline, time: number): number | null {
 export function wordAtSpokenOffset(timeline: Timeline, offset: number): number {
   return timeline.words.findIndex((word) => word.spoken !== null && word.spoken.start >= offset);
 }
+
+/** Index into `sentenceStarts` of the sentence holding word `wordIndex`, or -1 for no word or no sentences. */
+export function sentenceAt(timeline: Timeline, wordIndex: number): number {
+  const starts = timeline.sentenceStarts;
+  let lo = 0;
+  let hi = starts.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] <= wordIndex) {
+      found = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return found;
+}
