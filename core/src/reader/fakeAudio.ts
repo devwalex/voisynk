@@ -10,22 +10,24 @@ export interface FakeAudio extends AudioPort {
   failNextPlay: Error | null;
   /** Move time forward; fires "tick" while playing. */
   advance(seconds: number): void;
-  /** Resolve the pending load of `source`. */
+  /** Resolve the oldest pending load of `source`. */
   resolveLoad(source: AudioSource): void;
-  /** Reject the pending load of `source` with an Error carrying `message`. */
+  /** Reject the oldest pending load of `source` with an Error carrying `message`. */
   rejectLoad(source: AudioSource, message: string): void;
-  /** Reach the end of the audio: stop playing and fire "ended". */
+  /** Reach the end of the audio the way Chrome does: "paused" (if playing), then "ended". */
   end(): void;
-  /** Fire any event, as the platform would (e.g. an OS media key pausing playback). */
+  /** Fire any event, as the platform would (e.g. an OS media key pausing playback). Keeps `playing` in step. */
   emit(event: AudioEvent): void;
 }
 
 export function createFakeAudio(): FakeAudio {
   const listeners = new Set<(event: AudioEvent) => void>();
-  const pending = new Map<AudioSource, { resolve(): void; reject(err: Error): void }>();
+  /** Loads not yet settled, oldest first. A source may appear more than once. */
+  const pending: { source: AudioSource; resolve(): void; reject(err: Error): void }[] = [];
   const calls: string[] = [];
   let playing = false;
   let time = 0;
+  let failNextPlay: Error | null = null;
 
   const emit = (event: AudioEvent) => {
     for (const listener of [...listeners]) listener(event);
@@ -36,10 +38,9 @@ export function createFakeAudio(): FakeAudio {
     emit({ type: "paused" });
   };
   const settle = (source: AudioSource) => {
-    const load = pending.get(source);
-    if (!load) throw new Error(`no pending load of ${source}`);
-    pending.delete(source);
-    return load;
+    const index = pending.findIndex((load) => load.source === source);
+    if (index < 0) throw new Error(`no pending load of ${source}`);
+    return pending.splice(index, 1)[0];
   };
 
   return {
@@ -47,18 +48,23 @@ export function createFakeAudio(): FakeAudio {
     get playing() {
       return playing;
     },
-    failNextPlay: null,
+    get failNextPlay() {
+      return failNextPlay;
+    },
+    set failNextPlay(error) {
+      failNextPlay = error;
+    },
     load(source) {
       calls.push(`load ${source}`);
       stopPlaying();
       time = 0;
-      return new Promise<void>((resolve, reject) => pending.set(source, { resolve, reject }));
+      return new Promise<void>((resolve, reject) => pending.push({ source, resolve, reject }));
     },
     play() {
       calls.push("play");
-      const failure = this.failNextPlay;
+      const failure = failNextPlay;
       if (failure) {
-        this.failNextPlay = null;
+        failNextPlay = null;
         return Promise.reject(failure);
       }
       if (!playing) {
@@ -92,9 +98,13 @@ export function createFakeAudio(): FakeAudio {
     resolveLoad: (source) => settle(source).resolve(),
     rejectLoad: (source, message) => settle(source).reject(new Error(message)),
     end() {
-      playing = false;
+      stopPlaying();
       emit({ type: "ended" });
     },
-    emit,
+    emit(event) {
+      if (event.type === "playing") playing = true;
+      else if (event.type === "paused" || event.type === "ended") playing = false;
+      emit(event);
+    },
   };
 }

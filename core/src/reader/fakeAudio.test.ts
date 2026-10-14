@@ -29,7 +29,20 @@ describe("createFakeAudio", () => {
     await expect(loading).rejects.toThrow("404");
   });
 
-  it("plays, ticks only while playing, pauses and ends", async () => {
+  it("keeps two pending loads of the same source apart, oldest first", async () => {
+    const { audio } = recorded();
+    const settled: string[] = [];
+    const first = audio.load("a.wav").then(() => settled.push("first"));
+    const second = audio.load("a.wav").then(() => settled.push("second"));
+    audio.resolveLoad("a.wav");
+    await first;
+    expect(settled).toEqual(["first"]);
+    audio.resolveLoad("a.wav");
+    await second;
+    expect(settled).toEqual(["first", "second"]);
+  });
+
+  it("plays, ticks only while playing, pauses, and ends like Chrome", async () => {
     const { audio, events } = recorded();
     audio.advance(1);
     await audio.play();
@@ -39,8 +52,25 @@ describe("createFakeAudio", () => {
     audio.advance(1);
     await audio.play();
     audio.end();
-    expect(events).toEqual(["playing", "tick", "paused", "playing", "ended"]);
+    expect(events).toEqual(["playing", "tick", "paused", "playing", "paused", "ended"]);
     expect(audio.playing).toBe(false);
+  });
+
+  it("doesn't repeat playing or paused events", async () => {
+    const { audio, events } = recorded();
+    await audio.play();
+    await audio.play();
+    audio.pause();
+    audio.pause();
+    expect(events).toEqual(["playing", "paused"]);
+  });
+
+  it("seeks without ticking", async () => {
+    const { audio, events } = recorded();
+    await audio.play();
+    audio.seek(2);
+    expect(audio.currentTime()).toBe(2);
+    expect(events).toEqual(["playing"]);
   });
 
   it("stops playing and rewinds when a new load starts", async () => {
@@ -52,11 +82,32 @@ describe("createFakeAudio", () => {
     expect(audio.currentTime()).toBe(0);
   });
 
-  it("fails the next play once when asked", async () => {
+  it("keeps its playing flag in step with emitted events", async () => {
+    const { audio, events } = recorded();
+    await audio.play();
+    audio.emit({ type: "paused" }); // e.g. an OS media key
+    audio.advance(1); // no tick: not playing any more
+    await audio.play(); // plays again, so "playing" is reported again
+    expect(events).toEqual(["playing", "paused", "playing"]);
+  });
+
+  it("fails the next play once when asked, however play is called", async () => {
     const { audio, events } = recorded();
     audio.failNextPlay = new Error("blocked");
-    await expect(audio.play()).rejects.toThrow("blocked");
+    const { play } = audio;
+    await expect(play()).rejects.toThrow("blocked");
+    expect(audio.failNextPlay).toBeNull();
     await audio.play();
+    expect(events).toEqual(["playing"]);
+  });
+
+  it("stops calling a listener once it unsubscribes", async () => {
+    const audio = createFakeAudio();
+    const events: string[] = [];
+    const unsubscribe = audio.onEvent((event) => events.push(event.type));
+    await audio.play();
+    unsubscribe();
+    audio.pause();
     expect(events).toEqual(["playing"]);
   });
 
