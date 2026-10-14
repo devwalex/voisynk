@@ -1,12 +1,15 @@
-import { mapWords } from "./align";
-import { wordAt } from "./lookup";
-import { nextSentence, previousSentence } from "./seek";
-import { sentenceStarts } from "./sentences";
-import { identitySpeakable } from "./speakable/build";
-import { toSourceWords } from "./speakable/map";
-import type { SpeakableText } from "./speakable/types";
-import type { MappedWord, SpeechResult } from "./types";
-import { voiceLabel, wordAtSpoken } from "./voices";
+import {
+  buildTimeline,
+  identitySpeakable,
+  nextSentence,
+  previousSentence,
+  type SpeakableText,
+  type Timeline,
+  wordAt,
+  wordAtSpokenOffset,
+} from "@voisynk/core";
+import type { SpeechResult } from "./types";
+import { voiceLabel } from "./voices";
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -24,14 +27,10 @@ const spokenBox = el<HTMLPreElement>("spoken");
 const unmappedList = el<HTMLUListElement>("unmapped");
 const audio = el<HTMLAudioElement>("audio");
 
-/** Timed words with charStart/charEnd in *source* coordinates. */
-let words: MappedWord[] = [];
-/** Indices of words that matched the speakable text but have no source characters. */
-let noSource = new Set<number>();
-/** Index of the first word of each sentence (see sentences.ts). */
-let starts: number[] = [];
-/** The same words positioned in the speakable text (identical across voices); used to keep the place on voice switch. */
-let spokenWords: MappedWord[] = [];
+/** A timeline with no words, for when nothing is loaded. */
+const EMPTY_TIMELINE = buildTimeline(identitySpeakable(""), { text: "", words: [] });
+/** The loaded sample's words, placed on its speakable and source texts, with sentence starts. */
+let timeline: Timeline = EMPTY_TIMELINE;
 /** Generated voices per sample, from out/voices.json. */
 let manifest: Record<string, string[]> = {};
 /** A voice switch's resume point until that load uses it, so a quick second switch keeps the place too. */
@@ -57,30 +56,32 @@ function render(text: string): void {
 
   let pos = 0;
   let last: { end: number; span: HTMLSpanElement } | null = null;
-  words.forEach((word, i) => {
-    if (word.charStart < 0) return;
-    if (last && word.charStart < last.end) {
+  const { words } = timeline;
+  words.forEach(({ source }, i) => {
+    if (!source) return;
+    if (last && source.start < last.end) {
       // Same source range as the previous word, e.g. spoken "N", "P", "M" all → "npm".
-      if (word.charEnd > last.end) {
-        last.span.textContent += text.slice(last.end, word.charEnd);
-        last.end = word.charEnd;
-        pos = word.charEnd;
+      if (source.end > last.end) {
+        last.span.textContent += text.slice(last.end, source.end);
+        last.end = source.end;
+        pos = source.end;
       }
       spans.set(i, last.span);
       return;
     }
-    textBox.append(text.slice(pos, word.charStart));
+    textBox.append(text.slice(pos, source.start));
     const span = document.createElement("span");
-    span.textContent = text.slice(word.charStart, word.charEnd);
+    span.textContent = text.slice(source.start, source.end);
     span.dataset.word = String(i); // first word of this span, for click-to-seek
     textBox.append(span);
     spans.set(i, span);
-    last = { end: word.charEnd, span };
-    pos = word.charEnd;
+    last = { end: source.end, span };
+    pos = source.end;
   });
   textBox.append(text.slice(pos));
 
-  const unmapped = words.flatMap((w, i) => (w.charStart < 0 ? [{ ...w, noSource: noSource.has(i) }] : []));
+  // A word with a spoken range but no source range was placed only on inserted text.
+  const unmapped = words.flatMap((w) => (w.source ? [] : [{ ...w, noSource: w.spoken !== null }]));
   for (const w of unmapped) {
     const item = document.createElement("li");
     const reason = w.noSource ? " (no source)" : "";
@@ -104,7 +105,7 @@ function highlight(index: number): void {
 }
 
 function tick(): void {
-  highlight(wordAt(words, audio.currentTime));
+  highlight(wordAt(timeline, audio.currentTime));
   frame = requestAnimationFrame(tick);
 }
 
@@ -122,17 +123,18 @@ function togglePlay(): void {
 
 /** Jump playback to the start of word `index` and move the highlight there, even while paused. */
 function seekTo(index: number): void {
-  if (words.length === 0 || !words[index]) return;
-  audio.currentTime = words[index].start;
-  highlight(wordAt(words, audio.currentTime));
+  const word = timeline.words[index];
+  if (!word) return;
+  audio.currentTime = word.start;
+  highlight(wordAt(timeline, audio.currentTime));
 }
 
 function seekPrevious(): void {
-  seekTo(previousSentence(starts, words, audio.currentTime));
+  seekTo(previousSentence(timeline, audio.currentTime));
 }
 
 function seekNext(): void {
-  const next = nextSentence(starts, words, audio.currentTime);
+  const next = nextSentence(timeline, audio.currentTime);
   if (next !== null) seekTo(next);
 }
 
@@ -194,9 +196,9 @@ interface Resume {
 
 /** The current reading position as a speakable offset (the word at the playhead, or the last mapped one before it). */
 function currentResume(): Resume | null {
-  for (let i = wordAt(words, audio.currentTime); i >= 0; i--) {
-    const offset = spokenWords[i]?.charStart ?? -1;
-    if (offset >= 0) return { offset, playing: !audio.paused };
+  for (let i = wordAt(timeline, audio.currentTime); i >= 0; i--) {
+    const { spoken } = timeline.words[i];
+    if (spoken) return { offset: spoken.start, playing: !audio.paused };
   }
   return null;
 }
@@ -216,10 +218,7 @@ async function load(name: string, voice: string | null, resume: Resume | null = 
   audio.removeAttribute("src");
   audio.load();
   errorBox.hidden = true;
-  words = [];
-  noSource = new Set();
-  starts = [];
-  spokenWords = [];
+  timeline = EMPTY_TIMELINE;
   spokenBox.textContent = "";
   render("");
   if (!voice) {
@@ -230,25 +229,19 @@ async function load(name: string, voice: string | null, resume: Resume | null = 
     const [result, fetched] = await Promise.all([fetchSpeech(name, voice), fetchSpeakable(name)]);
     if (id !== loadId) return; // a newer load started; let it win
     const st = fetched ?? identitySpeakable(result.text);
-    // generate.py trims its input, so compare trimmed text; word offsets are unaffected.
-    if (st.speakable.trim() !== result.text.trim()) {
-      throw new Error(
-        `${name}.${voice}.json was not generated from ${name}.speakable.json. ` +
-          `Run experiments/day3-timing/generate-all.sh.`,
-      );
+    try {
+      timeline = buildTimeline(st, result);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new Error(`${name}.${voice}.json: ${reason} Run experiments/day3-timing/generate-all.sh.`);
     }
-    spokenWords = mapWords(st.speakable, result.words);
-    const placed = toSourceWords(st, spokenWords);
-    words = placed.words;
-    starts = sentenceStarts(st.speakable, spokenWords); // after words, so a seek never sees starts alone
-    noSource = new Set(placed.noSource);
     render(st.source);
     spokenBox.textContent = st.speakable;
     audio.src = `/${result.audio}`;
     applySpeed();
     if (resume) {
       // Same word in the new voice: every voice speaks the same speakable text.
-      const index = wordAtSpoken(spokenWords, resume.offset);
+      const index = wordAtSpokenOffset(timeline, resume.offset);
       if (index >= 0) {
         seekTo(index);
         if (resume.playing) play();

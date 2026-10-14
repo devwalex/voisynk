@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { sentenceStarts } from "./sentences";
 import { toSpeakable } from "./speakable/build";
-import type { MappedWord } from "./types";
+import type { MappedWord } from "../timing/types";
 
 /** Stand-in timed words: one per whitespace-separated token, positioned in `text`. */
 function wordsOf(text: string): MappedWord[] {
@@ -73,7 +73,7 @@ describe("sentenceStarts", () => {
   });
 
   it("finds one start per sentence in the long sample", () => {
-    const source = readFileSync(new URL("../../inputs/long.txt", import.meta.url), "utf8").trim();
+    const source = readFileSync(new URL("../../fixtures/inputs/long.txt", import.meta.url), "utf8").trim();
     const { speakable } = toSpeakable(source);
     expect(sentenceStarts(speakable, wordsOf(speakable))).toHaveLength(12);
   });

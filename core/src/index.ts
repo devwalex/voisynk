@@ -1,0 +1,18 @@
+// The public API of @voisynk/core. Anything not exported here is internal and may change.
+
+// Text: rewrite source text into what a speech engine should say, with a map back.
+export type { Segment, SpeakableText } from "./text/speakable/types";
+export type { SourceFormat } from "./text/speakable/build";
+export { identitySpeakable, toSpeakable } from "./text/speakable/build";
+export { findViolation } from "./text/speakable/invariants";
+
+// Timing: follow timed speech through the speakable and source texts.
+export type { Range, SpeechTiming, TimedWord, Timeline, TimelineWord } from "./timing/types";
+export {
+  buildTimeline,
+  nextSentence,
+  previousSentence,
+  RESTART_THRESHOLD,
+  wordAt,
+  wordAtSpokenOffset,
+} from "./timing/timeline";

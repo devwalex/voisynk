@@ -1,0 +1,12 @@
+To install it, run `npm install voisynk --save-dev` and then call `reader.play({ speed: 1.5 })` from your app.
+
+The function getUserById takes a user_id and returns null if the record in users.json is missing; see src/utils/fetch-user.ts line 42.
+
+Here is the loop that computes the total:
+
+const total = items.reduce((sum, x) => sum + x.price, 0);
+if (total >= 100) { applyDiscount(total * 0.9); }
+
+Docs live at https://github.com/voisynk/core/blob/main/README.md, and bugs go to dev@voisynk.io. We tested v2.3.1-beta on Node 24 with a 95% pass rate.
+
+Press Ctrl+Shift+P, type >Reload, and the app restarts, usually in < 2s (about 3x faster than before).
