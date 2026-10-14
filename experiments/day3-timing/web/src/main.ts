@@ -1,13 +1,12 @@
 import {
   buildTimeline,
+  createReader,
   identitySpeakable,
-  nextSentence,
-  previousSentence,
+  type ReaderState,
   type SpeakableText,
-  type Timeline,
-  wordAt,
-  wordAtSpokenOffset,
+  type TimelineWord,
 } from "@voisynk/core";
+import { createHtmlAudio } from "./htmlAudio";
 import type { SpeechResult } from "./types";
 import { voiceLabel } from "./voices";
 
@@ -27,20 +26,16 @@ const spokenBox = el<HTMLPreElement>("spoken");
 const unmappedList = el<HTMLUListElement>("unmapped");
 const audio = el<HTMLAudioElement>("audio");
 
-/** A timeline with no words, for when nothing is loaded. */
-const EMPTY_TIMELINE = buildTimeline(identitySpeakable(""), { text: "", words: [] });
-/** The loaded sample's words, placed on its speakable and source texts, with sentence starts. */
-let timeline: Timeline = EMPTY_TIMELINE;
+/** Plays the audio and tracks the reading position; the page only fetches, renders and forwards input. */
+const reader = createReader(createHtmlAudio(audio));
 /** Generated voices per sample, from out/voices.json. */
 let manifest: Record<string, string[]> = {};
-/** A voice switch's resume point until that load uses it, so a quick second switch keeps the place too. */
-let pendingResume: Resume | null = null;
 /** Voice to open a sample with when the current one isn't available there. */
 const DEFAULT_VOICE = "af_heart";
 let spans = new Map<number, HTMLSpanElement>();
 let current = -1;
-let frame = 0;
-let loadId = 0;
+/** Bumped by every sample or voice change, so a slow fetch can't load over a newer choice. */
+let fetchId = 0;
 
 function showError(message: string): void {
   errorBox.textContent = message;
@@ -48,7 +43,7 @@ function showError(message: string): void {
 }
 
 /** Render the source text with one span per distinct source range, and list unmapped words. */
-function render(text: string): void {
+function render(words: readonly TimelineWord[], text: string): void {
   textBox.replaceChildren();
   unmappedList.replaceChildren();
   spans = new Map();
@@ -56,7 +51,6 @@ function render(text: string): void {
 
   let pos = 0;
   let last: { end: number; span: HTMLSpanElement } | null = null;
-  const { words } = timeline;
   words.forEach(({ source }, i) => {
     if (!source) return;
     if (last && source.start < last.end) {
@@ -104,51 +98,9 @@ function highlight(index: number): void {
   current = index;
 }
 
-function tick(): void {
-  highlight(wordAt(timeline, audio.currentTime));
-  frame = requestAnimationFrame(tick);
-}
-
-function play(): void {
-  audio.play().catch((err: unknown) => {
-    // A pause or reload before play() resolves aborts it; that's expected, not a failure.
-    if (!(err instanceof DOMException && err.name === "AbortError")) showError(`Playback failed: ${String(err)}`);
-  });
-}
-
 function togglePlay(): void {
-  if (audio.paused) play();
-  else audio.pause();
-}
-
-/** Jump playback to the start of word `index` and move the highlight there, even while paused. */
-function seekTo(index: number): void {
-  const word = timeline.words[index];
-  if (!word) return;
-  audio.currentTime = word.start;
-  highlight(wordAt(timeline, audio.currentTime));
-}
-
-function seekPrevious(): void {
-  seekTo(previousSentence(timeline, audio.currentTime));
-}
-
-function seekNext(): void {
-  const next = nextSentence(timeline, audio.currentTime);
-  if (next !== null) seekTo(next);
-}
-
-function stop(): void {
-  audio.pause();
-  audio.currentTime = 0;
-  cancelAnimationFrame(frame);
-  highlight(-1);
-}
-
-function applySpeed(): void {
-  const rate = Number(speedSelect.value);
-  audio.defaultPlaybackRate = rate;
-  audio.playbackRate = rate;
+  if (reader.getState().status === "playing") reader.pause();
+  else reader.play();
 }
 
 async function fetchSpeech(name: string, voice: string): Promise<SpeechResult> {
@@ -188,21 +140,6 @@ function fillVoices(sample: string): string | null {
   return keep ?? null;
 }
 
-/** Where to continue after a reload: a speakable offset, and whether audio was playing. */
-interface Resume {
-  offset: number;
-  playing: boolean;
-}
-
-/** The current reading position as a speakable offset (the word at the playhead, or the last mapped one before it). */
-function currentResume(): Resume | null {
-  for (let i = wordAt(timeline, audio.currentTime); i >= 0; i--) {
-    const { spoken } = timeline.words[i];
-    if (spoken) return { offset: spoken.start, playing: !audio.paused };
-  }
-  return null;
-}
-
 /** The sample's speakable text, or null if it has none. Vite answers missing files with index.html. */
 async function fetchSpeakable(name: string): Promise<SpeakableText | null> {
   const response = await fetch(`/${name}.speakable.json`);
@@ -210,71 +147,58 @@ async function fetchSpeakable(name: string): Promise<SpeakableText | null> {
   return response.ok && isJson ? ((await response.json()) as SpeakableText) : null;
 }
 
-async function load(name: string, voice: string | null, resume: Resume | null = null): Promise<void> {
-  const id = ++loadId;
-  pendingResume = resume;
-  stop();
-  // Drop the previous sample's audio so Play can't play it while this one loads.
-  audio.removeAttribute("src");
-  audio.load();
+/**
+ * Fetch a sample in a voice and hand it to the Reader: `load` for a new sample,
+ * `replace` for a new voice of the same sample (which keeps the place).
+ */
+async function open(name: string, voice: string | null, keepPlace: boolean): Promise<void> {
+  const id = ++fetchId;
   errorBox.hidden = true;
-  timeline = EMPTY_TIMELINE;
-  spokenBox.textContent = "";
-  render("");
   if (!voice) {
+    reader.stop();
+    render([], "");
+    spokenBox.textContent = "";
     showError(`No audio for ${name}. Run experiments/day3-timing/generate-all.sh.`);
     return;
   }
   try {
     const [result, fetched] = await Promise.all([fetchSpeech(name, voice), fetchSpeakable(name)]);
-    if (id !== loadId) return; // a newer load started; let it win
+    if (id !== fetchId) return; // a newer choice was made; let it win
     const st = fetched ?? identitySpeakable(result.text);
+    let timeline;
     try {
       timeline = buildTimeline(st, result);
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       throw new Error(`${name}.${voice}.json: ${reason} Run experiments/day3-timing/generate-all.sh.`);
     }
-    render(st.source);
+    render(timeline.words, st.source);
     spokenBox.textContent = st.speakable;
-    audio.src = `/${result.audio}`;
-    applySpeed();
-    if (resume) {
-      // Same word in the new voice: every voice speaks the same speakable text.
-      const index = wordAtSpokenOffset(timeline, resume.offset);
-      if (index >= 0) {
-        seekTo(index);
-        if (resume.playing) play();
-      }
-      pendingResume = null;
-    }
+    const source = `/${result.audio}`;
+    await (keepPlace ? reader.replace(timeline, source) : reader.load(timeline, source));
   } catch (err) {
-    if (id === loadId) showError(err instanceof Error ? err.message : String(err));
+    if (id === fetchId) showError(err instanceof Error ? err.message : String(err));
   }
 }
 
-audio.addEventListener("play", () => {
-  playButton.textContent = "Pause";
-  cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(tick);
+/** The last state drawn, to tell what changed. */
+let drawn: ReaderState = reader.getState();
+reader.subscribe((state) => {
+  highlight(state.currentWord);
+  playButton.textContent = state.status === "playing" ? "Pause" : "Play";
+  if (state.error && state.error !== drawn.error) showError(state.error);
+  drawn = state;
 });
-function onStopped(): void {
-  playButton.textContent = "Play";
-  cancelAnimationFrame(frame);
-}
-audio.addEventListener("pause", onStopped);
-audio.addEventListener("ended", onStopped);
-audio.addEventListener("error", () => showError(`Could not load audio: ${audio.src}`));
 
 playButton.addEventListener("click", togglePlay);
-prevButton.addEventListener("click", seekPrevious);
-nextButton.addEventListener("click", seekNext);
+prevButton.addEventListener("click", () => reader.previousSentence());
+nextButton.addEventListener("click", () => reader.nextSentence());
 textBox.addEventListener("click", (event) => {
   const span = (event.target as HTMLElement).closest<HTMLSpanElement>("span[data-word]");
   if (!span) return;
   if (window.getSelection()?.isCollapsed === false) return; // finishing a text selection, not a click
-  seekTo(Number(span.dataset.word));
-  if (audio.paused) play(); // clicking a word means "read from here"
+  reader.seekToWord(Number(span.dataset.word));
+  if (reader.getState().status !== "playing") reader.play(); // clicking a word means "read from here"
 });
 document.addEventListener("keydown", (event) => {
   const target = event.target as HTMLElement;
@@ -286,25 +210,24 @@ document.addEventListener("keydown", (event) => {
     togglePlay();
   } else if (event.key === "ArrowLeft") {
     event.preventDefault();
-    seekPrevious();
+    reader.previousSentence();
   } else if (event.key === "ArrowRight") {
     event.preventDefault();
-    seekNext();
+    reader.nextSentence();
   }
 });
-stopButton.addEventListener("click", stop);
+stopButton.addEventListener("click", () => reader.stop());
+const applySpeed = () => reader.setSpeed(Number(speedSelect.value));
 speedSelect.addEventListener("change", applySpeed);
-sampleSelect.addEventListener("change", () => void load(sampleSelect.value, fillVoices(sampleSelect.value)));
-voiceSelect.addEventListener(
-  "change",
-  () => void load(sampleSelect.value, voiceSelect.value, currentResume() ?? pendingResume),
-);
+sampleSelect.addEventListener("change", () => void open(sampleSelect.value, fillVoices(sampleSelect.value), false));
+voiceSelect.addEventListener("change", () => void open(sampleSelect.value, voiceSelect.value, true));
 const applyShowSpoken = () => {
   spokenBox.hidden = !showSpoken.checked;
 };
 showSpoken.addEventListener("change", applyShowSpoken);
 
 applyShowSpoken();
+applySpeed();
 void (async () => {
   const found = await fetchManifest();
   if (!found) {
@@ -312,5 +235,5 @@ void (async () => {
     return;
   }
   manifest = found;
-  await load(sampleSelect.value, fillVoices(sampleSelect.value));
+  await open(sampleSelect.value, fillVoices(sampleSelect.value), false);
 })();
