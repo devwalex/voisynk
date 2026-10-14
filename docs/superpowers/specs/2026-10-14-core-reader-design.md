@@ -36,7 +36,7 @@ core/src/
 └── reader/
     ├── types.ts      # AudioSource, AudioEvent, AudioPort, ReaderState, Reader
     ├── reader.ts     # createReader
-    ├── fakeAudio.ts  # test helper, not exported
+    ├── fakeAudio.ts  # test helper, not exported (+ fakeAudio.test.ts)
     └── reader.test.ts
 
 experiments/day3-timing/web/src/
@@ -59,20 +59,27 @@ experiments/day3-timing/web/src/
 /** Something the audio adapter can load: a URL today. Sub-project 3 may widen this. */
 export type AudioSource = string;
 
+/**
+ * - "empty": nothing loaded. "loading": audio on its way.
+ * - "stopped": loaded and not playing, at the beginning with no current word.
+ * - "playing".
+ * - "paused": loaded and not playing, somewhere after the beginning (after a pause or a seek).
+ * - "ended": the audio played to its end; play() starts again from the beginning.
+ */
 export type ReaderStatus = "empty" | "loading" | "stopped" | "playing" | "paused" | "ended";
 
 export interface ReaderState {
-  status: ReaderStatus;
+  readonly status: ReaderStatus;
   /** The loaded (or loading) timeline; null when empty. */
-  timeline: Timeline | null;
+  readonly timeline: Timeline | null;
   /** Index into timeline.words, or -1. */
-  currentWord: number;
+  readonly currentWord: number;
   /** Index into timeline.sentenceStarts of the sentence holding currentWord, or -1. */
-  currentSentence: number;
+  readonly currentSentence: number;
   /** Playback rate. Kept across load and replace. Starts at 1. */
-  speed: number;
+  readonly speed: number;
   /** Message of the most recent failure, or null. */
-  error: string | null;
+  readonly error: string | null;
 }
 
 export interface Reader {
@@ -139,7 +146,7 @@ export interface AudioPort {
 ### Sources of truth
 
 - **From the audio's events:** `"playing"`, `"paused"` and `"ended"`. The state stays honest when the operating system pauses audio or blocks autoplay.
-- **Set by the Reader:** `"empty"`, `"loading"`, `"stopped"`, `currentWord` and `currentSentence`. One exception: a seek while `"ended"` sets `"paused"` itself, because the audio is then paused at the new place.
+- **Set by the Reader:** `"empty"`, `"loading"`, `"stopped"`, `currentWord` and `currentSentence`. One exception: a seek while not playing sets `"paused"` itself, because the audio is then paused at the new place. `"stopped"` always means at the beginning with no current word.
 
 ### How audio events change the state
 
@@ -158,7 +165,7 @@ export interface AudioPort {
 | `play()` | Does nothing when the status is `"empty"`, or `"loading"` for an ordinary load. During a replace, it marks the resume point as playing, so the new speech starts playing. Otherwise it clears `error`; from `"ended"` it also seeks to 0 and resets `currentWord` and `currentSentence` to -1, in the same snapshot. Then it calls `audio.play()`. If that rejects, and no newer load or `dispose` has happened since, it sets `error` and leaves the status alone. |
 | `pause()` | Does nothing when the status is `"empty"`, or `"loading"` for an ordinary load. During a replace, it marks the resume point as not playing, so the new speech starts paused. Otherwise it calls `audio.pause()`, and the `"paused"` event then updates the status. |
 | `stop()` | Does nothing when the status is `"empty"`, or `"loading"` for an ordinary load. During a replace, it resets the resume point to the beginning, not playing, so the new speech starts stopped at 0. Otherwise it first sets `status = "stopped"`, `currentWord = -1` and `currentSentence = -1`, then calls `audio.pause()` and `audio.seek(0)`. Setting the status first means the `"paused"` event that follows changes nothing, so listeners hear about the stop once. |
-| `seekToWord(i)` | Does nothing when the status is `"empty"` or `"loading"`, or if `timeline.words[i]` doesn't exist. Otherwise it calls `audio.seek(words[i].start)` and sets `currentWord = wordAt(timeline, words[i].start)` and `currentSentence` immediately, even while paused. From `"ended"`, the status becomes `"paused"` in the same snapshot, so a later `play()` continues from the seek. |
+| `seekToWord(i)` | Does nothing when the status is `"empty"` or `"loading"`, or if `timeline.words[i]` doesn't exist. Otherwise it calls `audio.seek(words[i].start)` and sets `currentWord = wordAt(timeline, words[i].start)` and `currentSentence` immediately, even while paused. Unless playing, the status becomes `"paused"` in the same snapshot: `"stopped"` means at the beginning, and leaving `"ended"` makes a later `play()` continue from the seek. |
 | `previousSentence()` | Does nothing when the status is `"empty"` or `"loading"`. Otherwise `seekToWord(previousSentence(timeline, audio.currentTime()))`. |
 | `nextSentence()` | Does nothing when the status is `"empty"` or `"loading"`. Otherwise `n = nextSentence(timeline, audio.currentTime())`, and if `n` isn't null, `seekToWord(n)`. |
 | `setSpeed(r)` | Throws `RangeError` unless `r` is finite and greater than 0. Otherwise it calls `audio.setRate(r)` and sets `speed = r`. |
@@ -209,8 +216,8 @@ The adapter moves to `interfaces/browser/` in sub-project 4. There are no unit t
 ## Page changes (experiment)
 
 - `main.ts` creates one Reader around `createHtmlAudio(audio)`.
-- **Changing the sample:** fetch, then `buildTimeline`, then `reader.load(timeline, url)`, then render the source text.
-- **Changing the voice:** the same fetches, then `reader.replace(timeline, url)`.
+- **Changing the sample:** `reader.stop()` at once, so the old sample goes quiet. Then fetch, `buildTimeline`, render the source text, and `reader.load(timeline, url)`.
+- **Changing the voice:** the same fetches, then render and `reader.replace(timeline, url)`, but only when the Reader holds this same sample (`openedSample`). After a failed or still-pending sample change it calls `load` instead, so another sample's place is never applied.
 - **Controls:**
   - Play/Pause, Space, ⏮/⏭ and ←/→, and Stop call `play`/`pause`, `previousSentence`/`nextSentence` and `stop`.
   - Clicking a word calls `seekToWord(i)`, then `play()` unless the status is `"playing"`.
@@ -219,7 +226,7 @@ The adapter moves to `interfaces/browser/` in sub-project 4. There are no unit t
   - moves the highlight when `currentWord` changes
   - sets the Play/Pause label from `status`
   - shows `error` when it changes
-- **A sample with no generated voice:** the page calls `reader.stop()`, clears the text and shows the existing "No audio for …" error.
+- **A sample with no generated voice, or a failed fetch or `buildTimeline`** (for the newest choice): the page calls `reader.stop()`, forgets `openedSample`, clears the text and shows the error.
 - **What the page keeps:**
   - Fetching sample JSON, the speakable JSON and the voice manifest.
   - Its own load-id guard for the *fetches*. A slow fetch must not call `load` or `replace` after a newer selection.

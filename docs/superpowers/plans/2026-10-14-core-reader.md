@@ -498,6 +498,13 @@ export interface AudioPort {
   onEvent(listener: (event: AudioEvent) => void): () => void;
 }
 
+/**
+ * - "empty": nothing loaded. "loading": audio on its way.
+ * - "stopped": loaded and not playing, at the beginning with no current word.
+ * - "playing".
+ * - "paused": loaded and not playing, somewhere after the beginning (after a pause or a seek).
+ * - "ended": the audio played to its end; play() starts again from the beginning.
+ */
 export type ReaderStatus = "empty" | "loading" | "stopped" | "playing" | "paused" | "ended";
 
 /** An immutable snapshot of a Reader. A new snapshot is made only when a field changes. */
@@ -541,7 +548,7 @@ export interface Reader {
   pause(): void;
   /** Pause and rewind to the beginning. */
   stop(): void;
-  /** Jump to word `index` and highlight it, even while paused. Does nothing for an index out of range. */
+  /** Jump to word `index` and highlight it; unless playing, the status becomes "paused". Does nothing for an index out of range. */
   seekToWord(index: number): void;
   /** Go back a sentence, or restart the current one when more than RESTART_THRESHOLD seconds into it. */
   previousSentence(): void;
@@ -1121,11 +1128,19 @@ describe("stop and end", () => {
 });
 
 describe("seeking", () => {
-  it("jumps to a word and highlights it while paused", async () => {
+  it("jumps to a word and highlights it while not playing, and is then paused there", async () => {
     const { audio, reader } = await loadedReader();
     reader.seekToWord(2);
     expect(audio.calls.at(-1)).toBe("seek 2");
-    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: 2, currentSentence: 1 });
+    // "stopped" means at the beginning; anywhere else is "paused".
+    expect(reader.getState()).toMatchObject({ status: "paused", currentWord: 2, currentSentence: 1 });
+  });
+
+  it("keeps playing when seeking while playing", async () => {
+    const { reader } = await loadedReader();
+    reader.play();
+    reader.seekToWord(2);
+    expect(reader.getState()).toMatchObject({ status: "playing", currentWord: 2 });
   });
 
   it("ignores a word that doesn't exist", async () => {
@@ -1198,7 +1213,7 @@ describe("replace", () => {
     const { audio, reader } = await loadedReader();
     reader.seekToWord(2);
     await replaced(reader, audio);
-    expect(reader.getState()).toMatchObject({ status: "stopped", timeline: SLOWER, currentWord: 2 });
+    expect(reader.getState()).toMatchObject({ status: "paused", timeline: SLOWER, currentWord: 2 });
     expect(audio.currentTime()).toBe(2.5);
   });
 
@@ -1268,7 +1283,7 @@ describe("replace", () => {
     reader.pause();
     audio.resolveLoad("b.wav");
     await replacing;
-    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: 1 });
+    expect(reader.getState()).toMatchObject({ status: "paused", currentWord: 1 });
     expect(audio.playing).toBe(false);
   });
 
@@ -1617,9 +1632,10 @@ export function createReader(audio: AudioPort): Reader {
     if (!timeline || !word) return;
     audio.seek(word.start);
     const at = wordAt(timeline, word.start);
-    // Seeking away from the end leaves the audio paused there, so a later play() continues from the seek.
+    // Unless playing, the audio is now paused at the word: "stopped" means at the beginning, and leaving
+    // "ended" here makes a later play() continue from the seek instead of starting over.
     set({
-      status: state.status === "ended" ? "paused" : state.status,
+      status: state.status === "playing" ? "playing" : "paused",
       currentWord: at,
       currentSentence: sentenceAt(timeline, at),
     });
@@ -1684,7 +1700,7 @@ export function createReader(audio: AudioPort): Reader {
 npx vitest run --root core src/reader/reader.test.ts
 ```
 
-Expected: `Tests  47 passed (47)`.
+Expected: `Tests  48 passed (48)`.
 
 - [ ] **Step 5: Export the Reader**
 
@@ -1704,7 +1720,7 @@ npm test
 npm run typecheck
 ```
 
-Expected: Core `249 passed (249)` across 15 files, and the experiment `2 passed (2)`. The typecheck exits 0.
+Expected: Core `250 passed (250)` across 15 files, and the experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 7: Commit**
 
@@ -2136,7 +2152,7 @@ cd ../../..
 
 Expected:
 - `no direct playback code left`
-- Core `249`, experiment `2`, and the typecheck exits 0.
+- Core `250`, experiment `2`, and the typecheck exits 0.
 - The build prints at most a `[PLUGIN_TIMINGS]` info notice. `grep` prints one `index-*.js` path, which means the Reader is in the bundle.
 
 - [ ] **Step 3: Commit**
@@ -2158,7 +2174,7 @@ git commit -m "refactor(day3): page plays through Core's Reader"
 Append this line to the end of `experiments/day3-timing/FINDINGS.md`. The file ends with the "Done (2026-10-13)" sub-bullet of §8.
 
 ```markdown
-- **§10–§12 (reading state, playback controls, events):** built as Core's Reader (`core/src/reader/`, 2026-10-14). The page drives all playback through it, via an `<audio>` adapter (`web/src/htmlAudio.ts`). One change from §12: UIs observe **state snapshots** (`getState`/`subscribe`) instead of named events such as `wordChanged`. A word change is a new snapshot whose `currentWord` differs. Known gap: the Reader has no unload command, so after a sample fails to load, the previous audio stays loaded (stopped) behind the error.
+- **§10–§12 (reading state, playback controls, events):** built as Core's Reader (`core/src/reader/`, 2026-10-14). The page drives all playback through it, via an `<audio>` adapter (`web/src/htmlAudio.ts`). One change from §12: UIs observe **state snapshots** (`getState`/`subscribe`) instead of named events such as `wordChanged`. A word change is a new snapshot whose `currentWord` differs. Known gap: the Reader has no unload command, so after a sample fails to load, the previous audio stays loaded (stopped) behind the error. Play, Space and ←/→ then still play that hidden sample, and the page's error stays on screen.
 ```
 
 ```bash
