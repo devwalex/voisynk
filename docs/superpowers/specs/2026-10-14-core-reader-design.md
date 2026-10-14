@@ -139,7 +139,7 @@ export interface AudioPort {
 ### Sources of truth
 
 - **From the audio's events:** `"playing"`, `"paused"` and `"ended"`. The state stays honest when the operating system pauses audio or blocks autoplay.
-- **Set by the Reader:** `"empty"`, `"loading"`, `"stopped"`, `currentWord` and `currentSentence`.
+- **Set by the Reader:** `"empty"`, `"loading"`, `"stopped"`, `currentWord` and `currentSentence`. One exception: a seek while `"ended"` sets `"paused"` itself, because the audio is then paused at the new place.
 
 ### How audio events change the state
 
@@ -147,7 +147,7 @@ export interface AudioPort {
 | --- | --- |
 | `playing` | `status = "playing"`, unless the status is `"empty"` or `"loading"`. |
 | `paused` | `status = "paused"`, only if the status is `"playing"`. So a `stop()` stays `"stopped"`, and the pause that a load issues doesn't change `"loading"`. |
-| `ended` | `status = "ended"`. `currentWord` stays on the last word reached. |
+| `ended` | `status = "ended"`, unless the status is `"empty"` or `"loading"`. `currentWord` stays on the last word reached. |
 | `tick` | Ignored unless the status is `"playing"`, since an adapter may still tick briefly after a load or pause. Otherwise `w = wordAt(timeline, audio.currentTime())`. If `w` differs from `currentWord`, set `currentWord = w` and `currentSentence = sentenceAt(timeline, w)`. |
 | `error` | `error = message`, and `status = "paused"` if it was `"playing"`. |
 
@@ -155,14 +155,14 @@ export interface AudioPort {
 
 | Command | Behavior |
 | --- | --- |
-| `play()` | Does nothing when the status is `"empty"` or `"loading"`. Clears `error`. From `"ended"`, it first seeks to 0 and resets `currentWord` and `currentSentence` to -1. Then it calls `audio.play()`. If that rejects, it sets `error` and leaves the status alone. |
-| `pause()` | Calls `audio.pause()`. The `"paused"` event then updates the status. |
-| `stop()` | Does nothing when the status is `"empty"` or `"loading"`. Otherwise it first sets `status = "stopped"`, `currentWord = -1` and `currentSentence = -1`, then calls `audio.pause()` and `audio.seek(0)`. Setting the status first means the `"paused"` event that follows changes nothing, so listeners hear about the stop once. |
-| `seekToWord(i)` | Does nothing when the status is `"empty"` or `"loading"`, or if `timeline.words[i]` doesn't exist. Otherwise it calls `audio.seek(words[i].start)` and sets `currentWord = wordAt(timeline, words[i].start)` and `currentSentence` immediately, even while paused. |
+| `play()` | Does nothing when the status is `"empty"`, or `"loading"` for an ordinary load. During a replace, it marks the resume point as playing, so the new speech starts playing. Otherwise it clears `error`; from `"ended"` it also seeks to 0 and resets `currentWord` and `currentSentence` to -1, in the same snapshot. Then it calls `audio.play()`. If that rejects, and no newer load or `dispose` has happened since, it sets `error` and leaves the status alone. |
+| `pause()` | Does nothing when the status is `"empty"`, or `"loading"` for an ordinary load. During a replace, it marks the resume point as not playing, so the new speech starts paused. Otherwise it calls `audio.pause()`, and the `"paused"` event then updates the status. |
+| `stop()` | Does nothing when the status is `"empty"`, or `"loading"` for an ordinary load. During a replace, it resets the resume point to the beginning, not playing, so the new speech starts stopped at 0. Otherwise it first sets `status = "stopped"`, `currentWord = -1` and `currentSentence = -1`, then calls `audio.pause()` and `audio.seek(0)`. Setting the status first means the `"paused"` event that follows changes nothing, so listeners hear about the stop once. |
+| `seekToWord(i)` | Does nothing when the status is `"empty"` or `"loading"`, or if `timeline.words[i]` doesn't exist. Otherwise it calls `audio.seek(words[i].start)` and sets `currentWord = wordAt(timeline, words[i].start)` and `currentSentence` immediately, even while paused. From `"ended"`, the status becomes `"paused"` in the same snapshot, so a later `play()` continues from the seek. |
 | `previousSentence()` | Does nothing when the status is `"empty"` or `"loading"`. Otherwise `seekToWord(previousSentence(timeline, audio.currentTime()))`. |
 | `nextSentence()` | Does nothing when the status is `"empty"` or `"loading"`. Otherwise `n = nextSentence(timeline, audio.currentTime())`, and if `n` isn't null, `seekToWord(n)`. |
 | `setSpeed(r)` | Throws `RangeError` unless `r` is finite and greater than 0. Otherwise it calls `audio.setRate(r)` and sets `speed = r`. |
-| `load(t, src)` | Takes a new load id and drops any pending resume point. Sets `status = "loading"`, `timeline = t`, `currentWord = currentSentence = -1` and `error = null`. Then it awaits `audio.load(src)`; the port stops any current audio itself. If a newer load or replace has started by the time this one settles, it does nothing more. On success it calls `audio.setRate(speed)` and sets `status = "stopped"`. On failure it sets `status = "empty"`, `timeline = null` and `error` to the failure's message. The returned promise always resolves. |
+| `load(t, src)` | Takes a new load id and drops any pending resume point. Sets `status = "loading"`, `timeline = t`, `currentWord = currentSentence = -1` and `error = null`. Then it awaits `audio.load(src)`; the port stops any current audio itself. If a newer load or replace has started by the time this one settles, it does nothing more. On success it calls `audio.setRate(speed)` and sets `status = "stopped"`; if a listener starts a newer load during that notification, this load counts as superseded. On failure it sets `status = "empty"`, `timeline = null` and `error` to the failure's message. The returned promise always resolves. |
 | `replace(t, src)` | It is exactly `load` when the status is `"empty"`, or `"loading"` with no pending resume point (an ordinary `load` is still in progress). Otherwise it records a resume point, loads like `load`, and then, if still the newest, goes back to the resume point. Details below. |
 | `dispose()` | Takes a new load id, so pending loads are ignored. Unsubscribes from the port, calls `audio.pause()`, and drops all listeners. Commands after `dispose()` do nothing. |
 
@@ -182,6 +182,9 @@ export interface AudioPort {
 - Each change builds a new frozen snapshot.
 - Listeners are called only when at least one field differs from the previous snapshot. `timeline` is compared by identity.
 - A listener that subscribes is not called with the current state; it reads `getState()` itself.
+- A listener unsubscribed (or removed by `dispose`) during a notification is not called for it.
+- Listeners receive the live state, so if one changes the Reader, every listener's last call still sees the latest snapshot.
+- **Listeners must not throw.** An exception propagates to whatever caused the change; a throwing listener is a bug in the UI.
 - **Initial state:** `status "empty"`, `timeline null`, `currentWord -1`, `currentSentence -1`, `speed 1`, `error null`.
 
 ## Browser adapter (experiment)
