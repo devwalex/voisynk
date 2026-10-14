@@ -37,6 +37,13 @@ export interface AudioPort {
   onEvent(listener: (event: AudioEvent) => void): () => void;
 }
 
+/**
+ * - "empty": nothing loaded. "loading": audio on its way.
+ * - "stopped": loaded and not playing, at the beginning with no current word.
+ * - "playing".
+ * - "paused": loaded and not playing, somewhere after the beginning (after a pause or a seek).
+ * - "ended": the audio played to its end; play() starts again from the beginning.
+ */
 export type ReaderStatus = "empty" | "loading" | "stopped" | "playing" | "paused" | "ended";
 
 /** An immutable snapshot of a Reader. A new snapshot is made only when a field changes. */
@@ -80,7 +87,7 @@ export interface Reader {
   pause(): void;
   /** Pause and rewind to the beginning. */
   stop(): void;
-  /** Jump to word `index` and highlight it, even while paused. Does nothing for an index out of range. */
+  /** Jump to word `index` and highlight it; unless playing, the status becomes "paused". Does nothing for an index out of range. */
   seekToWord(index: number): void;
   /** Go back a sentence, or restart the current one when more than RESTART_THRESHOLD seconds into it. */
   previousSentence(): void;

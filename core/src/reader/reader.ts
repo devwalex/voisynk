@@ -183,9 +183,10 @@ export function createReader(audio: AudioPort): Reader {
     if (!timeline || !word) return;
     audio.seek(word.start);
     const at = wordAt(timeline, word.start);
-    // Seeking away from the end leaves the audio paused there, so a later play() continues from the seek.
+    // Unless playing, the audio is now paused at the word: "stopped" means at the beginning, and leaving
+    // "ended" here makes a later play() continue from the seek instead of starting over.
     set({
-      status: state.status === "ended" ? "paused" : state.status,
+      status: state.status === "playing" ? "playing" : "paused",
       currentWord: at,
       currentSentence: sentenceAt(timeline, at),
     });

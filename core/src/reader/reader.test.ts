@@ -279,11 +279,19 @@ describe("stop and end", () => {
 });
 
 describe("seeking", () => {
-  it("jumps to a word and highlights it while paused", async () => {
+  it("jumps to a word and highlights it while not playing, and is then paused there", async () => {
     const { audio, reader } = await loadedReader();
     reader.seekToWord(2);
     expect(audio.calls.at(-1)).toBe("seek 2");
-    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: 2, currentSentence: 1 });
+    // "stopped" means at the beginning; anywhere else is "paused".
+    expect(reader.getState()).toMatchObject({ status: "paused", currentWord: 2, currentSentence: 1 });
+  });
+
+  it("keeps playing when seeking while playing", async () => {
+    const { reader } = await loadedReader();
+    reader.play();
+    reader.seekToWord(2);
+    expect(reader.getState()).toMatchObject({ status: "playing", currentWord: 2 });
   });
 
   it("ignores a word that doesn't exist", async () => {
@@ -356,7 +364,7 @@ describe("replace", () => {
     const { audio, reader } = await loadedReader();
     reader.seekToWord(2);
     await replaced(reader, audio);
-    expect(reader.getState()).toMatchObject({ status: "stopped", timeline: SLOWER, currentWord: 2 });
+    expect(reader.getState()).toMatchObject({ status: "paused", timeline: SLOWER, currentWord: 2 });
     expect(audio.currentTime()).toBe(2.5);
   });
 
@@ -426,7 +434,7 @@ describe("replace", () => {
     reader.pause();
     audio.resolveLoad("b.wav");
     await replacing;
-    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: 1 });
+    expect(reader.getState()).toMatchObject({ status: "paused", currentWord: 1 });
     expect(audio.playing).toBe(false);
   });
 
