@@ -41,7 +41,7 @@ export function wordAt(timeline: Timeline, time: number): number {
   return wordAtTime(timeline.words, time);
 }
 
-/** Word to jump to for "previous sentence" at `time`: restarts the sentence after RESTART_THRESHOLD seconds. */
+/** Word to jump to for "previous sentence" at `time`: restarts the sentence after RESTART_THRESHOLD seconds. 0 when there are no words. */
 export function previousSentence(timeline: Timeline, time: number): number {
   return previousStart(timeline.sentenceStarts, timeline.words, time);
 }
@@ -53,6 +53,7 @@ export function nextSentence(timeline: Timeline, time: number): number | null {
 
 /**
  * Index of the first placed word at or after speakable offset `offset`, or -1 if there is none.
+ * `offset` is normally a word's `spoken.start`; an offset inside a word moves on to the next word.
  * Keeps the reading position across voices, since every voice speaks the same speakable text.
  */
 export function wordAtSpokenOffset(timeline: Timeline, offset: number): number {

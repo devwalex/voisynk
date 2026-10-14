@@ -27,6 +27,7 @@ export interface MappedWord extends TimedWord {
 /** What Core needs from any speech engine: the exact text it spoke and the timed words. */
 export interface SpeechTiming {
   text: string;
+  /** In speaking order, ascending by `start` (lookups binary-search on it). */
   words: readonly TimedWord[];
 }
 

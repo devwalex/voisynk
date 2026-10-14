@@ -86,6 +86,7 @@ describe("buildTimeline", () => {
   it("accepts text that differs only by surrounding whitespace", () => {
     const st = identitySpeakable("Hi there.\n");
     expect(() => buildTimeline(st, { text: "  Hi there.", words: timed("Hi", "there.") })).not.toThrow();
+    expect(buildTimeline(st, { text: "  Hi there.", words: timed("Hi", "there.") }).words[1].spoken).toEqual({ start: 3, end: 8 });
   });
 
   it("handles no text and no words", () => {
@@ -134,6 +135,7 @@ describe("timeline queries", () => {
 
   it("goes back a sentence near its start and restarts it later on", () => {
     expect(previousSentence(timeline, 1.5)).toBe(0);
+    // Assumes RESTART_THRESHOLD < 1.5, so this time is still inside sentence 1 (sentence 3 starts at t=3).
     expect(previousSentence(timeline, 1 + RESTART_THRESHOLD + 0.5)).toBe(1);
     expect(previousSentence(empty, 0)).toBe(0);
   });
