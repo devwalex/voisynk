@@ -517,11 +517,16 @@ export interface ReaderState {
 
 /**
  * Plays one timeline's audio and tracks the reading position. See the Reader spec for exact behavior.
- * Playback commands do nothing while the status is "empty" or "loading".
+ * seekToWord and the sentence skips do nothing while the status is "empty" or "loading". During a replace,
+ * play, pause and stop decide how the new speech starts; otherwise they too do nothing while loading.
+ * setSpeed always applies, and the speed is kept across loads.
  */
 export interface Reader {
   getState(): ReaderState;
-  /** Calls `listener` with each new snapshot (not with the current one). Returns an unsubscribe function. */
+  /**
+   * Calls `listener` with each new snapshot (not with the current one). Returns an unsubscribe function.
+   * Listeners must not throw: an exception propagates to whatever caused the change.
+   */
   subscribe(listener: (state: ReaderState) => void): () => void;
   /** Current audio time in seconds (0 when empty). Not part of the state, so ticks don't spam listeners. */
   currentTime(): number;
@@ -544,7 +549,7 @@ export interface Reader {
   nextSentence(): void;
   /** Throws RangeError unless `rate` is a finite number above 0. */
   setSpeed(rate: number): void;
-  /** Release the audio. Later commands do nothing. */
+  /** Release the audio. Later commands do nothing, and getState() keeps the last snapshot (possibly "loading"). */
   dispose(): void;
 }
 ```
@@ -921,6 +926,14 @@ describe("load", () => {
     expect(audio.calls).toEqual(["load a.wav"]);
   });
 
+  it("ignores a playing event that arrives while loading", async () => {
+    const audio = createFakeAudio();
+    const reader = createReader(audio);
+    void reader.load(STORY, "a.wav");
+    audio.emit({ type: "playing" }); // e.g. from a play() just before the load
+    expect(reader.getState().status).toBe("loading");
+  });
+
   it("ends up empty with an error when the audio fails to load", async () => {
     const audio = createFakeAudio();
     const reader = createReader(audio);
@@ -1023,6 +1036,40 @@ describe("playing", () => {
     audio.emit({ type: "error", message: "decode failed" });
     expect(reader.getState()).toMatchObject({ status: "paused", error: "decode failed" });
   });
+
+  it("records a playback error without changing the status when not playing", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.emit({ type: "error", message: "decode failed" });
+    expect(reader.getState()).toMatchObject({ status: "stopped", error: "decode failed" });
+  });
+
+  it("ignores a play failure that arrives after a newer load", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.failNextPlay = new Error("NotAllowedError: autoplay blocked");
+    reader.play();
+    const loading = reader.load(STORY, "b.wav"); // before the rejection arrives
+    audio.resolveLoad("b.wav");
+    await loading;
+    await flush();
+    expect(reader.getState()).toMatchObject({ status: "stopped", error: null });
+  });
+
+  it("ignores a play failure that arrives after dispose", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.failNextPlay = new Error("NotAllowedError: autoplay blocked");
+    reader.play();
+    reader.dispose();
+    await flush();
+    expect(reader.getState().error).toBeNull();
+  });
+
+  it("falls back to the error's name when its message is empty", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.failNextPlay = Object.assign(new Error(""), { name: "NotAllowedError" });
+    reader.play();
+    await flush();
+    expect(reader.getState().error).toBe("NotAllowedError");
+  });
 });
 
 describe("stop and end", () => {
@@ -1037,14 +1084,39 @@ describe("stop and end", () => {
   });
 
   it("keeps the last word when the audio ends, and starts over on play", async () => {
-    const { audio, reader } = await loadedReader();
+    const { audio, reader, seen } = await loadedReader();
     reader.play();
     audio.advance(3.2);
     audio.end();
     expect(reader.getState()).toMatchObject({ status: "ended", currentWord: 3, currentSentence: 2 });
+    const before = seen.length;
     reader.play();
     expect(audio.calls.slice(-2)).toEqual(["seek 0", "play"]);
     expect(reader.getState()).toMatchObject({ status: "playing", currentWord: -1, currentSentence: -1 });
+    // One snapshot for the rewind, one for "playing".
+    expect(seen.slice(before).map((s) => [s.status, s.currentWord])).toEqual([
+      ["ended", -1],
+      ["playing", -1],
+    ]);
+  });
+
+  it("keeps a seek made after the end: play continues from there", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.play();
+    audio.advance(3.2);
+    audio.end();
+    reader.seekToWord(1); // e.g. clicking a word after the end
+    expect(reader.getState()).toMatchObject({ status: "paused", currentWord: 1 });
+    reader.play();
+    expect(audio.calls.slice(-2)).toEqual(["seek 1", "play"]);
+    expect(reader.getState()).toMatchObject({ status: "playing", currentWord: 1 });
+  });
+
+  it("ignores an ended event while empty", () => {
+    const audio = createFakeAudio();
+    const reader = createReader(audio);
+    audio.emit({ type: "ended" });
+    expect(reader.getState().status).toBe("empty");
   });
 });
 
@@ -1173,6 +1245,72 @@ describe("replace", () => {
     expect(audio.currentTime()).toBe(2.5);
   });
 
+  it("returns to the original place when a third replace follows a stale one", async () => {
+    // The real adapter rejects a superseded load at once, so the stale replace finishes before the next one starts.
+    const { audio, reader } = await loadedReader();
+    reader.seekToWord(2);
+    const first = reader.replace(STORY, "b.wav");
+    const second = reader.replace(SLOWER, "c.wav");
+    audio.rejectLoad("b.wav", "AbortError");
+    await first;
+    const third = reader.replace(SLOWER, "d.wav");
+    audio.resolveLoad("c.wav");
+    audio.resolveLoad("d.wav");
+    await Promise.all([second, third]);
+    expect(reader.getState()).toMatchObject({ timeline: SLOWER, currentWord: 2 });
+  });
+
+  it("starts the new speech paused when paused during a replace", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.play();
+    audio.advance(1.2); // word 1
+    const replacing = reader.replace(SLOWER, "b.wav");
+    reader.pause();
+    audio.resolveLoad("b.wav");
+    await replacing;
+    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: 1 });
+    expect(audio.playing).toBe(false);
+  });
+
+  it("starts the new speech stopped at the beginning when stopped during a replace", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.play();
+    audio.advance(1.2);
+    const replacing = reader.replace(SLOWER, "b.wav");
+    reader.stop();
+    audio.resolveLoad("b.wav");
+    await replacing;
+    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: -1 });
+    expect(audio.currentTime()).toBe(0);
+  });
+
+  it("plays the new speech when play is pressed during a replace", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.seekToWord(2);
+    const replacing = reader.replace(SLOWER, "b.wav");
+    reader.play();
+    audio.resolveLoad("b.wav");
+    await replacing;
+    expect(reader.getState()).toMatchObject({ status: "playing", currentWord: 2 });
+  });
+
+  it("keeps the place for a replace started from a listener during the previous one", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.seekToWord(2);
+    let nested: Promise<void> | null = null;
+    reader.subscribe((state) => {
+      if (!nested && state.timeline === SLOWER && state.status === "stopped") nested = reader.replace(STORY, "c.wav");
+    });
+    const outer = reader.replace(SLOWER, "b.wav");
+    audio.resolveLoad("b.wav");
+    await outer;
+    const third = reader.replace(SLOWER, "d.wav"); // must still find the original place
+    audio.resolveLoad("c.wav");
+    audio.resolveLoad("d.wav");
+    await Promise.all([nested, third]);
+    expect(reader.getState()).toMatchObject({ timeline: SLOWER, currentWord: 2 });
+  });
+
   it("acts like load when nothing is loaded", async () => {
     const audio = createFakeAudio();
     const reader = createReader(audio);
@@ -1237,6 +1375,23 @@ describe("subscribe and dispose", () => {
     unsubscribe();
     reader.seekToWord(2);
     expect(calls.map((s) => s.currentWord)).toEqual([1]);
+  });
+
+  it("doesn't call a listener unsubscribed, or disposed, during a notification", async () => {
+    const { reader } = await loadedReader();
+    const calls: string[] = [];
+    let unsubscribeB = () => {};
+    reader.subscribe(() => {
+      calls.push("a");
+      unsubscribeB();
+    });
+    unsubscribeB = reader.subscribe(() => calls.push("b"));
+    reader.seekToWord(1);
+    expect(calls).toEqual(["a"]);
+    reader.subscribe(() => reader.dispose());
+    reader.subscribe(() => calls.push("after dispose"));
+    reader.seekToWord(2);
+    expect(calls).toEqual(["a", "a"]);
   });
 
   it("publishes frozen snapshots", async () => {
@@ -1306,7 +1461,7 @@ interface ResumePoint {
 type LoadResult = "loaded" | "failed" | "stale";
 
 function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return err instanceof Error ? err.message || err.name : String(err);
 }
 
 export function createReader(audio: AudioPort): Reader {
@@ -1323,7 +1478,10 @@ export function createReader(audio: AudioPort): Reader {
     const keys = Object.keys(next) as (keyof ReaderState)[];
     if (keys.every((key) => next[key] === state[key])) return;
     state = Object.freeze(next);
-    for (const listener of [...listeners]) listener(state);
+    // Pass the live `state`: if a listener changes the Reader, every listener's last call still sees the latest one.
+    for (const listener of [...listeners]) {
+      if (listeners.has(listener)) listener(state); // skip one unsubscribed (or disposed) during this notification
+    }
   }
 
   /** The loaded timeline while its audio can be controlled; null when empty, loading or disposed. */
@@ -1373,7 +1531,8 @@ export function createReader(audio: AudioPort): Reader {
     if (id !== loadId) return "stale";
     audio.setRate(state.speed);
     set({ status: "stopped" });
-    return "loaded";
+    // A listener may have started a newer load during that notification.
+    return id === loadId ? "loaded" : "stale";
   }
 
   /** The place to return to after `replace`: the last placed word at or before the playhead. */
@@ -1414,24 +1573,38 @@ export function createReader(audio: AudioPort): Reader {
   }
 
   function play(): void {
-    const timeline = controllable();
-    if (!timeline) return;
+    if (!controllable()) {
+      // During a replace: play once the new speech is ready.
+      if (pendingResume) pendingResume.playing = true;
+      return;
+    }
     if (state.status === "ended") {
       audio.seek(0);
-      moveTo(timeline, -1);
+      set({ currentWord: -1, currentSentence: -1, error: null });
+    } else {
+      set({ error: null });
     }
-    set({ error: null });
+    const id = loadId;
     audio.play().catch((err: unknown) => {
-      if (!disposed) set({ error: message(err) });
+      // A failure that arrives after a newer load (or dispose) belongs to audio that is gone.
+      if (id === loadId) set({ error: message(err) });
     });
   }
 
   function pause(): void {
     if (controllable()) audio.pause();
+    else if (pendingResume) pendingResume.playing = false; // during a replace: start the new speech paused
   }
 
   function stop(): void {
-    if (!controllable()) return;
+    if (!controllable()) {
+      // During a replace: start the new speech stopped, at the beginning.
+      if (pendingResume) {
+        pendingResume.offset = null;
+        pendingResume.playing = false;
+      }
+      return;
+    }
     // Set "stopped" first so the "paused" event that follows doesn't overwrite it.
     set({ status: "stopped", currentWord: -1, currentSentence: -1 });
     audio.pause();
@@ -1443,7 +1616,13 @@ export function createReader(audio: AudioPort): Reader {
     const word = timeline?.words[index];
     if (!timeline || !word) return;
     audio.seek(word.start);
-    moveTo(timeline, wordAt(timeline, word.start));
+    const at = wordAt(timeline, word.start);
+    // Seeking away from the end leaves the audio paused there, so a later play() continues from the seek.
+    set({
+      status: state.status === "ended" ? "paused" : state.status,
+      currentWord: at,
+      currentSentence: sentenceAt(timeline, at),
+    });
   }
 
   function previousSentence(): void {
@@ -1505,7 +1684,7 @@ export function createReader(audio: AudioPort): Reader {
 npx vitest run --root core src/reader/reader.test.ts
 ```
 
-Expected: `Tests  34 passed (34)`.
+Expected: `Tests  47 passed (47)`.
 
 - [ ] **Step 5: Export the Reader**
 
@@ -1525,7 +1704,7 @@ npm test
 npm run typecheck
 ```
 
-Expected: Core `236 passed (236)` across 15 files, and the experiment `2 passed (2)`. The typecheck exits 0.
+Expected: Core `249 passed (249)` across 15 files, and the experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 7: Commit**
 
@@ -1551,10 +1730,13 @@ There's no unit test, because it is DOM code. It is checked by the typecheck now
 import type { AudioEvent, AudioPort } from "@voisynk/core";
 
 /**
- * An AudioPort around an <audio> element. Ticks come from requestAnimationFrame while playing.
+ * An AudioPort around an <audio> element. Ticks come from requestAnimationFrame while playing, so they
+ * pause in hidden tabs; that only delays the highlight, which catches up on the next frame.
  * Moves to interfaces/browser/ with the desktop app.
  */
 export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
+  // load() waits for metadata, which preload="none" would never fetch.
+  el.preload = "auto";
   const listeners = new Set<(event: AudioEvent) => void>();
   const emit = (event: AudioEvent) => {
     for (const listener of [...listeners]) listener(event);
@@ -1566,10 +1748,13 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
   let cancelLoad: (() => void) | null = null;
 
   const tick = () => {
-    emit({ type: "tick" });
+    // Schedule first, so a listener that pauses or loads during this tick cancels the right frame.
     frame = requestAnimationFrame(tick);
+    emit({ type: "tick" });
   };
   const stopTicking = () => cancelAnimationFrame(frame);
+  /** The element's own description of its current error, if any. */
+  const detail = () => (el.error?.message ? ` (${el.error.message})` : "");
   el.addEventListener("play", () => {
     stopTicking();
     frame = requestAnimationFrame(tick);
@@ -1584,7 +1769,11 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
     emit({ type: "ended" });
   });
   el.addEventListener("error", () => {
-    if (loaded) emit({ type: "error", message: `Could not play audio: ${el.src}` });
+    if (!loaded) return;
+    // A playback error leaves the element unpaused; pause it so ticks stop and a later play() starts it again.
+    stopTicking();
+    el.pause();
+    emit({ type: "error", message: `Could not play audio: ${el.src}${detail()}` });
   });
 
   return {
@@ -1607,7 +1796,7 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
         };
         const onError = () => {
           done();
-          reject(new Error(`Could not load audio: ${source}`));
+          reject(new Error(`Could not load audio: ${source}${detail()}`));
         };
         cancelLoad = () => {
           done();
@@ -1678,7 +1867,6 @@ import {
   buildTimeline,
   createReader,
   identitySpeakable,
-  type ReaderState,
   type SpeakableText,
   type TimelineWord,
 } from "@voisynk/core";
@@ -1823,6 +2011,18 @@ async function fetchSpeakable(name: string): Promise<SpeakableText | null> {
   return response.ok && isJson ? ((await response.json()) as SpeakableText) : null;
 }
 
+/** The sample the Reader was last handed, so a voice change keeps the place only within one sample. */
+let openedSample: string | null = null;
+
+/** Silence the Reader and clear the text when a sample can't be shown. */
+function clearSample(message: string): void {
+  reader.stop();
+  openedSample = null;
+  render([], "");
+  spokenBox.textContent = "";
+  showError(message);
+}
+
 /**
  * Fetch a sample in a voice and hand it to the Reader: `load` for a new sample,
  * `replace` for a new voice of the same sample (which keeps the place).
@@ -1830,11 +2030,9 @@ async function fetchSpeakable(name: string): Promise<SpeakableText | null> {
 async function open(name: string, voice: string | null, keepPlace: boolean): Promise<void> {
   const id = ++fetchId;
   errorBox.hidden = true;
+  if (!keepPlace) reader.stop(); // a new sample: silence the old one while this one loads
   if (!voice) {
-    reader.stop();
-    render([], "");
-    spokenBox.textContent = "";
-    showError(`No audio for ${name}. Run experiments/day3-timing/generate-all.sh.`);
+    clearSample(`No audio for ${name}. Run experiments/day3-timing/generate-all.sh.`);
     return;
   }
   try {
@@ -1851,19 +2049,25 @@ async function open(name: string, voice: string | null, keepPlace: boolean): Pro
     render(timeline.words, st.source);
     spokenBox.textContent = st.speakable;
     const source = `/${result.audio}`;
-    await (keepPlace ? reader.replace(timeline, source) : reader.load(timeline, source));
+    // Keep the place only within the sample the Reader already holds (not after a failed or pending sample change).
+    const sameSample = keepPlace && name === openedSample;
+    openedSample = name;
+    await (sameSample ? reader.replace(timeline, source) : reader.load(timeline, source));
   } catch (err) {
-    if (id === fetchId) showError(err instanceof Error ? err.message : String(err));
+    if (id === fetchId) clearSample(err instanceof Error ? err.message : String(err));
   }
 }
 
-/** The last state drawn, to tell what changed. */
-let drawn: ReaderState = reader.getState();
+/** The Reader error on screen, if any, so it can be hidden again once the Reader clears it. */
+let shownError: string | null = null;
 reader.subscribe((state) => {
   highlight(state.currentWord);
   playButton.textContent = state.status === "playing" ? "Pause" : "Play";
-  if (state.error && state.error !== drawn.error) showError(state.error);
-  drawn = state;
+  if (state.error !== shownError) {
+    if (state.error) showError(state.error);
+    else if (errorBox.textContent === shownError) errorBox.hidden = true; // unless a page error replaced it
+    shownError = state.error;
+  }
 });
 
 playButton.addEventListener("click", togglePlay);
@@ -1932,7 +2136,7 @@ cd ../../..
 
 Expected:
 - `no direct playback code left`
-- Core `236`, experiment `2`, and the typecheck exits 0.
+- Core `249`, experiment `2`, and the typecheck exits 0.
 - The build prints at most a `[PLUGIN_TIMINGS]` info notice. `grep` prints one `index-*.js` path, which means the Reader is in the bundle.
 
 - [ ] **Step 3: Commit**
@@ -1954,7 +2158,7 @@ git commit -m "refactor(day3): page plays through Core's Reader"
 Append this line to the end of `experiments/day3-timing/FINDINGS.md`. The file ends with the "Done (2026-10-13)" sub-bullet of §8.
 
 ```markdown
-- **§10–§12 (reading state, playback controls, events):** built as Core's Reader (`core/src/reader/`, 2026-10-14). The page drives all playback through it, via an `<audio>` adapter (`web/src/htmlAudio.ts`). One change from §12: UIs observe **state snapshots** (`getState`/`subscribe`) instead of named events such as `wordChanged`. A word change is a new snapshot whose `currentWord` differs.
+- **§10–§12 (reading state, playback controls, events):** built as Core's Reader (`core/src/reader/`, 2026-10-14). The page drives all playback through it, via an `<audio>` adapter (`web/src/htmlAudio.ts`). One change from §12: UIs observe **state snapshots** (`getState`/`subscribe`) instead of named events such as `wordChanged`. A word change is a new snapshot whose `currentWord` differs. Known gap: the Reader has no unload command, so after a sample fails to load, the previous audio stays loaded (stopped) behind the error.
 ```
 
 ```bash
