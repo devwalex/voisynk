@@ -250,3 +250,4 @@ Spec: `docs/superpowers/specs/2026-10-12-voices-design.md`.
 - **§4 (TTS engine decision):** choose **Kokoro** as the first engine. It provides native word timings, so the MVP doesn't need an aligner.
 - **§7 (Alignment engine):** keep the boundary, but defer building any aligner.
 - **New, under Text Processing:** a **speakable-text layer** with source-range mapping is required for technical text (code, file names, URLs, symbols). Built and validated in §7a. It should move into `core/text/` with the next Core work.
+  - **Done (2026-10-13):** the speakable layer and sentences now live in `core/src/text/`, and word mapping, lookup and seeking in `core/src/timing/`, as the `@voisynk/core` package. The page uses Core's `buildTimeline` facade. The speakable output for all 7 inputs is byte-identical, and the word ranges for all 42 sample × voice files are identical.
