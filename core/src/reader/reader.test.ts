@@ -84,6 +84,14 @@ describe("load", () => {
     expect(audio.calls).toEqual(["load a.wav"]);
   });
 
+  it("ignores a playing event that arrives while loading", async () => {
+    const audio = createFakeAudio();
+    const reader = createReader(audio);
+    void reader.load(STORY, "a.wav");
+    audio.emit({ type: "playing" }); // e.g. from a play() just before the load
+    expect(reader.getState().status).toBe("loading");
+  });
+
   it("ends up empty with an error when the audio fails to load", async () => {
     const audio = createFakeAudio();
     const reader = createReader(audio);
@@ -186,6 +194,40 @@ describe("playing", () => {
     audio.emit({ type: "error", message: "decode failed" });
     expect(reader.getState()).toMatchObject({ status: "paused", error: "decode failed" });
   });
+
+  it("records a playback error without changing the status when not playing", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.emit({ type: "error", message: "decode failed" });
+    expect(reader.getState()).toMatchObject({ status: "stopped", error: "decode failed" });
+  });
+
+  it("ignores a play failure that arrives after a newer load", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.failNextPlay = new Error("NotAllowedError: autoplay blocked");
+    reader.play();
+    const loading = reader.load(STORY, "b.wav"); // before the rejection arrives
+    audio.resolveLoad("b.wav");
+    await loading;
+    await flush();
+    expect(reader.getState()).toMatchObject({ status: "stopped", error: null });
+  });
+
+  it("ignores a play failure that arrives after dispose", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.failNextPlay = new Error("NotAllowedError: autoplay blocked");
+    reader.play();
+    reader.dispose();
+    await flush();
+    expect(reader.getState().error).toBeNull();
+  });
+
+  it("falls back to the error's name when its message is empty", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.failNextPlay = Object.assign(new Error(""), { name: "NotAllowedError" });
+    reader.play();
+    await flush();
+    expect(reader.getState().error).toBe("NotAllowedError");
+  });
 });
 
 describe("stop and end", () => {
@@ -200,14 +242,39 @@ describe("stop and end", () => {
   });
 
   it("keeps the last word when the audio ends, and starts over on play", async () => {
-    const { audio, reader } = await loadedReader();
+    const { audio, reader, seen } = await loadedReader();
     reader.play();
     audio.advance(3.2);
     audio.end();
     expect(reader.getState()).toMatchObject({ status: "ended", currentWord: 3, currentSentence: 2 });
+    const before = seen.length;
     reader.play();
     expect(audio.calls.slice(-2)).toEqual(["seek 0", "play"]);
     expect(reader.getState()).toMatchObject({ status: "playing", currentWord: -1, currentSentence: -1 });
+    // One snapshot for the rewind, one for "playing".
+    expect(seen.slice(before).map((s) => [s.status, s.currentWord])).toEqual([
+      ["ended", -1],
+      ["playing", -1],
+    ]);
+  });
+
+  it("keeps a seek made after the end: play continues from there", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.play();
+    audio.advance(3.2);
+    audio.end();
+    reader.seekToWord(1); // e.g. clicking a word after the end
+    expect(reader.getState()).toMatchObject({ status: "paused", currentWord: 1 });
+    reader.play();
+    expect(audio.calls.slice(-2)).toEqual(["seek 1", "play"]);
+    expect(reader.getState()).toMatchObject({ status: "playing", currentWord: 1 });
+  });
+
+  it("ignores an ended event while empty", () => {
+    const audio = createFakeAudio();
+    const reader = createReader(audio);
+    audio.emit({ type: "ended" });
+    expect(reader.getState().status).toBe("empty");
   });
 });
 
@@ -336,6 +403,72 @@ describe("replace", () => {
     expect(audio.currentTime()).toBe(2.5);
   });
 
+  it("returns to the original place when a third replace follows a stale one", async () => {
+    // The real adapter rejects a superseded load at once, so the stale replace finishes before the next one starts.
+    const { audio, reader } = await loadedReader();
+    reader.seekToWord(2);
+    const first = reader.replace(STORY, "b.wav");
+    const second = reader.replace(SLOWER, "c.wav");
+    audio.rejectLoad("b.wav", "AbortError");
+    await first;
+    const third = reader.replace(SLOWER, "d.wav");
+    audio.resolveLoad("c.wav");
+    audio.resolveLoad("d.wav");
+    await Promise.all([second, third]);
+    expect(reader.getState()).toMatchObject({ timeline: SLOWER, currentWord: 2 });
+  });
+
+  it("starts the new speech paused when paused during a replace", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.play();
+    audio.advance(1.2); // word 1
+    const replacing = reader.replace(SLOWER, "b.wav");
+    reader.pause();
+    audio.resolveLoad("b.wav");
+    await replacing;
+    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: 1 });
+    expect(audio.playing).toBe(false);
+  });
+
+  it("starts the new speech stopped at the beginning when stopped during a replace", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.play();
+    audio.advance(1.2);
+    const replacing = reader.replace(SLOWER, "b.wav");
+    reader.stop();
+    audio.resolveLoad("b.wav");
+    await replacing;
+    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: -1 });
+    expect(audio.currentTime()).toBe(0);
+  });
+
+  it("plays the new speech when play is pressed during a replace", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.seekToWord(2);
+    const replacing = reader.replace(SLOWER, "b.wav");
+    reader.play();
+    audio.resolveLoad("b.wav");
+    await replacing;
+    expect(reader.getState()).toMatchObject({ status: "playing", currentWord: 2 });
+  });
+
+  it("keeps the place for a replace started from a listener during the previous one", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.seekToWord(2);
+    let nested: Promise<void> | null = null;
+    reader.subscribe((state) => {
+      if (!nested && state.timeline === SLOWER && state.status === "stopped") nested = reader.replace(STORY, "c.wav");
+    });
+    const outer = reader.replace(SLOWER, "b.wav");
+    audio.resolveLoad("b.wav");
+    await outer;
+    const third = reader.replace(SLOWER, "d.wav"); // must still find the original place
+    audio.resolveLoad("c.wav");
+    audio.resolveLoad("d.wav");
+    await Promise.all([nested, third]);
+    expect(reader.getState()).toMatchObject({ timeline: SLOWER, currentWord: 2 });
+  });
+
   it("acts like load when nothing is loaded", async () => {
     const audio = createFakeAudio();
     const reader = createReader(audio);
@@ -400,6 +533,23 @@ describe("subscribe and dispose", () => {
     unsubscribe();
     reader.seekToWord(2);
     expect(calls.map((s) => s.currentWord)).toEqual([1]);
+  });
+
+  it("doesn't call a listener unsubscribed, or disposed, during a notification", async () => {
+    const { reader } = await loadedReader();
+    const calls: string[] = [];
+    let unsubscribeB = () => {};
+    reader.subscribe(() => {
+      calls.push("a");
+      unsubscribeB();
+    });
+    unsubscribeB = reader.subscribe(() => calls.push("b"));
+    reader.seekToWord(1);
+    expect(calls).toEqual(["a"]);
+    reader.subscribe(() => reader.dispose());
+    reader.subscribe(() => calls.push("after dispose"));
+    reader.seekToWord(2);
+    expect(calls).toEqual(["a", "a"]);
   });
 
   it("publishes frozen snapshots", async () => {

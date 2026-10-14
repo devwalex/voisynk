@@ -27,7 +27,7 @@ interface ResumePoint {
 type LoadResult = "loaded" | "failed" | "stale";
 
 function message(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return err instanceof Error ? err.message || err.name : String(err);
 }
 
 export function createReader(audio: AudioPort): Reader {
@@ -44,7 +44,10 @@ export function createReader(audio: AudioPort): Reader {
     const keys = Object.keys(next) as (keyof ReaderState)[];
     if (keys.every((key) => next[key] === state[key])) return;
     state = Object.freeze(next);
-    for (const listener of [...listeners]) listener(state);
+    // Pass the live `state`: if a listener changes the Reader, every listener's last call still sees the latest one.
+    for (const listener of [...listeners]) {
+      if (listeners.has(listener)) listener(state); // skip one unsubscribed (or disposed) during this notification
+    }
   }
 
   /** The loaded timeline while its audio can be controlled; null when empty, loading or disposed. */
@@ -94,7 +97,8 @@ export function createReader(audio: AudioPort): Reader {
     if (id !== loadId) return "stale";
     audio.setRate(state.speed);
     set({ status: "stopped" });
-    return "loaded";
+    // A listener may have started a newer load during that notification.
+    return id === loadId ? "loaded" : "stale";
   }
 
   /** The place to return to after `replace`: the last placed word at or before the playhead. */
@@ -135,24 +139,38 @@ export function createReader(audio: AudioPort): Reader {
   }
 
   function play(): void {
-    const timeline = controllable();
-    if (!timeline) return;
+    if (!controllable()) {
+      // During a replace: play once the new speech is ready.
+      if (pendingResume) pendingResume.playing = true;
+      return;
+    }
     if (state.status === "ended") {
       audio.seek(0);
-      moveTo(timeline, -1);
+      set({ currentWord: -1, currentSentence: -1, error: null });
+    } else {
+      set({ error: null });
     }
-    set({ error: null });
+    const id = loadId;
     audio.play().catch((err: unknown) => {
-      if (!disposed) set({ error: message(err) });
+      // A failure that arrives after a newer load (or dispose) belongs to audio that is gone.
+      if (id === loadId) set({ error: message(err) });
     });
   }
 
   function pause(): void {
     if (controllable()) audio.pause();
+    else if (pendingResume) pendingResume.playing = false; // during a replace: start the new speech paused
   }
 
   function stop(): void {
-    if (!controllable()) return;
+    if (!controllable()) {
+      // During a replace: start the new speech stopped, at the beginning.
+      if (pendingResume) {
+        pendingResume.offset = null;
+        pendingResume.playing = false;
+      }
+      return;
+    }
     // Set "stopped" first so the "paused" event that follows doesn't overwrite it.
     set({ status: "stopped", currentWord: -1, currentSentence: -1 });
     audio.pause();
@@ -164,7 +182,13 @@ export function createReader(audio: AudioPort): Reader {
     const word = timeline?.words[index];
     if (!timeline || !word) return;
     audio.seek(word.start);
-    moveTo(timeline, wordAt(timeline, word.start));
+    const at = wordAt(timeline, word.start);
+    // Seeking away from the end leaves the audio paused there, so a later play() continues from the seek.
+    set({
+      status: state.status === "ended" ? "paused" : state.status,
+      currentWord: at,
+      currentSentence: sentenceAt(timeline, at),
+    });
   }
 
   function previousSentence(): void {

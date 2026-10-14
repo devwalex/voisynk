@@ -56,12 +56,16 @@ export interface ReaderState {
 
 /**
  * Plays one timeline's audio and tracks the reading position. See the Reader spec for exact behavior.
- * play, pause, stop, seekToWord and the sentence skips do nothing while the status is "empty" or "loading";
+ * seekToWord and the sentence skips do nothing while the status is "empty" or "loading". During a replace,
+ * play, pause and stop decide how the new speech starts; otherwise they too do nothing while loading.
  * setSpeed always applies, and the speed is kept across loads.
  */
 export interface Reader {
   getState(): ReaderState;
-  /** Calls `listener` with each new snapshot (not with the current one). Returns an unsubscribe function. */
+  /**
+   * Calls `listener` with each new snapshot (not with the current one). Returns an unsubscribe function.
+   * Listeners must not throw: an exception propagates to whatever caused the change.
+   */
   subscribe(listener: (state: ReaderState) => void): () => void;
   /** Current audio time in seconds (0 when empty). Not part of the state, so ticks don't spam listeners. */
   currentTime(): number;
@@ -84,6 +88,6 @@ export interface Reader {
   nextSentence(): void;
   /** Throws RangeError unless `rate` is a finite number above 0. */
   setSpeed(rate: number): void;
-  /** Release the audio. Later commands do nothing. */
+  /** Release the audio. Later commands do nothing, and getState() keeps the last snapshot (possibly "loading"). */
   dispose(): void;
 }
