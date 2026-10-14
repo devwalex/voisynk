@@ -1,10 +1,13 @@
 import type { AudioEvent, AudioPort } from "@voisynk/core";
 
 /**
- * An AudioPort around an <audio> element. Ticks come from requestAnimationFrame while playing.
+ * An AudioPort around an <audio> element. Ticks come from requestAnimationFrame while playing, so they
+ * pause in hidden tabs; that only delays the highlight, which catches up on the next frame.
  * Moves to interfaces/browser/ with the desktop app.
  */
 export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
+  // load() waits for metadata, which preload="none" would never fetch.
+  el.preload = "auto";
   const listeners = new Set<(event: AudioEvent) => void>();
   const emit = (event: AudioEvent) => {
     for (const listener of [...listeners]) listener(event);
@@ -16,10 +19,13 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
   let cancelLoad: (() => void) | null = null;
 
   const tick = () => {
-    emit({ type: "tick" });
+    // Schedule first, so a listener that pauses or loads during this tick cancels the right frame.
     frame = requestAnimationFrame(tick);
+    emit({ type: "tick" });
   };
   const stopTicking = () => cancelAnimationFrame(frame);
+  /** The element's own description of its current error, if any. */
+  const detail = () => (el.error?.message ? ` (${el.error.message})` : "");
   el.addEventListener("play", () => {
     stopTicking();
     frame = requestAnimationFrame(tick);
@@ -34,7 +40,11 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
     emit({ type: "ended" });
   });
   el.addEventListener("error", () => {
-    if (loaded) emit({ type: "error", message: `Could not play audio: ${el.src}` });
+    if (!loaded) return;
+    // A playback error leaves the element unpaused; pause it so ticks stop and a later play() starts it again.
+    stopTicking();
+    el.pause();
+    emit({ type: "error", message: `Could not play audio: ${el.src}${detail()}` });
   });
 
   return {
@@ -57,7 +67,7 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
         };
         const onError = () => {
           done();
-          reject(new Error(`Could not load audio: ${source}`));
+          reject(new Error(`Could not load audio: ${source}${detail()}`));
         };
         cancelLoad = () => {
           done();
