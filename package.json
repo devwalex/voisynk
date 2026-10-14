@@ -2,6 +2,7 @@
   "name": "voisynk",
   "private": true,
   "workspaces": [
+    "core",
     "experiments/day3-timing/web"
   ],
   "scripts": {

@@ -1,7 +1,14 @@
-import { identitySpeakable } from "./speakable/build";
-import type { SpeakableText } from "./speakable/types";
-import { buildTimeline, nextSentence, previousSentence, wordAt, wordAtSpokenOffset } from "./timeline";
-import type { SpeechResult, Timeline } from "./types";
+import {
+  buildTimeline,
+  identitySpeakable,
+  nextSentence,
+  previousSentence,
+  type SpeakableText,
+  type Timeline,
+  wordAt,
+  wordAtSpokenOffset,
+} from "@voisynk/core";
+import type { SpeechResult } from "./types";
 import { voiceLabel } from "./voices";
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;

@@ -10,8 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { toSpeakable } from "../src/speakable/build";
-import { findViolation } from "../src/speakable/invariants";
+import { findViolation, toSpeakable } from "@voisynk/core";
 
 const OUT_DIR = fileURLToPath(new URL("../../out/", import.meta.url));
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { identitySpeakable, toSpeakable } from "./build";
 import { findViolation } from "./invariants";
 
-const INPUTS = new URL("../../../inputs/", import.meta.url);
+const INPUTS = new URL("../../../fixtures/inputs/", import.meta.url);
 const input = (name: string) => readFileSync(new URL(`${name}.txt`, INPUTS), "utf8").trim();
 const speak = (text: string) => toSpeakable(text).speakable;
 

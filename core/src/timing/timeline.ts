@@ -1,9 +1,9 @@
 import { mapWords } from "./align";
 import { wordAt as wordAtTime } from "./lookup";
 import { nextSentence as nextStart, previousSentence as previousStart } from "./seek";
-import { sentenceStarts } from "./sentences";
-import { toSourceWords } from "./speakable/map";
-import type { SpeakableText } from "./speakable/types";
+import { sentenceStarts } from "../text/sentences";
+import { toSourceWords } from "../text/speakable/map";
+import type { SpeakableText } from "../text/speakable/types";
 import type { MappedWord, Range, SpeechTiming, Timeline } from "./types";
 
 export { RESTART_THRESHOLD } from "./seek";

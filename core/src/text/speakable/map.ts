@@ -1,4 +1,4 @@
-import type { MappedWord } from "../types";
+import type { MappedWord } from "../../timing/types";
 import type { SpeakableText } from "./types";
 
 /**

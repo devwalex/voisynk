@@ -1,4 +1,4 @@
-import type { MappedWord } from "./types";
+import type { MappedWord } from "../timing/types";
 
 /**
  * Abbreviations after which the sentence splitter's boundary is wrong ("Dr. Smith").

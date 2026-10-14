@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { mapWords } from "./align";
-import { sentenceStarts } from "./sentences";
-import { identitySpeakable, toSpeakable } from "./speakable/build";
-import { toSourceWords } from "./speakable/map";
-import type { SpeakableText } from "./speakable/types";
+import { sentenceStarts } from "../text/sentences";
+import { identitySpeakable, toSpeakable } from "../text/speakable/build";
+import { toSourceWords } from "../text/speakable/map";
+import type { SpeakableText } from "../text/speakable/types";
 import {
   buildTimeline,
   nextSentence,
@@ -99,7 +99,7 @@ describe("buildTimeline", () => {
 });
 
 describe("buildTimeline on the sample inputs", () => {
-  const INPUTS = new URL("../../inputs/", import.meta.url);
+  const INPUTS = new URL("../../fixtures/inputs/", import.meta.url);
   const samples = ["blocks.txt", "code.txt", "complex.txt", "hello.txt", "long.txt", "messy.txt", "readme.md"];
 
   it.each(samples)("matches the hand-wired pipeline for %s", (name) => {

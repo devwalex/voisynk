@@ -1,0 +1,7 @@
+Voisynk is a reading tool that speaks text aloud while highlighting each word as it is spoken. The goal is simple: you should be able to listen and follow along with your eyes at the same time, without the two ever drifting apart.
+
+Most text-to-speech tools treat audio and text as separate things. You press play, a voice starts reading, and you are left to find your own place on the page. That works for short notes, but it falls apart on long documents, where a single lost sentence can mean scrolling back and forth to catch up.
+
+This paragraph exists mainly to make the input long enough that the speech engine splits it into several chunks. Each chunk is synthesized on its own, so the timing of every word has to be shifted by the length of all the audio that came before it. If that arithmetic is even slightly wrong, the highlight will drift further behind or ahead with every paragraph.
+
+So here is the real test. By the time you reach this final paragraph, the highlighted word should still land exactly on the word you hear. If it does, chunked timing works. If the highlight is early or late here but was fine at the start, the offsets are drifting, and that needs fixing before Voisynk can read anything longer than a page.

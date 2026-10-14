@@ -5,7 +5,7 @@ import { findViolation } from "./invariants";
 import { toSourceRange } from "./map";
 import type { SpeakableText } from "./types";
 
-const INPUTS = new URL("../../../inputs/", import.meta.url);
+const INPUTS = new URL("../../../fixtures/inputs/", import.meta.url);
 const input = (name: string) => readFileSync(new URL(name, INPUTS), "utf8").trim();
 
 function md(source: string): SpeakableText {
