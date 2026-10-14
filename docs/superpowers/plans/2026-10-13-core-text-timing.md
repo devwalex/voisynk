@@ -879,7 +879,7 @@ Expected: `Tests  191 passed (191)`, and the typecheck exits 0.
 - [ ] **Step 7: Commit**
 
 ```bash
-git add package.json package-lock.json experiments/day3-timing/web/package-lock.json
+git add package.json package-lock.json  # git mv already staged the lockfile move
 git commit -m "build: root npm workspace with a single lockfile"
 ```
 
@@ -1390,7 +1390,7 @@ npx tsc -p tsconfig.json && echo CLEAN
 cd ..
 ```
 
-Expected: errors `Cannot find name 'document'` and `Cannot find name 'process'`, then `exit 2`, then `CLEAN`.
+Expected: errors `Cannot find name 'document'` and `Cannot find name 'process'`, then `exit 1` (TypeScript 7 exits 1 on type errors), then `CLEAN`.
 
 Note: `git checkout --` restores from the index, which already holds the moved file. Run `git status` and confirm `lookup.ts` shows only as a rename.
 
