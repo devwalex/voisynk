@@ -2,7 +2,6 @@ import {
   buildTimeline,
   createReader,
   identitySpeakable,
-  type ReaderState,
   type SpeakableText,
   type TimelineWord,
 } from "@voisynk/core";
@@ -147,6 +146,18 @@ async function fetchSpeakable(name: string): Promise<SpeakableText | null> {
   return response.ok && isJson ? ((await response.json()) as SpeakableText) : null;
 }
 
+/** The sample the Reader was last handed, so a voice change keeps the place only within one sample. */
+let openedSample: string | null = null;
+
+/** Silence the Reader and clear the text when a sample can't be shown. */
+function clearSample(message: string): void {
+  reader.stop();
+  openedSample = null;
+  render([], "");
+  spokenBox.textContent = "";
+  showError(message);
+}
+
 /**
  * Fetch a sample in a voice and hand it to the Reader: `load` for a new sample,
  * `replace` for a new voice of the same sample (which keeps the place).
@@ -154,11 +165,9 @@ async function fetchSpeakable(name: string): Promise<SpeakableText | null> {
 async function open(name: string, voice: string | null, keepPlace: boolean): Promise<void> {
   const id = ++fetchId;
   errorBox.hidden = true;
+  if (!keepPlace) reader.stop(); // a new sample: silence the old one while this one loads
   if (!voice) {
-    reader.stop();
-    render([], "");
-    spokenBox.textContent = "";
-    showError(`No audio for ${name}. Run experiments/day3-timing/generate-all.sh.`);
+    clearSample(`No audio for ${name}. Run experiments/day3-timing/generate-all.sh.`);
     return;
   }
   try {
@@ -175,19 +184,25 @@ async function open(name: string, voice: string | null, keepPlace: boolean): Pro
     render(timeline.words, st.source);
     spokenBox.textContent = st.speakable;
     const source = `/${result.audio}`;
-    await (keepPlace ? reader.replace(timeline, source) : reader.load(timeline, source));
+    // Keep the place only within the sample the Reader already holds (not after a failed or pending sample change).
+    const sameSample = keepPlace && name === openedSample;
+    openedSample = name;
+    await (sameSample ? reader.replace(timeline, source) : reader.load(timeline, source));
   } catch (err) {
-    if (id === fetchId) showError(err instanceof Error ? err.message : String(err));
+    if (id === fetchId) clearSample(err instanceof Error ? err.message : String(err));
   }
 }
 
-/** The last state drawn, to tell what changed. */
-let drawn: ReaderState = reader.getState();
+/** The Reader error on screen, if any, so it can be hidden again once the Reader clears it. */
+let shownError: string | null = null;
 reader.subscribe((state) => {
   highlight(state.currentWord);
   playButton.textContent = state.status === "playing" ? "Pause" : "Play";
-  if (state.error && state.error !== drawn.error) showError(state.error);
-  drawn = state;
+  if (state.error !== shownError) {
+    if (state.error) showError(state.error);
+    else if (errorBox.textContent === shownError) errorBox.hidden = true; // unless a page error replaced it
+    shownError = state.error;
+  }
 });
 
 playButton.addEventListener("click", togglePlay);
