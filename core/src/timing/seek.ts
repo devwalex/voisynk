@@ -1,4 +1,4 @@
-import type { TimedWord } from "./types";
+import type { TimedWord } from "../words";
 
 /** Seconds into a sentence after which "previous" restarts it instead of going back one. */
 export const RESTART_THRESHOLD = 1;

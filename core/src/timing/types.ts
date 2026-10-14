@@ -1,30 +1,11 @@
 import type { SpeakableText } from "../text/speakable/types";
-
-/** A single spoken word with its position on the audio timeline (seconds). */
-export interface TimedWord {
-  text: string;
-  start: number;
-  end: number;
-}
-
-/** A timed word placed onto the source text. charStart/charEnd are -1 when unmapped. */
-export interface MappedWord extends TimedWord {
-  charStart: number;
-  /** Exclusive. */
-  charEnd: number;
-}
+import type { Range, TimedWord } from "../words";
 
 /** What Core needs from any speech engine: the exact text it spoke and the timed words. */
 export interface SpeechTiming {
   text: string;
   /** In speaking order, ascending by `start` (lookups binary-search on it). */
   words: readonly TimedWord[];
-}
-
-/** A range of characters. `end` is exclusive. */
-export interface Range {
-  start: number;
-  end: number;
 }
 
 /** One timed word, placed on both the speakable text and the source text. */

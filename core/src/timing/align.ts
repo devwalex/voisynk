@@ -1,4 +1,4 @@
-import type { MappedWord, TimedWord } from "./types";
+import type { MappedWord, TimedWord } from "../words";
 
 /** How many source words ahead of the cursor a match may end in. Grows after each miss. */
 const WINDOW_WORDS = 3;

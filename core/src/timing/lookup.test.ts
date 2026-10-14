@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { wordAt } from "./lookup";
-import type { TimedWord } from "./types";
+import type { TimedWord } from "../words";
 
 const words: TimedWord[] = [
   { text: "Hello", start: 0.1, end: 0.4 },

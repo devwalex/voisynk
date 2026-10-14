@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { sentenceStarts } from "./sentences";
 import { toSpeakable } from "./speakable/build";
-import type { MappedWord } from "../timing/types";
+import type { MappedWord } from "../words";
 
 /** Stand-in timed words: one per whitespace-separated token, positioned in `text`. */
 function wordsOf(text: string): MappedWord[] {

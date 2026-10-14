@@ -7,7 +7,8 @@ export { identitySpeakable, toSpeakable } from "./text/speakable/build";
 export { findViolation } from "./text/speakable/invariants";
 
 // Timing: follow timed speech through the speakable and source texts.
-export type { Range, SpeechTiming, TimedWord, Timeline, TimelineWord } from "./timing/types";
+export type { Range, TimedWord } from "./words";
+export type { SpeechTiming, Timeline, TimelineWord } from "./timing/types";
 export {
   buildTimeline,
   nextSentence,
@@ -16,3 +17,7 @@ export {
   wordAt,
   wordAtSpokenOffset,
 } from "./timing/timeline";
+
+// Reader: play one timeline's audio through an AudioPort and track the reading position.
+export type { AudioEvent, AudioPort, AudioSource, Reader, ReaderState, ReaderStatus } from "./reader/types";
+export { createReader } from "./reader/reader";
