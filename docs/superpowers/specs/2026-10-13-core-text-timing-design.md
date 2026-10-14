@@ -176,7 +176,7 @@ Each one is a thin wrapper around existing code:
 ## Experiment changes
 
 - **`main.ts`:**
-  - One `timeline: Timeline | null` replaces `spokenWords`, `words`, `noSource` and `starts`.
+  - One `timeline: Timeline` replaces `spokenWords`, `words`, `noSource` and `starts`. When nothing is loaded it holds an empty timeline (`EMPTY_TIMELINE`), so call sites need no null checks.
   - Loading calls `buildTimeline(st, result)`. If it throws, the page shows the error message plus the existing hint: "Run experiments/day3-timing/generate-all.sh."
   - Rendering uses `word.source` for highlight ranges. It applies the "unmapped" style when `spoken === null`, and the "no source" style when `spoken !== null && source === null`.
   - `currentResume()` walks back from `wordAt(timeline, t)` to the first word with a `spoken` range and uses `spoken.start`.
