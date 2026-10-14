@@ -112,13 +112,21 @@ export type AudioEvent =
   /** A failure during playback (not during load or play, which reject instead). */
   | { type: "error"; message: string };
 
+/** Events may arrive during a call (e.g. "playing" inside play()) or later; the Reader handles both. */
 export interface AudioPort {
-  /** Stops any current audio and loads `source`. Resolves once it can play; rejects with an Error on failure. */
+  /**
+   * Stops any current audio and its ticks, resets the position to 0, and loads `source`.
+   * Resolves once it can play; rejects with an Error on failure. May or may not emit "paused".
+   * If a newer load starts first, this one must still settle, usually by rejecting (e.g. with an AbortError).
+   */
   load(source: AudioSource): Promise<void>;
-  /** Rejects only on real failures. Interruptions (a pause or load before play settles) resolve quietly. */
+  /** A no-op when already playing. Rejects only on real failures; interruptions (a pause or load before play settles) resolve quietly. */
   play(): Promise<void>;
+  /** A no-op, with no event, when already paused. */
   pause(): void;
+  /** Moves to `seconds` of media time. Does not fire "tick". */
   seek(seconds: number): void;
+  /** Media time in seconds, unaffected by the rate. Must answer synchronously. */
   currentTime(): number;
   setRate(rate: number): void;
   /** Returns an unsubscribe function. */
@@ -140,7 +148,7 @@ export interface AudioPort {
 | `playing` | `status = "playing"`, unless the status is `"empty"` or `"loading"`. |
 | `paused` | `status = "paused"`, only if the status is `"playing"`. So a `stop()` stays `"stopped"`, and the pause that a load issues doesn't change `"loading"`. |
 | `ended` | `status = "ended"`. `currentWord` stays on the last word reached. |
-| `tick` | `w = wordAt(timeline, audio.currentTime())`. If `w` differs from `currentWord`, set `currentWord = w` and `currentSentence = sentenceAt(timeline, w)`. |
+| `tick` | Ignored unless the status is `"playing"`, since an adapter may still tick briefly after a load or pause. Otherwise `w = wordAt(timeline, audio.currentTime())`. If `w` differs from `currentWord`, set `currentWord = w` and `currentSentence = sentenceAt(timeline, w)`. |
 | `error` | `error = message`, and `status = "paused"` if it was `"playing"`. |
 
 ### Commands
@@ -189,7 +197,7 @@ export interface AudioPort {
   - `"paused"` comes from `pause`. Chrome also fires `pause` just before `ended`; the Reader's `ended` handling makes that harmless.
   - `"ended"` comes from `ended`.
   - `"error"` comes from the element's `error` after load has resolved.
-- **`tick`:** a `requestAnimationFrame` loop that starts on `play` and stops on `pause` and `ended`.
+- **`tick`:** a `requestAnimationFrame` loop that starts on `play` and stops on `pause` and `ended`. It is also stopped directly inside `load()` and `pause()`, because setting `src` drops the `pause` event that `el.pause()` queued.
 - **`setRate(r)`:** sets `defaultPlaybackRate` and `playbackRate`.
 - **`seek` and `currentTime`:** map to `el.currentTime`.
 
@@ -229,10 +237,13 @@ UI and behavior stay the same as today.
 - loads that resolve or reject on demand
 - a `play()` that can be set to reject
 - a log of every call
+- `emit()` keeps its playing flag in step with the event it fires
+- `end()` fires `"paused"` then `"ended"`, in Chrome's order
+- pending loads of the same source settle oldest first
 
 It covers:
 - **Each command row and each audio-event row** of the Behavior tables.
-- **Ticks:** updating `currentWord` and `currentSentence`, with listeners called only when the word changes. Several ticks on the same word cause no notification.
+- **Ticks:** updating `currentWord` and `currentSentence`, with listeners called only when the word changes. Several ticks on the same word cause no notification. Ticks are ignored unless playing.
 - **`stop`:** stays `"stopped"` when the `"paused"` event arrives afterwards.
 - **`ended`:** `ended` and then `play()` rewinds to 0.
 - **Out-of-order loads:** the older load resolving last is ignored.

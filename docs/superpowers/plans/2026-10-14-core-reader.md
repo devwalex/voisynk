@@ -128,7 +128,7 @@ import type { SpeakableText } from "../text/speakable/types";
 import type { Range, TimedWord } from "../words";
 ```
 
-Edit 2 of 3. Delete:
+Edit 2 of 3. Delete this block, together with the blank line that follows it:
 
 ```ts
 /** A single spoken word with its position on the audio timeline (seconds). */
@@ -146,7 +146,7 @@ export interface MappedWord extends TimedWord {
 }
 ```
 
-Edit 3 of 3. Delete:
+Edit 3 of 3. Delete this block, together with the blank line that follows it:
 
 ```ts
 /** A range of characters. `end` is exclusive. */
@@ -408,8 +408,6 @@ Expected: FAIL. Both `sentenceAt` tests fail with `TypeError: sentenceAt is not 
 
 Append to the end of `core/src/timing/timeline.ts`:
 
-Then append to the end of the file:
-
 ```ts
 
 /** Index into `sentenceStarts` of the sentence holding word `wordIndex`, or -1 for no word or no sentences. */
@@ -476,14 +474,24 @@ export type AudioEvent =
   /** A failure during playback (not during load or play, which reject instead). */
   | { type: "error"; message: string };
 
-/** The audio a Reader drives. Implemented per platform, e.g. around an HTMLAudioElement. */
+/**
+ * The audio a Reader drives. Implemented per platform, e.g. around an HTMLAudioElement.
+ * Events may arrive during a call (e.g. "playing" inside play()) or later; the Reader handles both.
+ */
 export interface AudioPort {
-  /** Stops any current audio and loads `source`. Resolves once it can play; rejects with an Error on failure. */
+  /**
+   * Stops any current audio and its ticks, resets the position to 0, and loads `source`.
+   * Resolves once it can play; rejects with an Error on failure. May or may not emit "paused".
+   * If a newer load starts first, this one must still settle, usually by rejecting (e.g. with an AbortError).
+   */
   load(source: AudioSource): Promise<void>;
-  /** Rejects only on real failures. Interruptions (a pause or load before play settles) resolve quietly. */
+  /** A no-op when already playing. Rejects only on real failures; interruptions (a pause or load before play settles) resolve quietly. */
   play(): Promise<void>;
+  /** A no-op, with no event, when already paused. */
   pause(): void;
+  /** Moves to `seconds` of media time. Does not fire "tick". */
   seek(seconds: number): void;
+  /** Media time in seconds, unaffected by the rate. Must answer synchronously. */
   currentTime(): number;
   setRate(rate: number): void;
   /** Returns an unsubscribe function. */
@@ -507,7 +515,10 @@ export interface ReaderState {
   readonly error: string | null;
 }
 
-/** Plays one timeline's audio and tracks the reading position. See the Reader spec for exact behavior. */
+/**
+ * Plays one timeline's audio and tracks the reading position. See the Reader spec for exact behavior.
+ * Playback commands do nothing while the status is "empty" or "loading".
+ */
 export interface Reader {
   getState(): ReaderState;
   /** Calls `listener` with each new snapshot (not with the current one). Returns an unsubscribe function. */
@@ -515,18 +526,21 @@ export interface Reader {
   /** Current audio time in seconds (0 when empty). Not part of the state, so ticks don't spam listeners. */
   currentTime(): number;
 
-  /** Load from the beginning, stopped. Never rejects: failures land in `error`. */
+  /** Load from the beginning, stopped. Never rejects: failures land in `error`. Resolves once the audio load settles, even if a newer load superseded it. */
   load(timeline: Timeline, source: AudioSource): Promise<void>;
-  /** Load new speech for the same text, keeping the place and play/pause. Never rejects. */
+  /** Load new speech for the same text, keeping the place and play/pause. Never rejects; resolves like `load`. */
   replace(timeline: Timeline, source: AudioSource): Promise<void>;
-  /** Play or resume; from "ended", start again from the beginning. */
+  /** Play or resume; from "ended", start again from the beginning. A failure lands in `error`. */
   play(): void;
+  /** Pause; the status becomes "paused" when the audio reports it. */
   pause(): void;
   /** Pause and rewind to the beginning. */
   stop(): void;
-  /** Jump to word `index` and highlight it, even while paused. */
+  /** Jump to word `index` and highlight it, even while paused. Does nothing for an index out of range. */
   seekToWord(index: number): void;
+  /** Go back a sentence, or restart the current one when more than RESTART_THRESHOLD seconds into it. */
   previousSentence(): void;
+  /** Skip to the next sentence; does nothing in the last one. */
   nextSentence(): void;
   /** Throws RangeError unless `rate` is a finite number above 0. */
   setSpeed(rate: number): void;
@@ -571,7 +585,20 @@ describe("createFakeAudio", () => {
     await expect(loading).rejects.toThrow("404");
   });
 
-  it("plays, ticks only while playing, pauses and ends", async () => {
+  it("keeps two pending loads of the same source apart, oldest first", async () => {
+    const { audio } = recorded();
+    const settled: string[] = [];
+    const first = audio.load("a.wav").then(() => settled.push("first"));
+    const second = audio.load("a.wav").then(() => settled.push("second"));
+    audio.resolveLoad("a.wav");
+    await first;
+    expect(settled).toEqual(["first"]);
+    audio.resolveLoad("a.wav");
+    await second;
+    expect(settled).toEqual(["first", "second"]);
+  });
+
+  it("plays, ticks only while playing, pauses, and ends like Chrome", async () => {
     const { audio, events } = recorded();
     audio.advance(1);
     await audio.play();
@@ -581,8 +608,25 @@ describe("createFakeAudio", () => {
     audio.advance(1);
     await audio.play();
     audio.end();
-    expect(events).toEqual(["playing", "tick", "paused", "playing", "ended"]);
+    expect(events).toEqual(["playing", "tick", "paused", "playing", "paused", "ended"]);
     expect(audio.playing).toBe(false);
+  });
+
+  it("doesn't repeat playing or paused events", async () => {
+    const { audio, events } = recorded();
+    await audio.play();
+    await audio.play();
+    audio.pause();
+    audio.pause();
+    expect(events).toEqual(["playing", "paused"]);
+  });
+
+  it("seeks without ticking", async () => {
+    const { audio, events } = recorded();
+    await audio.play();
+    audio.seek(2);
+    expect(audio.currentTime()).toBe(2);
+    expect(events).toEqual(["playing"]);
   });
 
   it("stops playing and rewinds when a new load starts", async () => {
@@ -594,11 +638,32 @@ describe("createFakeAudio", () => {
     expect(audio.currentTime()).toBe(0);
   });
 
-  it("fails the next play once when asked", async () => {
+  it("keeps its playing flag in step with emitted events", async () => {
+    const { audio, events } = recorded();
+    await audio.play();
+    audio.emit({ type: "paused" }); // e.g. an OS media key
+    audio.advance(1); // no tick: not playing any more
+    await audio.play(); // plays again, so "playing" is reported again
+    expect(events).toEqual(["playing", "paused", "playing"]);
+  });
+
+  it("fails the next play once when asked, however play is called", async () => {
     const { audio, events } = recorded();
     audio.failNextPlay = new Error("blocked");
-    await expect(audio.play()).rejects.toThrow("blocked");
+    const { play } = audio;
+    await expect(play()).rejects.toThrow("blocked");
+    expect(audio.failNextPlay).toBeNull();
     await audio.play();
+    expect(events).toEqual(["playing"]);
+  });
+
+  it("stops calling a listener once it unsubscribes", async () => {
+    const audio = createFakeAudio();
+    const events: string[] = [];
+    const unsubscribe = audio.onEvent((event) => events.push(event.type));
+    await audio.play();
+    unsubscribe();
+    audio.pause();
     expect(events).toEqual(["playing"]);
   });
 
@@ -639,22 +704,24 @@ export interface FakeAudio extends AudioPort {
   failNextPlay: Error | null;
   /** Move time forward; fires "tick" while playing. */
   advance(seconds: number): void;
-  /** Resolve the pending load of `source`. */
+  /** Resolve the oldest pending load of `source`. */
   resolveLoad(source: AudioSource): void;
-  /** Reject the pending load of `source` with an Error carrying `message`. */
+  /** Reject the oldest pending load of `source` with an Error carrying `message`. */
   rejectLoad(source: AudioSource, message: string): void;
-  /** Reach the end of the audio: stop playing and fire "ended". */
+  /** Reach the end of the audio the way Chrome does: "paused" (if playing), then "ended". */
   end(): void;
-  /** Fire any event, as the platform would (e.g. an OS media key pausing playback). */
+  /** Fire any event, as the platform would (e.g. an OS media key pausing playback). Keeps `playing` in step. */
   emit(event: AudioEvent): void;
 }
 
 export function createFakeAudio(): FakeAudio {
   const listeners = new Set<(event: AudioEvent) => void>();
-  const pending = new Map<AudioSource, { resolve(): void; reject(err: Error): void }>();
+  /** Loads not yet settled, oldest first. A source may appear more than once. */
+  const pending: { source: AudioSource; resolve(): void; reject(err: Error): void }[] = [];
   const calls: string[] = [];
   let playing = false;
   let time = 0;
+  let failNextPlay: Error | null = null;
 
   const emit = (event: AudioEvent) => {
     for (const listener of [...listeners]) listener(event);
@@ -665,10 +732,9 @@ export function createFakeAudio(): FakeAudio {
     emit({ type: "paused" });
   };
   const settle = (source: AudioSource) => {
-    const load = pending.get(source);
-    if (!load) throw new Error(`no pending load of ${source}`);
-    pending.delete(source);
-    return load;
+    const index = pending.findIndex((load) => load.source === source);
+    if (index < 0) throw new Error(`no pending load of ${source}`);
+    return pending.splice(index, 1)[0];
   };
 
   return {
@@ -676,18 +742,23 @@ export function createFakeAudio(): FakeAudio {
     get playing() {
       return playing;
     },
-    failNextPlay: null,
+    get failNextPlay() {
+      return failNextPlay;
+    },
+    set failNextPlay(error) {
+      failNextPlay = error;
+    },
     load(source) {
       calls.push(`load ${source}`);
       stopPlaying();
       time = 0;
-      return new Promise<void>((resolve, reject) => pending.set(source, { resolve, reject }));
+      return new Promise<void>((resolve, reject) => pending.push({ source, resolve, reject }));
     },
     play() {
       calls.push("play");
-      const failure = this.failNextPlay;
+      const failure = failNextPlay;
       if (failure) {
-        this.failNextPlay = null;
+        failNextPlay = null;
         return Promise.reject(failure);
       }
       if (!playing) {
@@ -721,10 +792,14 @@ export function createFakeAudio(): FakeAudio {
     resolveLoad: (source) => settle(source).resolve(),
     rejectLoad: (source, message) => settle(source).reject(new Error(message)),
     end() {
-      playing = false;
+      stopPlaying();
       emit({ type: "ended" });
     },
-    emit,
+    emit(event) {
+      if (event.type === "playing") playing = true;
+      else if (event.type === "paused" || event.type === "ended") playing = false;
+      emit(event);
+    },
   };
 }
 ```
@@ -737,7 +812,7 @@ npm test
 npm run typecheck
 ```
 
-Expected: `Tests  6 passed (6)` for the file, then Core `197 passed (197)` and the experiment `2 passed (2)`. The typecheck exits 0. Core's source typecheck has no DOM or Node types, and it covers `fakeAudio.ts` too.
+Expected: `Tests  11 passed (11)` for the file, then Core `202 passed (202)` and the experiment `2 passed (2)`. The typecheck exits 0. Core's source typecheck has no DOM or Node types, and it covers `fakeAudio.ts` too.
 
 - [ ] **Step 6: Commit**
 
@@ -916,6 +991,13 @@ describe("playing", () => {
       ["playing", 1, 1],
     ]);
     expect(reader.currentTime()).toBeCloseTo(1.1);
+  });
+
+  it("ignores ticks unless playing", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.seek(2.2); // the audio moved, but the Reader isn't playing (e.g. an adapter still ticking after a load)
+    audio.emit({ type: "tick" });
+    expect(reader.getState().currentWord).toBe(-1);
   });
 
   it("records a failed play as an error and keeps the status", async () => {
@@ -1266,7 +1348,8 @@ export function createReader(audio: AudioPort): Reader {
         if (controllable()) set({ status: "ended" });
         break;
       case "tick": {
-        const timeline = controllable();
+        // Only while playing: an adapter may still tick briefly after a load or pause.
+        const timeline = state.status === "playing" ? state.timeline : null;
         if (timeline) moveTo(timeline, wordAt(timeline, audio.currentTime()));
         break;
       }
@@ -1422,13 +1505,11 @@ export function createReader(audio: AudioPort): Reader {
 npx vitest run --root core src/reader/reader.test.ts
 ```
 
-Expected: `Tests  33 passed (33)`.
+Expected: `Tests  34 passed (34)`.
 
 - [ ] **Step 5: Export the Reader**
 
 Append to the end of `core/src/index.ts`:
-
-Then append to the end of the file:
 
 ```ts
 
@@ -1444,7 +1525,7 @@ npm test
 npm run typecheck
 ```
 
-Expected: Core `230 passed (230)` across 15 files, and the experiment `2 passed (2)`. The typecheck exits 0.
+Expected: Core `236 passed (236)` across 15 files, and the experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 7: Commit**
 
@@ -1488,17 +1569,18 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
     emit({ type: "tick" });
     frame = requestAnimationFrame(tick);
   };
+  const stopTicking = () => cancelAnimationFrame(frame);
   el.addEventListener("play", () => {
-    cancelAnimationFrame(frame);
+    stopTicking();
     frame = requestAnimationFrame(tick);
     emit({ type: "playing" });
   });
   el.addEventListener("pause", () => {
-    cancelAnimationFrame(frame);
+    stopTicking();
     emit({ type: "paused" });
   });
   el.addEventListener("ended", () => {
-    cancelAnimationFrame(frame);
+    stopTicking();
     emit({ type: "ended" });
   });
   el.addEventListener("error", () => {
@@ -1509,6 +1591,8 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
     load(source) {
       cancelLoad?.();
       loaded = false;
+      // Stop ticking now: setting src drops the "pause" event that el.pause() queues.
+      stopTicking();
       el.pause();
       return new Promise<void>((resolve, reject) => {
         const done = () => {
@@ -1541,7 +1625,10 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
         throw err;
       });
     },
-    pause: () => el.pause(),
+    pause() {
+      stopTicking();
+      el.pause();
+    },
     seek(seconds) {
       el.currentTime = seconds;
     },
@@ -1845,7 +1932,7 @@ cd ../../..
 
 Expected:
 - `no direct playback code left`
-- Core `230`, experiment `2`, and the typecheck exits 0.
+- Core `236`, experiment `2`, and the typecheck exits 0.
 - The build prints at most a `[PLUGIN_TIMINGS]` info notice. `grep` prints one `index-*.js` path, which means the Reader is in the bundle.
 
 - [ ] **Step 3: Commit**
