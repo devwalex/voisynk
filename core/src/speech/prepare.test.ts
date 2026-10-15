@@ -14,7 +14,7 @@ function fakeEngine(override?: (request: SpeechRequest) => Speech) {
         .split(/\s+/)
         .filter(Boolean)
         .map((text, i) => ({ text, start: i, end: i + 0.5 }));
-      return { timing: { text: request.text.trim(), words }, audio: `/api/audio/${requests.length}.wav` };
+      return { timing: { text: request.text, words }, audio: `/api/audio/${requests.length}.wav` };
     },
   };
   return { engine, requests };
@@ -25,6 +25,13 @@ describe("prepareSpeech", () => {
     const { engine, requests } = fakeEngine();
     await prepareSpeech(engine, "Open users.json now.", { voice: "bf_emma" });
     expect(requests).toEqual([{ text: "Open users dot json now.", voice: "bf_emma" }]);
+  });
+
+  it("sends the speakable text trimmed, and still places words in the untrimmed source", async () => {
+    const { engine, requests } = fakeEngine();
+    const { timeline } = await prepareSpeech(engine, "  Hello there.  ", { voice: "af_heart" });
+    expect(requests[0].text).toBe("Hello there.");
+    expect(timeline.words[0].source).toEqual({ start: 2, end: 7 });
   });
 
   it("applies the Markdown format", async () => {
@@ -52,19 +59,25 @@ describe("prepareSpeech", () => {
   it("rejects text with nothing to read, without calling the engine", async () => {
     const { engine, requests } = fakeEngine();
     await expect(prepareSpeech(engine, "  \n ", { voice: "af_heart" })).rejects.toThrow("Nothing to read.");
+    // Not blank as a source, but nothing is left to say once it's speakable.
+    await expect(prepareSpeech(engine, "<!-- note -->\n\n---", { voice: "af_heart", format: "markdown" })).rejects.toThrow(
+      "Nothing to read.",
+    );
+    // No letter or digit: only punctuation, or an invisible character.
+    await expect(prepareSpeech(engine, "... —", { voice: "af_heart" })).rejects.toThrow("Nothing to read.");
+    await expect(prepareSpeech(engine, "\u200b", { voice: "af_heart" })).rejects.toThrow("Nothing to read.");
     expect(requests).toEqual([]);
   });
 
-  it("passes an engine failure through", async () => {
+  it("passes an engine failure through unchanged", async () => {
+    const failure = new Error("Speech engine not reachable at /api.");
     const engine: SpeechEngine = {
       voices: async () => [],
       synthesize: async () => {
-        throw new Error("Speech engine not reachable at /api.");
+        throw failure;
       },
     };
-    await expect(prepareSpeech(engine, "Hello.", { voice: "af_heart" })).rejects.toThrow(
-      "Speech engine not reachable at /api.",
-    );
+    await expect(prepareSpeech(engine, "Hello.", { voice: "af_heart" })).rejects.toBe(failure);
   });
 
   it("rejects timing for different text", async () => {
