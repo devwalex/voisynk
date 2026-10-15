@@ -1,0 +1,1759 @@
+# Speech Engine Boundary Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Read any text without pre-generated audio. Core gets a `SpeechEngine` interface, `prepareSpeech` and `reader.unload()`. Kokoro runs as a local Python HTTP engine with a disk cache. The Day 3 page reads its samples and pasted text through it.
+
+**Architecture:**
+- Core stays platform-free: `prepareSpeech` composes `toSpeakable`, then `engine.synthesize`, then `buildTimeline`, and only calls an interface.
+- The engine (`adapters/speech/kokoro/`) is a standard-library `ThreadingHTTPServer` with three parts:
+  - a `SpeechService`: validation, a sha256-keyed disk cache, and synthesis one at a time
+  - a lazily loaded Kokoro pipeline
+  - an optional idle exit
+- The page talks to it through a fetch-based `SpeechEngine` (`/api`, proxied by Vite).
+
+**Tech Stack:**
+- TypeScript 7 (strict), Vitest 5, Vite 8, npm workspaces.
+- Python 3.12 with uv, Kokoro 0.9.4, soundfile, and stdlib `http.server` and `unittest`.
+
+**Spec:** `docs/superpowers/specs/2026-10-15-speech-engine-design.md`
+
+**Commits:** use the messages given. Do **not** add a `Co-Authored-By` trailer or any other attribution.
+
+**Every code block was run in a prototype:**
+- Each commit's TypeScript tests, typecheck and (from Task 3 on) Python tests were checked on their own.
+- The live engine reproduced the reference word timings exactly for 12 of 12 sample and voice combinations.
+- Edits are exact "Replace … with …" pairs. Each `Replace` text appears exactly once in its file.
+
+**npm safety:** install with `--offline`. Never interrupt a running `npm install` or `npm ci`, because npm rolls back by deleting `node_modules`. **uv** needs the network once in Task 3, to fetch spaCy's English model.
+
+---
+
+## File map
+
+| File | Task | Responsibility |
+| --- | --- | --- |
+| `core/src/speech/types.ts` | 1 | `SpeechRequest`, `Speech`, `SpeechEngine` |
+| `core/src/speech/prepare.ts` (+ test) | 1 | `prepareSpeech(engine, source, { voice, format })` |
+| `core/src/index.ts` | 1 | exports the speech API |
+| `core/src/reader/{reader,types}.ts` (+ test) | 2 | `reader.unload()` |
+| `adapters/speech/kokoro/pyproject.toml`, `uv.lock`, `.python-version`, `voices.txt` | 3 | The engine's Python environment (the experiment's pins, plus spaCy's model) |
+| `adapters/speech/kokoro/kokoro_engine.py` | 3 | `synthesize(text, voice, wav_path) → words`, with lazy Kokoro and chunked WAV writing |
+| `adapters/speech/kokoro/server.py` (+ `test_server.py`) | 3 | The HTTP API, cache, lock and idle exit |
+| `experiments/day3-timing/web/vite.config.ts` | 4 | Proxies `/api` to the engine (no more `publicDir: "../out"`) |
+| `experiments/day3-timing/web/src/httpEngine.ts` | 4 | `createHttpEngine(base)`: a fetch-based `SpeechEngine` |
+| `experiments/day3-timing/web/index.html`, `src/main.ts` | 5 | A "Your text" box; samples and your text go through `prepareSpeech` |
+| `experiments/day3-timing/web/src/types.ts` | 5 | Deleted. Its `SpeechResult` was only used for the pre-generated JSON. |
+| `TECHNICAL_DECISION.md`, `FINDINGS.md`, `README.md` | 6 | The decision note (§20), findings §7f, and how to run the engine |
+
+---
+
+### Task 0: Worktree
+
+No commit.
+
+- [ ] **Step 1: Create the worktree and install**
+
+From `/Users/usmansalami/projects/voisynk`:
+
+```bash
+git worktree add .worktrees/speech-engine -b feature/speech-engine main
+cd .worktrees/speech-engine
+npm ci --offline
+npm test
+npm run typecheck
+```
+
+Expected: tests report `Tests  250 passed (250)` for Core and `Tests  2 passed (2)` for the experiment. The typecheck exits 0.
+
+- [ ] **Step 2: Copy the reference output, which Task 7 uses**
+
+```bash
+cp -R ../day3-timing-experiment/experiments/day3-timing/out experiments/day3-timing/out
+ls experiments/day3-timing/out/*_*.json | wc -l
+ls experiments/day3-timing/out/speakable | wc -l
+```
+
+Expected: `42`, then `7`. All later paths are relative to the worktree root.
+
+---
+
+### Task 1: `SpeechEngine` and `prepareSpeech`
+
+**Files:**
+- Create: `core/src/speech/types.ts`, `core/src/speech/prepare.ts`
+- Test: `core/src/speech/prepare.test.ts`
+- Modify: `core/src/index.ts`
+
+- [ ] **Step 1: Create the types**
+
+`core/src/speech/types.ts`:
+
+```ts
+import type { AudioSource } from "../reader/types";
+import type { SpeechTiming } from "../timing/types";
+
+/** What to say and in which voice. `text` is speakable text (see toSpeakable). */
+export interface SpeechRequest {
+  text: string;
+  voice: string;
+}
+
+/** A speech engine's result: timings for the text it spoke, and audio a Reader can load. */
+export interface Speech {
+  timing: SpeechTiming;
+  /** Owned by the engine (e.g. a URL to a cached file); callers never free it. */
+  audio: AudioSource;
+}
+
+/** Turns speakable text into timed speech. Implemented per engine, e.g. over HTTP for Kokoro. */
+export interface SpeechEngine {
+  /** Voice ids this engine can use, in display order. */
+  voices(): Promise<string[]>;
+  /** Rejects with an Error carrying a readable message. */
+  synthesize(request: SpeechRequest): Promise<Speech>;
+}
+```
+
+- [ ] **Step 2: Write the failing tests**
+
+`core/src/speech/prepare.test.ts`:
+
+```ts
+import { describe, expect, it } from "vitest";
+import { prepareSpeech } from "./prepare";
+import type { Speech, SpeechEngine, SpeechRequest } from "./types";
+
+/** An engine that "speaks" by splitting on spaces (word i from i to i + 0.5 s) and records each request. */
+function fakeEngine(override?: (request: SpeechRequest) => Speech) {
+  const requests: SpeechRequest[] = [];
+  const engine: SpeechEngine = {
+    voices: async () => ["af_heart"],
+    synthesize: async (request) => {
+      requests.push(request);
+      if (override) return override(request);
+      const words = request.text
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((text, i) => ({ text, start: i, end: i + 0.5 }));
+      return { timing: { text: request.text.trim(), words }, audio: `/api/audio/${requests.length}.wav` };
+    },
+  };
+  return { engine, requests };
+}
+
+describe("prepareSpeech", () => {
+  it("sends the speakable text, not the source, in the chosen voice", async () => {
+    const { engine, requests } = fakeEngine();
+    await prepareSpeech(engine, "Open users.json now.", { voice: "bf_emma" });
+    expect(requests).toEqual([{ text: "Open users dot json now.", voice: "bf_emma" }]);
+  });
+
+  it("applies the Markdown format", async () => {
+    const { engine, requests } = fakeEngine();
+    await prepareSpeech(engine, "# Title\n\nSome **bold** text.", { voice: "af_heart", format: "markdown" });
+    expect(requests[0].text).not.toContain("#");
+    expect(requests[0].text).not.toContain("*");
+  });
+
+  it("builds the timeline from the engine's timing and passes the audio through", async () => {
+    const { engine } = fakeEngine();
+    const { timeline, audio } = await prepareSpeech(engine, "Open users.json now.", { voice: "af_heart" });
+    expect(audio).toBe("/api/audio/1.wav");
+    expect(timeline.speakable.source).toBe("Open users.json now.");
+    // "users", "dot", "json" each map to their own piece of "users.json" in the source.
+    expect(timeline.words.map((w) => w.source)).toEqual([
+      { start: 0, end: 4 },
+      { start: 5, end: 10 },
+      { start: 10, end: 11 },
+      { start: 11, end: 15 },
+      { start: 16, end: 19 },
+    ]);
+  });
+
+  it("rejects text with nothing to read, without calling the engine", async () => {
+    const { engine, requests } = fakeEngine();
+    await expect(prepareSpeech(engine, "  \n ", { voice: "af_heart" })).rejects.toThrow("Nothing to read.");
+    expect(requests).toEqual([]);
+  });
+
+  it("passes an engine failure through", async () => {
+    const engine: SpeechEngine = {
+      voices: async () => [],
+      synthesize: async () => {
+        throw new Error("Speech engine not reachable at /api.");
+      },
+    };
+    await expect(prepareSpeech(engine, "Hello.", { voice: "af_heart" })).rejects.toThrow(
+      "Speech engine not reachable at /api.",
+    );
+  });
+
+  it("rejects timing for different text", async () => {
+    const { engine } = fakeEngine(() => ({ timing: { text: "Something else.", words: [] }, audio: "/x.wav" }));
+    await expect(prepareSpeech(engine, "Hello.", { voice: "af_heart" })).rejects.toThrow(
+      "Speech timing was generated from different text than this speakable text.",
+    );
+  });
+});
+```
+
+- [ ] **Step 3: Run them to make sure they fail**
+
+```bash
+npx vitest run --root core src/speech
+```
+
+Expected: FAIL with `Error: Cannot find module './prepare' imported from …/prepare.test.ts`.
+
+- [ ] **Step 4: Implement**
+
+`core/src/speech/prepare.ts`:
+
+```ts
+import type { AudioSource } from "../reader/types";
+import { type SourceFormat, toSpeakable } from "../text/speakable/build";
+import { buildTimeline } from "../timing/timeline";
+import type { Timeline } from "../timing/types";
+import type { SpeechEngine } from "./types";
+
+export interface PrepareOptions {
+  voice: string;
+  /** How to read the source. Default "text". */
+  format?: SourceFormat;
+}
+
+export interface PreparedSpeech {
+  timeline: Timeline;
+  audio: AudioSource;
+}
+
+/**
+ * Rewrite `source` into speakable text, synthesize it, and place the timings: ready for
+ * reader.load or reader.replace. Rejects with "Nothing to read." for blank text, and passes
+ * engine errors and timing mismatches through.
+ */
+export async function prepareSpeech(
+  engine: SpeechEngine,
+  source: string,
+  options: PrepareOptions,
+): Promise<PreparedSpeech> {
+  const speakable = toSpeakable(source, { format: options.format });
+  if (!speakable.speakable.trim()) throw new Error("Nothing to read.");
+  const speech = await engine.synthesize({ text: speakable.speakable, voice: options.voice });
+  return { timeline: buildTimeline(speakable, speech.timing), audio: speech.audio };
+}
+```
+
+- [ ] **Step 5: Export it**
+
+Append to the end of `core/src/index.ts`:
+
+```ts
+
+// Speech: turn source text into timed speech through a SpeechEngine, ready for a Reader.
+export type { Speech, SpeechEngine, SpeechRequest } from "./speech/types";
+export type { PrepareOptions, PreparedSpeech } from "./speech/prepare";
+export { prepareSpeech } from "./speech/prepare";
+```
+
+- [ ] **Step 6: Run everything**
+
+```bash
+npx vitest run --root core src/speech
+npm test
+npm run typecheck
+```
+
+Expected: `Tests  6 passed (6)` for the file, then Core `256 passed (256)` and the experiment `2 passed (2)`. The typecheck exits 0. Core's no-DOM source typecheck covers `speech/`.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add core/src/speech core/src/index.ts
+git commit -m "feat(core): SpeechEngine interface and prepareSpeech"
+```
+
+---
+
+### Task 2: `reader.unload()`
+
+**Files:**
+- Modify: `core/src/reader/reader.ts`, `core/src/reader/types.ts`
+- Test: `core/src/reader/reader.test.ts`
+
+- [ ] **Step 1: Write the failing tests**
+
+In `core/src/reader/reader.test.ts`:
+
+Edit 1 of 2. Replace:
+
+```ts
+import { createFakeAudio } from "./fakeAudio";
+import { createReader } from "./reader";
+import type { ReaderState } from "./types";
+```
+
+with:
+
+```ts
+import { createFakeAudio, type FakeAudio } from "./fakeAudio";
+import { createReader } from "./reader";
+import type { Reader, ReaderState } from "./types";
+```
+
+Edit 2 of 2. Replace:
+
+```ts
+describe("subscribe and dispose", () => {
+```
+
+with:
+
+```ts
+describe("unload", () => {
+  const EMPTY = { status: "empty", timeline: null, currentWord: -1, currentSentence: -1, error: null };
+
+  it("returns to empty from stopped, playing, paused and ended, keeping the speed", async () => {
+    const setups: Record<string, (reader: Reader, audio: FakeAudio) => void> = {
+      stopped: () => {},
+      playing: (reader) => reader.play(),
+      paused: (reader) => {
+        reader.play();
+        reader.pause();
+      },
+      ended: (reader, audio) => {
+        reader.play();
+        audio.end();
+      },
+    };
+    for (const [name, setup] of Object.entries(setups)) {
+      const { audio, reader } = await loadedReader();
+      reader.setSpeed(1.5);
+      setup(reader, audio);
+      reader.unload();
+      expect(reader.getState(), name).toEqual({ ...EMPTY, speed: 1.5 });
+      expect(audio.playing, name).toBe(false);
+    }
+  });
+
+  it("publishes one snapshot", async () => {
+    const { audio, reader, seen } = await loadedReader();
+    reader.play();
+    audio.advance(1.2);
+    const before = seen.length;
+    reader.unload();
+    expect(seen.slice(before).map((s) => s.status)).toEqual(["empty"]);
+  });
+
+  it("clears an error", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.emit({ type: "error", message: "decode failed" });
+    reader.unload();
+    expect(reader.getState().error).toBeNull();
+  });
+
+  it("leaves nothing to play: playback commands do nothing afterwards", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.unload();
+    const before = audio.calls.length;
+    reader.play();
+    reader.seekToWord(1);
+    reader.nextSentence();
+    reader.stop();
+    expect(audio.calls.length).toBe(before);
+    expect(reader.getState().status).toBe("empty");
+  });
+
+  it("makes a pending load stale", async () => {
+    const audio = createFakeAudio();
+    const reader = createReader(audio);
+    const loading = reader.load(STORY, "a.wav");
+    reader.unload();
+    audio.resolveLoad("a.wav");
+    await loading;
+    expect(reader.getState()).toMatchObject(EMPTY);
+  });
+
+  it("drops a pending replace's place", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.seekToWord(2);
+    const replacing = reader.replace(STORY, "b.wav");
+    reader.unload();
+    audio.resolveLoad("b.wav");
+    await replacing;
+    // A replace now has no place to keep: nothing is loaded, so it acts like load.
+    const next = reader.replace(STORY, "c.wav");
+    audio.resolveLoad("c.wav");
+    await next;
+    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: -1 });
+  });
+
+  it("doesn't touch the audio when already empty", () => {
+    const audio = createFakeAudio();
+    createReader(audio).unload();
+    expect(audio.calls).toEqual([]);
+  });
+
+  it("does nothing after dispose", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.dispose();
+    const before = audio.calls.length;
+    reader.unload();
+    expect(audio.calls.length).toBe(before);
+    expect(reader.getState().status).toBe("stopped");
+  });
+});
+
+describe("subscribe and dispose", () => {
+```
+
+- [ ] **Step 2: Run them to make sure they fail**
+
+```bash
+npx vitest run --root core src/reader/reader.test.ts
+```
+
+Expected: FAIL. The 8 new tests fail with `TypeError: reader.unload is not a function`. In the file it shows as `Tests  8 failed | 48 passed (56)`.
+
+- [ ] **Step 3: Add `unload` to the `Reader` interface**
+
+In `core/src/reader/types.ts`:
+
+Replace:
+
+```ts
+  /** Release the audio. Later commands do nothing,
+```
+
+with:
+
+```ts
+  /** Forget the loaded speech: back to "empty" (keeping the speed), cancelling any pending load or replace. */
+  unload(): void;
+  /** Release the audio. Later commands do nothing,
+```
+
+- [ ] **Step 4: Implement it**
+
+In `core/src/reader/reader.ts`:
+
+Edit 1 of 2. Replace:
+
+```ts
+  function dispose(): void {
+```
+
+with:
+
+```ts
+  function unload(): void {
+    if (disposed) return;
+    const wasEmpty = state.status === "empty";
+    loadId++; // a pending load or replace is now stale
+    pendingResume = null;
+    // Set "empty" first, so the "paused" event that follows changes nothing.
+    set({ status: "empty", timeline: null, currentWord: -1, currentSentence: -1, error: null });
+    if (!wasEmpty) audio.pause();
+  }
+
+  function dispose(): void {
+```
+
+Edit 2 of 2. Replace:
+
+```ts
+    setSpeed,
+    dispose,
+  };
+```
+
+with:
+
+```ts
+    setSpeed,
+    unload,
+    dispose,
+  };
+```
+
+- [ ] **Step 5: Run everything**
+
+```bash
+npx vitest run --root core src/reader
+npm test
+npm run typecheck
+```
+
+Expected: `Tests  67 passed (67)` for the reader folder, then Core `264 passed (264)` and the experiment `2 passed (2)`. The typecheck exits 0.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add core/src/reader
+git commit -m "feat(core): reader.unload() returns the Reader to empty"
+```
+
+---
+
+### Task 3: The Kokoro engine
+
+**Files:**
+- Create: `adapters/speech/kokoro/{.python-version,uv.lock,voices.txt}` (copied), `pyproject.toml`, `kokoro_engine.py`, `server.py`
+- Test: `adapters/speech/kokoro/test_server.py`
+
+- [ ] **Step 1: Start from the experiment's pinned environment**
+
+```bash
+mkdir -p adapters/speech/kokoro
+cp experiments/day3-timing/speech/.python-version experiments/day3-timing/speech/uv.lock experiments/day3-timing/speech/voices.txt adapters/speech/kokoro/
+```
+
+Create `adapters/speech/kokoro/pyproject.toml`:
+
+```toml
+[project]
+name = "voisynk-kokoro"
+version = "0.0.0"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "kokoro>=0.9.4",
+    "soundfile>=0.12",
+    "numpy>=1.26",
+    "transformers>=4.40",
+    # misaki (Kokoro's G2P) needs spaCy's English model; pin it so `uv sync` installs it
+    # instead of misaki pip-installing it on first use (which needs the network at run time).
+    "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+]
+```
+
+- [ ] **Step 2: Lock and install**
+
+`uv lock` keeps every version pinned in the copied lock and only adds the spaCy model. It needs the network once, for the model's wheel on GitHub.
+
+```bash
+cd adapters/speech/kokoro
+uv lock
+uv sync
+.venv/bin/python - <<'EOF'
+import tomllib
+a = {p["name"]: p.get("version") for p in tomllib.load(open("../../../experiments/day3-timing/speech/uv.lock", "rb"))["package"]}
+b = {p["name"]: p.get("version") for p in tomllib.load(open("uv.lock", "rb"))["package"]}
+print("removed:", sorted(set(a) - set(b)), "added:", sorted(set(b) - set(a)), "version changes:", sorted(k for k in set(a) & set(b) if a[k] != b[k]))
+EOF
+.venv/bin/python -c "import en_core_web_sm, kokoro; print('ok')"
+cd ../../..
+```
+
+Expected:
+- `uv lock` prints `Added en-core-web-sm v3.8.0` and `Removed pip v26.2.1`, plus the project rename.
+- The check prints `removed: ['pip', 'voisynk-day3-speech'] added: ['en-core-web-sm', 'voisynk-kokoro'] version changes: []`.
+- The last line prints `ok`.
+
+`.venv/` is already gitignored.
+
+- [ ] **Step 3: Write the engine module**
+
+`adapters/speech/kokoro/kokoro_engine.py`:
+
+```python
+"""Kokoro speech with native word timings: the engine behind server.py.
+
+Heavy imports (torch, Kokoro, espeak) happen on the first synthesis, so the server starts fast
+and a cache hit never loads the model.
+"""
+
+import tempfile
+from importlib.metadata import version
+from pathlib import Path
+
+SAMPLE_RATE = 24_000
+# Part of every cache key. Bump the suffix when the output for the same input would change.
+ENGINE_VERSION = f"kokoro-{version('kokoro')}/1"
+
+
+class SynthesisError(Exception):
+    """Kokoro could not produce audio with word timings for a request."""
+
+
+def _fix_espeak_data_path() -> None:
+    """Work around espeakng-loader's bundled libespeak-ng on macOS.
+
+    The bundled dylib bakes in a CI-runner data path, and when misaki hands it the real
+    espeak-ng-data directory it rejects it and exits ("Error processing file ... phontab").
+    It accepts a directory P only if P/espeak-ng-data exists AND P/phontab exists, so build
+    such a directory out of symlinks and point the phonemizer wrapper at it.
+    """
+    import espeakng_loader
+    from phonemizer.backend.espeak.wrapper import EspeakWrapper
+
+    data = Path(espeakng_loader.get_data_path())
+    shim = Path(tempfile.mkdtemp(prefix="espeak-data-"))
+    for entry in data.iterdir():
+        (shim / entry.name).symlink_to(entry)
+    (shim / "espeak-ng-data").symlink_to(data)
+    EspeakWrapper.set_data_path(str(shim))
+
+
+_pipelines: dict = {}
+_espeak_fixed = False
+
+
+def _pipeline_for(voice: str):
+    """One Kokoro pipeline per language (the voice's first letter), created on first use."""
+    global _espeak_fixed
+    # Import Kokoro before the espeak fix: importing it (via misaki) resets the espeak data path.
+    from kokoro import KPipeline
+
+    if not _espeak_fixed:
+        _fix_espeak_data_path()
+        _espeak_fixed = True
+    lang = voice[0]
+    if lang not in _pipelines:
+        _pipelines[lang] = KPipeline(lang_code=lang)
+    return _pipelines[lang]
+
+
+def _has_letter_or_digit(text: str) -> bool:
+    return any(ch.isalnum() for ch in text)
+
+
+def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
+    """Speak `text` in `voice` into `wav_path` (24 kHz mono WAV), chunk by chunk.
+
+    Returns the timed words ({text, start, end} in seconds, continuous across chunks).
+    Raises SynthesisError when Kokoro fails or produces no audio or no word timestamps.
+    """
+    import soundfile as sf
+
+    words: list[dict] = []
+    offset = 0.0
+    try:
+        pipeline = _pipeline_for(voice)
+        with sf.SoundFile(wav_path, "w", samplerate=SAMPLE_RATE, channels=1, format="WAV", subtype="PCM_16") as wav:
+            for result in pipeline(text, voice=voice):
+                if result.audio is None:
+                    continue
+                audio = result.audio.cpu().numpy()
+                for token in result.tokens or []:
+                    if token.start_ts is None or token.end_ts is None:
+                        continue
+                    if not _has_letter_or_digit(token.text):
+                        continue
+                    words.append(
+                        {
+                            "text": token.text,
+                            "start": round(offset + token.start_ts, 3),
+                            "end": round(offset + token.end_ts, 3),
+                        }
+                    )
+                wav.write(audio)
+                offset += len(audio) / SAMPLE_RATE
+    except Exception as err:  # Kokoro raises when a voice can't be loaded or synthesis fails
+        raise SynthesisError(f"Kokoro could not synthesize with voice {voice}: {err}") from err
+    if offset == 0:
+        raise SynthesisError(f"Kokoro produced no audio for voice {voice}.")
+    if not words:
+        raise SynthesisError(f"Kokoro produced audio but no word timestamps for voice {voice}.")
+    return words
+```
+
+Two details matter here:
+- **Import Kokoro before the espeak fix.** Importing Kokoro (through misaki) resets espeak's data path. If the fix runs first, espeak exits the whole process with `Error processing file …/phontab`.
+- **Heavy imports wait for the first synthesis.** That keeps the server's start fast, and lets the tests run without the model.
+
+- [ ] **Step 4: Write the failing server tests**
+
+`adapters/speech/kokoro/test_server.py`:
+
+```python
+"""Tests for server.py with a fake synthesizer: no model, no network. Run: uv run python -m unittest -v"""
+
+import json
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import kokoro_engine
+import server
+
+VOICES = ["af_heart", "bf_emma"]
+
+
+class FakeSynth:
+    """Writes a placeholder WAV and one timed word per space-separated token; records each call."""
+
+    def __init__(self, fail: Exception | None = None):
+        self.calls: list[tuple[str, str]] = []
+        self.fail = fail
+
+    def __call__(self, text: str, voice: str, wav_path: Path) -> list[dict]:
+        self.calls.append((text, voice))
+        if self.fail:
+            wav_path.write_bytes(b"partial")
+            raise self.fail
+        wav_path.write_bytes(b"RIFF fake wav")
+        return [{"text": word, "start": i, "end": i + 0.5} for i, word in enumerate(text.split())]
+
+
+class ServerTest(unittest.TestCase):
+    def start(self, synth: FakeSynth | None = None, cache_dir: Path | None = None, idle: float | None = None):
+        self.synth = synth or FakeSynth()
+        self.cache_dir = cache_dir or Path(tempfile.mkdtemp(prefix="voisynk-test-cache-"))
+        service = server.SpeechService(self.cache_dir, VOICES, self.synth, "test-engine/1")
+        self.server = server.EngineServer(("127.0.0.1", 0), service, idle)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def tearDown(self) -> None:
+        if hasattr(self, "server"):
+            self.server.shutdown()
+            self.server.server_close()
+
+    def request(self, method: str, path: str, body: bytes | None = None) -> tuple[int, bytes]:
+        req = urllib.request.Request(self.base + path, data=body, method=method)
+        try:
+            with urllib.request.urlopen(req) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as err:
+            return err.code, err.read()
+
+    def speak(self, body: object) -> tuple[int, dict]:
+        status, data = self.request("POST", "/api/speech", json.dumps(body).encode())
+        return status, json.loads(data)
+
+    def test_lists_the_voices(self) -> None:
+        self.start()
+        status, data = self.request("GET", "/api/voices")
+        self.assertEqual((status, json.loads(data)), (200, VOICES))
+
+    def test_speaks_trimmed_text_and_returns_words_and_an_audio_url(self) -> None:
+        self.start()
+        status, body = self.speak({"text": "  Hello there.\n", "voice": "bf_emma"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["text"], "Hello there.")
+        self.assertEqual(body["voice"], "bf_emma")
+        self.assertEqual(body["sampleRate"], kokoro_engine.SAMPLE_RATE)
+        self.assertRegex(body["audio"], r"^/api/audio/[0-9a-f]{64}\.wav$")
+        self.assertEqual(body["words"], [{"text": "Hello", "start": 0, "end": 0.5}, {"text": "there.", "start": 1, "end": 1.5}])
+        self.assertEqual(self.synth.calls, [("Hello there.", "bf_emma")])
+
+    def test_rejects_bad_requests_with_400(self) -> None:
+        self.start()
+        cases = [b"not json", b"[1, 2]", b'{"voice": "af_heart"}', b'{"text": 5, "voice": "af_heart"}', b'{"text": "Hi"}', b'{"text": "  ", "voice": "af_heart"}']
+        for body in cases:
+            status, data = self.request("POST", "/api/speech", body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("error", json.loads(data))
+        self.assertEqual(self.synth.calls, [])
+
+    def test_rejects_an_unknown_voice(self) -> None:
+        self.start()
+        status, body = self.speak({"text": "Hi.", "voice": "zz_nobody"})
+        self.assertEqual(status, 400)
+        self.assertIn("zz_nobody", body["error"])
+
+    def test_rejects_text_that_is_too_long_with_413(self) -> None:
+        self.start()
+        status, _ = self.speak({"text": "a" * (server.MAX_TEXT + 1), "voice": "af_heart"})
+        self.assertEqual(status, 413)
+
+    def test_reports_a_synthesis_failure_as_500_and_caches_nothing(self) -> None:
+        self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro produced no audio for voice af_heart.")))
+        status, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual((status, body), (500, {"error": "Kokoro produced no audio for voice af_heart."}))
+        self.assertEqual(list(self.cache_dir.iterdir()), [])
+
+    def test_caches_results_across_requests_and_server_restarts(self) -> None:
+        self.start()
+        first = self.speak({"text": "Hi there.", "voice": "af_heart"})
+        second = self.speak({"text": "Hi there.", "voice": "af_heart"})
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.synth.calls), 1)
+        self.server.shutdown()
+        self.server.server_close()
+        self.start(cache_dir=self.cache_dir)  # a fresh server with the same cache
+        self.assertEqual(self.speak({"text": "Hi there.", "voice": "af_heart"}), first)
+        self.assertEqual(self.synth.calls, [])
+
+    def test_serves_cached_audio_and_404s_anything_else(self) -> None:
+        self.start()
+        _, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        status, data = self.request("GET", body["audio"])
+        self.assertEqual((status, data), (200, b"RIFF fake wav"))
+        for path in ["/api/audio/" + "0" * 64 + ".wav", "/api/audio/../server.py", "/api/audio/" + "A" * 64 + ".wav", "/api/nope"]:
+            self.assertEqual(self.request("GET", path)[0], 404, path)
+        self.assertEqual(self.request("POST", "/api/nope", b"{}")[0], 404)
+
+    def test_exits_after_being_idle(self) -> None:
+        self.start(idle=0.3)
+        self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
+        del self.server  # already shut down by the idle timer
+
+    def test_stays_up_while_requests_keep_coming(self) -> None:
+        self.start(idle=0.4)
+        for _ in range(4):
+            time.sleep(0.15)
+            self.request("GET", "/api/voices")
+        self.assertTrue(self.thread.is_alive())
+
+
+if __name__ == "__main__":
+    unittest.main()
+```
+
+```bash
+cd adapters/speech/kokoro && uv run --offline python -m unittest 2>&1 | tail -3; cd ../../..
+```
+
+Expected: FAIL with `ModuleNotFoundError: No module named 'server'`.
+
+- [ ] **Step 5: Write the server**
+
+`adapters/speech/kokoro/server.py`:
+
+```python
+"""Voisynk's local speech engine: Kokoro behind a small HTTP API, with a disk cache.
+
+Usage (from adapters/speech/kokoro):
+    uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]
+
+Endpoints (127.0.0.1 only):
+    GET  /api/voices              -> ["af_heart", ...]
+    POST /api/speech {text, voice} -> {text, voice, sampleRate, audio, words}
+    GET  /api/audio/<key>.wav     -> the cached WAV
+Errors are JSON: {"error": "..."}.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import threading
+import time
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import kokoro_engine
+
+HERE = Path(__file__).resolve().parent
+MAX_TEXT = 100_000
+AUDIO_PATH = re.compile(r"^/api/audio/([0-9a-f]{64})\.wav$")
+
+Synthesize = Callable[[str, str, Path], list[dict]]
+
+
+def default_cache_dir() -> Path:
+    """$XDG_CACHE_HOME/voisynk/speech, else ~/Library/Caches (macOS) or ~/.cache."""
+    if os.environ.get("XDG_CACHE_HOME"):
+        return Path(os.environ["XDG_CACHE_HOME"]) / "voisynk" / "speech"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "voisynk" / "speech"
+    return Path.home() / ".cache" / "voisynk" / "speech"
+
+
+def read_voices(path: Path) -> list[str]:
+    """Voice ids from a voices file: one per line, "#" starts a comment."""
+    voices = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name = line.split("#", 1)[0].strip()
+        if name:
+            voices.append(name)
+    return voices
+
+
+class RequestError(Exception):
+    """A request the client got wrong; `status` is the HTTP status to answer with."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class SpeechService:
+    """Validation, the disk cache and synthesis, with no HTTP in it (so tests can fake synthesis)."""
+
+    def __init__(self, cache_dir: Path, voices: list[str], synthesize: Synthesize, engine_version: str):
+        self.cache_dir = cache_dir
+        self.voices = voices
+        self.synthesize = synthesize
+        self.engine_version = engine_version
+        # One synthesis at a time: there is one model, and parallel runs would double memory.
+        self.lock = threading.Lock()
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def key(self, text: str, voice: str) -> str:
+        return hashlib.sha256(f"{self.engine_version}\0{voice}\0{text}".encode()).hexdigest()
+
+    def speak(self, body: object) -> dict:
+        """Answer a /api/speech body: from the cache, or by synthesizing. Raises RequestError."""
+        if not isinstance(body, dict):
+            raise RequestError(400, "Expected a JSON object with text and voice.")
+        text, voice = body.get("text"), body.get("voice")
+        if not isinstance(text, str) or not isinstance(voice, str):
+            raise RequestError(400, "text and voice must both be strings.")
+        text = text.strip()
+        if not text:
+            raise RequestError(400, "text is empty.")
+        if len(text) > MAX_TEXT:
+            raise RequestError(413, f"text is longer than {MAX_TEXT} characters.")
+        if voice not in self.voices:
+            raise RequestError(400, f"Unknown voice {voice!r}. Available: {', '.join(self.voices)}.")
+
+        key = self.key(text, voice)
+        cached = self._cached(key)
+        if cached is not None:
+            return cached
+        with self.lock:
+            cached = self._cached(key)  # another request may have made it while we waited
+            if cached is not None:
+                return cached
+            wav = self.cache_dir / f"{key}.wav"
+            tmp_wav = self.cache_dir / f".{key}.wav.tmp"
+            try:
+                words = self.synthesize(text, voice, tmp_wav)
+            except Exception as err:  # SynthesisError, or anything unexpected from the synthesizer
+                tmp_wav.unlink(missing_ok=True)
+                raise RequestError(500, str(err)) from err
+            os.replace(tmp_wav, wav)
+            result = {
+                "text": text,
+                "voice": voice,
+                "sampleRate": kokoro_engine.SAMPLE_RATE,
+                "audio": f"/api/audio/{key}.wav",
+                "words": words,
+            }
+            tmp_json = self.cache_dir / f".{key}.json.tmp"
+            tmp_json.write_text(json.dumps(result), encoding="utf-8")
+            os.replace(tmp_json, self.cache_dir / f"{key}.json")
+            return result
+
+    def _cached(self, key: str) -> dict | None:
+        path = self.cache_dir / f"{key}.json"
+        if not path.is_file() or not (self.cache_dir / f"{key}.wav").is_file():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def audio_file(self, path: str) -> Path | None:
+        """The cached WAV for an /api/audio/<key>.wav path, or None (bad key or not cached)."""
+        match = AUDIO_PATH.match(path)
+        if not match:
+            return None
+        wav = self.cache_dir / f"{match.group(1)}.wav"
+        return wav if wav.is_file() else None
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: "EngineServer"
+
+    def do_GET(self) -> None:
+        with self.server.busy():
+            if self.path == "/api/voices":
+                self.send_json(200, self.server.service.voices)
+                return
+            wav = self.server.service.audio_file(self.path)
+            if wav is None:
+                self.send_json(404, {"error": f"Not found: {self.path}"})
+                return
+            data = wav.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    def do_POST(self) -> None:
+        with self.server.busy():
+            if self.path != "/api/speech":
+                self.send_json(404, {"error": f"Not found: {self.path}"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                try:
+                    body = json.loads(self.rfile.read(length) or b"null")
+                except (json.JSONDecodeError, UnicodeDecodeError) as err:
+                    raise RequestError(400, "Body is not valid JSON.") from err
+                self.send_json(200, self.server.service.speak(body))
+            except RequestError as err:
+                self.send_json(err.status, {"error": str(err)})
+            except Exception as err:  # never leave the client without an answer
+                self.send_json(500, {"error": f"Speech engine error: {err}"})
+
+    def send_json(self, status: int, body: object) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class EngineServer(ThreadingHTTPServer):
+    """The HTTP server, plus an optional exit after `idle_exit_seconds` with no requests."""
+
+    daemon_threads = True
+
+    def __init__(self, address: tuple[str, int], service: SpeechService, idle_exit_seconds: float | None = None):
+        super().__init__(address, Handler)
+        self.service = service
+        self._active = 0
+        self._last_activity = time.monotonic()
+        self._activity = threading.Lock()
+        if idle_exit_seconds:
+            threading.Thread(target=self._exit_when_idle, args=(idle_exit_seconds,), daemon=True).start()
+
+    def busy(self) -> "_Busy":
+        return _Busy(self)
+
+    def _exit_when_idle(self, limit: float) -> None:
+        while True:
+            time.sleep(min(limit / 4, 5.0))
+            with self._activity:
+                idle = self._active == 0 and time.monotonic() - self._last_activity >= limit
+            if idle:
+                print(f"Idle for {limit:g}s; exiting.", file=sys.stderr, flush=True)
+                self.shutdown()
+                return
+
+
+class _Busy:
+    """Marks a request in progress, so the idle timer never fires during a long synthesis."""
+
+    def __init__(self, server: EngineServer):
+        self.server = server
+
+    def __enter__(self) -> None:
+        with self.server._activity:
+            self.server._active += 1
+
+    def __exit__(self, *_: object) -> None:
+        with self.server._activity:
+            self.server._active -= 1
+            self.server._last_activity = time.monotonic()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Voisynk's local Kokoro speech engine.")
+    parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument("--idle-exit", type=float, metavar="MINUTES", help="exit after this many idle minutes")
+    parser.add_argument("--cache-dir", type=Path, default=None)
+    args = parser.parse_args()
+
+    cache_dir = args.cache_dir or default_cache_dir()
+    service = SpeechService(cache_dir, read_voices(HERE / "voices.txt"), kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
+    idle = args.idle_exit * 60 if args.idle_exit else None
+    server = EngineServer(("127.0.0.1", args.port), service, idle)
+    print(f"Voisynk speech engine on http://127.0.0.1:{args.port} (cache: {cache_dir})", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
+```
+
+- [ ] **Step 6: Run the tests**
+
+```bash
+cd adapters/speech/kokoro && uv run --offline python -m unittest 2>&1 | tail -3; cd ../../..
+npm test
+```
+
+Expected: `Ran 10 tests` then `OK`. The server prints one line per request to stderr while tests run, which is normal. Core stays at `264`, and the experiment at `2`.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add adapters/speech/kokoro
+git status --short
+git commit -m "feat(engine): local Kokoro speech engine over HTTP, with a disk cache"
+```
+
+Before committing, check `git status --short`. It must list exactly these 7 files, and no `.venv` or `__pycache__`:
+- `.python-version`
+- `kokoro_engine.py`
+- `pyproject.toml`
+- `server.py`
+- `test_server.py`
+- `uv.lock`
+- `voices.txt`
+
+---
+
+### Task 4: HTTP engine client and the `/api` proxy (experiment)
+
+**Files:**
+- Modify: `experiments/day3-timing/web/vite.config.ts` (whole file shown)
+- Create: `experiments/day3-timing/web/src/httpEngine.ts`
+
+It's `fetch` code, so there's no unit test. It's covered by the typecheck now, and by Task 7's checks.
+
+- [ ] **Step 1: Proxy `/api` to the engine**
+
+Replace the whole of `experiments/day3-timing/web/vite.config.ts` with:
+
+```ts
+import { defineConfig } from "vite";
+
+// The page talks to the local speech engine (adapters/speech/kokoro/server.py) through /api.
+export default defineConfig({
+  server: {
+    proxy: {
+      "/api": process.env.VOISYNK_ENGINE_URL ?? "http://127.0.0.1:8787",
+    },
+  },
+});
+```
+
+- [ ] **Step 2: Write the client**
+
+`experiments/day3-timing/web/src/httpEngine.ts`:
+
+```ts
+import type { Speech, SpeechEngine } from "@voisynk/core";
+
+/**
+ * A SpeechEngine backed by the local speech server (adapters/speech/kokoro/server.py) at `base`.
+ * Moves to interfaces/ with the desktop app.
+ */
+export function createHttpEngine(base = "/api"): SpeechEngine {
+  const unreachable = `Speech engine not reachable at ${base}. Start it with: cd adapters/speech/kokoro && uv run server.py`;
+
+  /** The parsed JSON body; rejects with the server's error, or `unreachable` when there is no JSON answer. */
+  async function call(path: string, init?: RequestInit): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await fetch(`${base}${path}`, init);
+    } catch {
+      throw new Error(unreachable);
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      // Not JSON, e.g. the dev proxy's error page when the engine is down.
+      throw new Error(unreachable);
+    }
+    if (!response.ok) {
+      const message = (body as { error?: unknown } | null)?.error;
+      throw new Error(typeof message === "string" ? message : `HTTP ${response.status}`);
+    }
+    return body;
+  }
+
+  return {
+    async voices() {
+      return (await call("/voices")) as string[];
+    },
+    async synthesize(request): Promise<Speech> {
+      const body = (await call("/speech", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+      })) as { text: string; audio: string; words: Speech["timing"]["words"] };
+      return { timing: { text: body.text, words: body.words }, audio: body.audio };
+    },
+  };
+}
+```
+
+When the engine is down, Vite's proxy answers `502` with an empty body. The client treats any non-JSON answer as "not reachable".
+
+- [ ] **Step 3: Typecheck and commit**
+
+```bash
+npm run typecheck
+npm test
+git add experiments/day3-timing/web/vite.config.ts experiments/day3-timing/web/src/httpEngine.ts
+git commit -m "feat(day3): HTTP speech engine client and /api dev proxy"
+```
+
+Expected: the typecheck exits 0, Core `264`, experiment `2`.
+
+---
+
+### Task 5: The page reads through the live engine
+
+**Files:**
+- Modify: `experiments/day3-timing/web/index.html`, `experiments/day3-timing/web/src/main.ts` (whole file shown)
+- Delete: `experiments/day3-timing/web/src/types.ts`
+
+- [ ] **Step 1: Add the "Your text" box and a status line**
+
+In `experiments/day3-timing/web/index.html`:
+
+Edit 1 of 2. Replace:
+
+```html
+      #error {
+        color: #c92a2a;
+      }
+```
+
+with:
+
+```html
+      #error {
+        color: #c92a2a;
+      }
+      #status {
+        color: #495057;
+      }
+      #your-text {
+        width: 100%;
+        box-sizing: border-box;
+        font: inherit;
+      }
+```
+
+Edit 2 of 2. Replace:
+
+```html
+    <p id="error" hidden></p>
+```
+
+with:
+
+```html
+    <textarea id="your-text" rows="4" placeholder="Paste text or Markdown to read…" aria-label="Your text"></textarea>
+    <div class="controls">
+      <select id="format" aria-label="Format">
+        <option value="text">Text</option>
+        <option value="markdown">Markdown</option>
+      </select>
+      <button id="read">Read your text</button>
+    </div>
+
+    <p id="status" hidden></p>
+    <p id="error" hidden></p>
+```
+
+- [ ] **Step 2: Replace the whole of `experiments/day3-timing/web/src/main.ts` with:**
+
+```ts
+import { createReader, prepareSpeech, type SourceFormat, type TimelineWord } from "@voisynk/core";
+import { createHtmlAudio } from "./htmlAudio";
+import { createHttpEngine } from "./httpEngine";
+import { voiceLabel } from "./voices";
+
+const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const sampleSelect = el<HTMLSelectElement>("sample");
+const voiceSelect = el<HTMLSelectElement>("voice");
+const playButton = el<HTMLButtonElement>("play");
+const prevButton = el<HTMLButtonElement>("prev");
+const nextButton = el<HTMLButtonElement>("next");
+const stopButton = el<HTMLButtonElement>("stop");
+const speedSelect = el<HTMLSelectElement>("speed");
+const showSpoken = el<HTMLInputElement>("show-spoken");
+const errorBox = el<HTMLParagraphElement>("error");
+const textBox = el<HTMLParagraphElement>("text");
+const spokenBox = el<HTMLPreElement>("spoken");
+const unmappedList = el<HTMLUListElement>("unmapped");
+const audio = el<HTMLAudioElement>("audio");
+const yourText = el<HTMLTextAreaElement>("your-text");
+const formatSelect = el<HTMLSelectElement>("format");
+const readButton = el<HTMLButtonElement>("read");
+const statusLine = el<HTMLParagraphElement>("status");
+
+/** Speaks text through the local engine (adapters/speech/kokoro/server.py, via Vite's /api proxy). */
+const engine = createHttpEngine();
+/** Plays the audio and tracks the reading position; the page only prepares speech, renders and forwards input. */
+const reader = createReader(createHtmlAudio(audio));
+/** Voice to select first, when the engine has it. */
+const DEFAULT_VOICE = "af_heart";
+let spans = new Map<number, HTMLSpanElement>();
+let current = -1;
+/** Bumped by every new choice of text or voice, so slow speech can't load over a newer choice. */
+let requestId = 0;
+
+/** Something to read: its source text and how to read it. */
+interface Choice {
+  source: string;
+  format: SourceFormat;
+}
+
+/** The sample texts, bundled at build time: "hello" → its text and format (Markdown for .md). */
+const SAMPLES: Record<string, Choice> = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<string>("../../inputs/*", { query: "?raw", import: "default", eager: true }),
+  ).map(([path, source]) => {
+    const file = path.slice(path.lastIndexOf("/") + 1);
+    const name = file.slice(0, file.lastIndexOf("."));
+    return [name, { source: source.trim(), format: file.endsWith(".md") ? "markdown" : "text" }];
+  }),
+);
+
+/** The text last chosen (a sample or your text); a voice change speaks it again. */
+let chosen: Choice | null = null;
+/** The text the Reader holds, so a voice change keeps the place only within the same text. */
+let opened: Choice | null = null;
+
+function showError(message: string): void {
+  errorBox.textContent = message;
+  errorBox.hidden = false;
+}
+
+function showStatus(message: string | null): void {
+  statusLine.textContent = message ?? "";
+  statusLine.hidden = message === null;
+}
+
+/** Render the source text with one span per distinct source range, and list unmapped words. */
+function render(words: readonly TimelineWord[], text: string): void {
+  textBox.replaceChildren();
+  unmappedList.replaceChildren();
+  spans = new Map();
+  current = -1;
+
+  let pos = 0;
+  let last: { end: number; span: HTMLSpanElement } | null = null;
+  words.forEach(({ source }, i) => {
+    if (!source) return;
+    if (last && source.start < last.end) {
+      // Same source range as the previous word, e.g. spoken "N", "P", "M" all → "npm".
+      if (source.end > last.end) {
+        last.span.textContent += text.slice(last.end, source.end);
+        last.end = source.end;
+        pos = source.end;
+      }
+      spans.set(i, last.span);
+      return;
+    }
+    textBox.append(text.slice(pos, source.start));
+    const span = document.createElement("span");
+    span.textContent = text.slice(source.start, source.end);
+    span.dataset.word = String(i); // first word of this span, for click-to-seek
+    textBox.append(span);
+    spans.set(i, span);
+    last = { end: source.end, span };
+    pos = source.end;
+  });
+  textBox.append(text.slice(pos));
+
+  // A word with a spoken range but no source range was placed only on inserted text.
+  const unmapped = words.flatMap((w) => (w.source ? [] : [{ ...w, noSource: w.spoken !== null }]));
+  for (const w of unmapped) {
+    const item = document.createElement("li");
+    const reason = w.noSource ? " (no source)" : "";
+    item.textContent = `"${w.text}" @ ${w.start.toFixed(2)}–${w.end.toFixed(2)}s${reason}`;
+    unmappedList.append(item);
+  }
+  if (unmapped.length === 0) {
+    const item = document.createElement("li");
+    item.textContent = "none";
+    unmappedList.append(item);
+  }
+  console.log(`${words.length} timed words, ${unmapped.length} unmapped`);
+  if (unmapped.length) console.table(unmapped);
+}
+
+function highlight(index: number): void {
+  if (index === current) return;
+  spans.get(current)?.classList.remove("active");
+  spans.get(index)?.classList.add("active");
+  current = index;
+}
+
+function togglePlay(): void {
+  if (reader.getState().status === "playing") reader.pause();
+  else reader.play();
+}
+
+/** Unload the Reader and clear the text after something can't be read. */
+function fail(message: string): void {
+  reader.unload();
+  opened = null;
+  render([], "");
+  spokenBox.textContent = "";
+  showStatus(null);
+  showError(message);
+}
+
+/** Fill the voice dropdown from the engine, once; false (with an error shown) if the engine can't be reached. */
+async function ensureVoices(): Promise<boolean> {
+  if (voiceSelect.options.length > 0) return true;
+  try {
+    const voices = await engine.voices();
+    if (voices.length === 0) throw new Error("The speech engine has no voices.");
+    const first = voices.includes(DEFAULT_VOICE) ? DEFAULT_VOICE : voices[0];
+    voiceSelect.replaceChildren(...voices.map((voice) => new Option(voiceLabel(voice), voice, false, voice === first)));
+    return true;
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+/**
+ * Speak `choice` in `voice` and hand it to the Reader: `replace` (keeping the place) when the
+ * Reader already holds this same text and `keepPlace` is set, otherwise `load` from the start.
+ */
+async function open(choice: Choice, voice: string, keepPlace: boolean): Promise<void> {
+  const id = ++requestId;
+  errorBox.hidden = true;
+  const sameText = keepPlace && opened?.source === choice.source && opened.format === choice.format;
+  if (!sameText) {
+    // New text: nothing old stays playable while this one is generated.
+    reader.unload();
+    opened = null;
+    render([], "");
+    spokenBox.textContent = "";
+  }
+  showStatus("Generating speech…");
+  try {
+    const { timeline, audio: source } = await prepareSpeech(engine, choice.source, { voice, format: choice.format });
+    if (id !== requestId) return; // a newer choice was made; let it win
+    render(timeline.words, timeline.speakable.source);
+    spokenBox.textContent = timeline.speakable.speakable;
+    opened = choice;
+    showStatus(null);
+    await (sameText ? reader.replace(timeline, source) : reader.load(timeline, source));
+  } catch (err) {
+    if (id === requestId) fail(err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** Read a new text from the start, in the selected voice. */
+async function choose(choice: Choice): Promise<void> {
+  chosen = choice;
+  if (await ensureVoices()) await open(choice, voiceSelect.value, false);
+}
+
+/** The Reader error on screen, if any, so it can be hidden again once the Reader clears it. */
+let shownError: string | null = null;
+reader.subscribe((state) => {
+  highlight(state.currentWord);
+  playButton.textContent = state.status === "playing" ? "Pause" : "Play";
+  if (state.error !== shownError) {
+    if (state.error) showError(state.error);
+    else if (errorBox.textContent === shownError) errorBox.hidden = true; // unless a page error replaced it
+    shownError = state.error;
+  }
+});
+
+playButton.addEventListener("click", togglePlay);
+prevButton.addEventListener("click", () => reader.previousSentence());
+nextButton.addEventListener("click", () => reader.nextSentence());
+textBox.addEventListener("click", (event) => {
+  const span = (event.target as HTMLElement).closest<HTMLSpanElement>("span[data-word]");
+  if (!span) return;
+  if (window.getSelection()?.isCollapsed === false) return; // finishing a text selection, not a click
+  reader.seekToWord(Number(span.dataset.word));
+  if (reader.getState().status !== "playing") reader.play(); // clicking a word means "read from here"
+});
+document.addEventListener("keydown", (event) => {
+  const target = event.target as HTMLElement;
+  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return; // no auto-repeat when held
+  if (target.closest("select, input, textarea")) return;
+  if (event.key === " ") {
+    if (target.closest("button")) return; // a focused button handles Space itself
+    event.preventDefault();
+    togglePlay();
+  } else if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    reader.previousSentence();
+  } else if (event.key === "ArrowRight") {
+    event.preventDefault();
+    reader.nextSentence();
+  }
+});
+stopButton.addEventListener("click", () => reader.stop());
+const applySpeed = () => reader.setSpeed(Number(speedSelect.value));
+speedSelect.addEventListener("change", applySpeed);
+sampleSelect.addEventListener("change", () => void choose(SAMPLES[sampleSelect.value]));
+readButton.addEventListener("click", () => void choose({ source: yourText.value, format: formatSelect.value as SourceFormat }));
+voiceSelect.addEventListener("change", () => {
+  if (chosen) void open(chosen, voiceSelect.value, true);
+});
+const applyShowSpoken = () => {
+  spokenBox.hidden = !showSpoken.checked;
+};
+showSpoken.addEventListener("change", applyShowSpoken);
+
+applyShowSpoken();
+applySpeed();
+void choose(SAMPLES[sampleSelect.value]);
+```
+
+- [ ] **Step 3: Delete the pre-generated result type**
+
+```bash
+git rm -q experiments/day3-timing/web/src/types.ts
+```
+
+- [ ] **Step 4: Check, test, typecheck and build**
+
+```bash
+grep -nE 'fetch\(|out/|voices\.json|manifest|SpeechResult' experiments/day3-timing/web/src/main.ts || echo "no pre-generated loading left"
+npm test
+npm run typecheck
+cd experiments/day3-timing/web
+node --input-type=module -e '
+import { build } from "vite";
+await build({ logLevel: "warn", build: { outDir: "../out/.verify/vite-check", emptyOutDir: true } });
+'
+for s in "Hello, welcome to Voisynk" "Speech engine not reachable" "Nothing to read."; do grep -l "$s" ../out/.verify/vite-check/assets/*.js >/dev/null && echo "bundled: $s"; done
+cd ../../..
+```
+
+Expected:
+- `no pre-generated loading left`.
+- Core `264`, experiment `2`, and the typecheck exits 0.
+- The build prints at most a `[PLUGIN_TIMINGS]` notice, and then three `bundled:` lines: the sample text, the client's message and `prepareSpeech`'s message.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add experiments/day3-timing/web/index.html experiments/day3-timing/web/src/main.ts
+git commit -m "feat(day3): page reads samples and your own text through the live engine"
+```
+
+---
+
+### Task 6: Docs
+
+**Files:**
+- Modify: `TECHNICAL_DECISION.md`, `experiments/day3-timing/FINDINGS.md`, `README.md`
+
+- [ ] **Step 1: Add the decision note**
+
+Append to the end of `TECHNICAL_DECISION.md` (it ends with a `---` line and a blank line):
+
+```markdown
+# 20. Speech Engine (2026-10-15)
+
+Kokoro (§4) now runs as a **local Python HTTP engine** behind Core's `SpeechEngine` interface (`adapters/speech/kokoro/server.py`). Core never fetches anything itself: `prepareSpeech` calls the interface, and the engine returns word timings plus an audio URL it owns.
+
+Measured on the development Mac (CPU, `af_heart`):
+
+| Measure | Value |
+| --- | --- |
+| Cold start | about 8 s (imports 5.3 s, model load 2.7 s), paid on the first request that misses the cache |
+| Generation speed | 0.15–0.21× real time: a 105 s text takes about 16 s |
+| Memory | about 1.0 GB after the model loads; about 2.0 GB peak during a 105 s text |
+| On disk | Python environment 909 MB (torch 553 MB); model 327 MB, plus about 0.5 MB per voice |
+
+How it stays light: the model loads lazily, results are cached on disk (a repeat takes about 1 ms and never loads the model), the engine isn't needed during playback, and `--idle-exit N` frees all of it after N idle minutes.
+
+**Still to decide, in the packaging sub-project, after a short spike:** how the engine ships without a Python install.
+
+- **Frozen Python sidecar** (for example PyInstaller, started by Tauri): the same code and timings we validated, but likely 1 GB or more per platform, mostly torch.
+- **ONNX engine** (Rust in Tauri, or in the webview): much smaller, but whether it gives word timestamps, and whether its phonemizer matches misaki + espeak, is unproven.
+
+Either one plugs in behind `SpeechEngine` without changing Core, the Reader or the UI.
+```
+
+- [ ] **Step 2: Add FINDINGS §7f and a §8 bullet**
+
+In `experiments/day3-timing/FINDINGS.md`:
+
+Replace:
+
+```markdown
+## 8. Changes to TECHNICAL_DECISION.md
+```
+
+with:
+
+```markdown
+## 7f. Live speech
+
+Spec: `docs/superpowers/specs/2026-10-15-speech-engine-design.md`.
+
+**How it works:** the page no longer needs pre-generated audio. Samples and pasted text (Text or Markdown) go through Core's `prepareSpeech` to the local engine (`cd adapters/speech/kokoro && uv run server.py`), and Vite forwards `/api` to it. Results are cached on disk, so a repeat is instant.
+
+**Results:**
+- **Timings match the reference exactly.** All 7 samples with `af_heart`, and `long` with each of the other 5 voices: every word's text, start and end equals the pre-generated `out/` JSON (12 of 12, zero difference).
+- **The audio is not bit-identical, and can't be.** Kokoro adds random noise when synthesizing, so the same sentence generated twice differs by about 10% RMS, while the length and every word timing stay identical. Comparisons should use timings and length, not samples.
+- **Speed:** whole-text generation runs at 0.15–0.21× real time once the model is loaded (about 16 s for the 105 s `complex` sample). A cache hit takes about 1 ms.
+
+**Pitfall found:** misaki resets espeak's data path when Kokoro is imported, so the macOS workaround must run after `import kokoro`, or espeak exits the whole process. `kokoro_engine.py` imports Kokoro first.
+
+**Dependency:** spaCy's `en_core_web_sm` is now a pinned dependency of the engine. Before, misaki pip-installed it on first use, which needed the network at run time.
+
+**Known gaps:**
+- The wait grows with length (about 15% of the audio duration); there's no streaming or first-chunk playback yet.
+- The engine process dies if espeak hits a fatal error.
+- The cache has no size limit.
+
+## 8. Changes to TECHNICAL_DECISION.md
+```
+
+Then append to the end of the file:
+
+```markdown
+- **Speech engine (2026-10-15):** Kokoro runs as a local Python HTTP engine behind Core's `SpeechEngine`, with lazy loading, a disk cache and an optional idle exit. See TECHNICAL_DECISION.md §20 for the numbers, and for the packaging decision (frozen Python sidecar or ONNX) that is still open.
+```
+
+- [ ] **Step 3: Update the README**
+
+In `README.md`:
+
+Edit 1 of 2. Replace:
+
+```markdown
+| `experiments/day3-timing/` |
+```
+
+with:
+
+```markdown
+| `adapters/speech/kokoro/` | The Kokoro speech engine: a local Python HTTP server behind Core's `SpeechEngine`. |
+| `experiments/day3-timing/` |
+```
+
+Edit 2 of 2. Replace:
+
+````markdown
+npm run dev -w experiments/day3-timing/web   # the experiment page
+```
+
+The page needs generated audio in `experiments/day3-timing/out/` (gitignored). Create it with `experiments/day3-timing/generate-all.sh`.
+````
+
+with:
+
+````markdown
+npm run dev -w experiments/day3-timing/web   # the experiment page
+```
+
+The page reads text through the local speech engine. Start it in a second terminal (it needs [uv](https://docs.astral.sh/uv/); the first run downloads about 1 GB of Python packages and the Kokoro model):
+
+```bash
+cd adapters/speech/kokoro
+uv run server.py                             # http://127.0.0.1:8787, cached in ~/Library/Caches/voisynk/speech
+uv run python -m unittest                    # the engine's tests (no model needed)
+```
+
+`experiments/day3-timing/generate-all.sh` still generates audio ahead of time into `experiments/day3-timing/out/` (gitignored); the page no longer needs it.
+````
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add TECHNICAL_DECISION.md experiments/day3-timing/FINDINGS.md README.md
+git commit -m "docs: speech engine decision, findings and README"
+```
+
+---
+
+### Task 7: Verify with the real engine, and listen
+
+Nothing in this task is committed.
+
+- [ ] **Step 1: Start the engine with a fresh cache**
+
+In a separate terminal, or as a background process whose output goes to a log file:
+
+```bash
+cd adapters/speech/kokoro
+uv run server.py --cache-dir ../../../experiments/day3-timing/out/.verify/cache
+```
+
+Expected: `Voisynk speech engine on http://127.0.0.1:8787 (cache: …)`. Kokoro prints some `FutureWarning`/`UserWarning` lines on the first request; they're harmless.
+
+- [ ] **Step 2: Compare with the reference**
+
+Create `experiments/day3-timing/out/.verify/live_check.py` (gitignored):
+
+```python
+"""Throwaway: the live engine must reproduce the pre-generated reference.
+
+Run with the engine's Python (it needs soundfile), with the engine running on 127.0.0.1:8787:
+    adapters/speech/kokoro/.venv/bin/python experiments/day3-timing/out/.verify/live_check.py
+"""
+import json
+import time
+import urllib.request
+from pathlib import Path
+
+import soundfile as sf
+
+OUT = Path(__file__).resolve().parent.parent  # experiments/day3-timing/out
+ENGINE = "http://127.0.0.1:8787"
+
+
+def speak(text: str, voice: str) -> tuple[dict, float]:
+    request = urllib.request.Request(
+        f"{ENGINE}/api/speech", data=json.dumps({"text": text, "voice": voice}).encode(), method="POST"
+    )
+    start = time.perf_counter()
+    with urllib.request.urlopen(request) as response:
+        body = json.load(response)
+    return body, time.perf_counter() - start
+
+
+def frames(url: str) -> int:
+    with urllib.request.urlopen(ENGINE + url) as response:
+        path = OUT / ".verify" / "live.wav"
+        path.write_bytes(response.read())
+    return sf.info(path).frames
+
+
+jobs = [(name, "af_heart") for name in ["hello", "messy", "long", "code", "complex", "blocks", "readme"]]
+jobs += [("long", voice) for voice in ["af_bella", "af_nicole", "am_michael", "bf_emma", "bm_george"]]
+passed = 0
+for name, voice in jobs:
+    reference = json.loads((OUT / f"{name}.{voice}.json").read_text())
+    body, seconds = speak((OUT / "speakable" / f"{name}.txt").read_text(), voice)
+    words_ok = body["words"] == reference["words"] and body["text"] == reference["text"]
+    length_ok = frames(body["audio"]) == sf.info(OUT / reference["audio"]).frames
+    passed += words_ok and length_ok
+    print(f"{name}.{voice}: {seconds:5.1f}s words {'same' if words_ok else 'DIFFERENT'}, length {'same' if length_ok else 'DIFFERENT'}")
+print(f"{passed}/{len(jobs)} match the reference")
+_, seconds = speak((OUT / "speakable" / "long.txt").read_text(), "af_heart")
+print(f"repeat (cache hit): {seconds * 1000:.0f} ms")
+```
+
+```bash
+adapters/speech/kokoro/.venv/bin/python experiments/day3-timing/out/.verify/live_check.py
+```
+
+Expected:
+- 12 lines that each say `words same, length same`, then `12/12 match the reference`, then a cache-hit time under 100 ms.
+- The first 12 requests take a few seconds each, with the first slower because the model loads then.
+
+The audio is **not** compared sample by sample: Kokoro adds random noise, so the same text generated twice differs slightly while every timing and the length stay identical.
+
+- [ ] **Step 3: Idle exit**
+
+Stop the engine (Ctrl-C), then:
+
+```bash
+cd adapters/speech/kokoro
+uv run server.py --port 8788 --idle-exit 0.1 --cache-dir ../../../experiments/day3-timing/out/.verify/cache
+```
+
+Expected: after about 6 seconds with no requests it prints `Idle for 6s; exiting.` and returns to the shell.
+
+- [ ] **Step 4: The user listens (manual)**
+
+Start the engine (`cd adapters/speech/kokoro && uv run server.py`), then the page (`npm run dev -w experiments/day3-timing/web`). Ask the user to check in Chrome:
+- **Samples:** the Reader checklist, unchanged:
+  - sync on `long`, `code`, `readme` and `complex`
+  - click a word to jump and play
+  - ⏮/⏭ and ←/→
+  - Space
+  - voice switch mid-sentence, including two quick switches
+  - speed
+  - Stop
+  - replay after the end
+- **Your text:** paste a paragraph and press "Read your text". Then paste some Markdown with a code block and choose Markdown. Switch voice mid-way: the place is kept.
+- **Engine stopped:** stop the engine and reload the page. It shows "Speech engine not reachable at /api. Start it with: …", and Play does nothing. Start the engine again, then pick a sample: it works.
+- **Repeats:** reading the same text and voice again starts at once (a cache hit).
+
+If anything differs, stop and debug with superpowers:systematic-debugging.

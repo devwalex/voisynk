@@ -45,7 +45,7 @@ core/src/
 └── index.ts              # + speech exports
 
 adapters/speech/kokoro/   # NEW: the real engine (later the Tauri sidecar)
-├── pyproject.toml        # same dependencies as experiments/day3-timing/speech, plus a uv.lock
+├── pyproject.toml        # the experiment's pinned dependencies, plus spaCy's en_core_web_sm (pinned) instead of pip
 ├── uv.lock
 ├── voices.txt            # the curated voice list (copied from the experiment)
 ├── kokoro_engine.py      # synthesize(text, voice) → (audio, words), taken from generate.py
@@ -57,7 +57,8 @@ experiments/day3-timing/web/
 ├── index.html            # + "Your text" box, a format choice, Read, and a status line
 └── src/
     ├── httpEngine.ts     # NEW: createHttpEngine(base = "/api"): SpeechEngine
-    └── main.ts           # samples and your text both go through prepareSpeech
+    ├── main.ts           # samples and your text both go through prepareSpeech
+    └── types.ts          # DELETED: SpeechResult described the pre-generated JSON only
 ```
 
 - **The HTTP client lives in the experiment.** `fetch` isn't in Core's ES2022-only types. It moves to `interfaces/` with the app, like `htmlAudio.ts`.
@@ -197,9 +198,9 @@ With `--idle-exit N`, a background timer shuts the server down N minutes after t
 4. If still the newest choice, render it and `reader.load`.
 
 **Changing voice:**
-- With the same source text and format as what the Reader holds (`openedSource`), it does `prepareSpeech` in the new voice and then `reader.replace`, which keeps the place. Otherwise it opens the text as above.
+- With the same source text and format as what the Reader holds (`opened`; the last choice is `chosen`), it does `prepareSpeech` in the new voice and then `reader.replace`, which keeps the place. Otherwise it opens the text as above.
 
-**On any failure** for the newest choice: `reader.unload()`, clear the text, show the error, and forget `openedSource`.
+**On any failure** for the newest choice: `reader.unload()`, clear the text, show the error, and forget `opened`.
 
 **Unchanged:**
 - the controls and the keyboard
@@ -245,8 +246,8 @@ With `--idle-exit N`, a background timer shuts the server down N minutes after t
 1. Root `npm test` and `npm run typecheck` pass, and Core's no-DOM typecheck covers `speech/`. `uv run python -m unittest` passes in `adapters/speech/kokoro`.
 2. **The live engine reproduces the reference timings:**
    - Run all 7 samples' speakable text with `af_heart`, and `long` with each of the other 5 voices, through `POST /api/speech`.
-   - The `words` must equal the pre-generated `out/<name>.<voice>.json` words.
-   - The prototype establishes whether this is exact or within 1 ms, and the plan states which.
+   - The `words` must equal the pre-generated `out/<name>.<voice>.json` words **exactly** (the prototype matched 12 of 12 with zero difference), and each WAV must have the same number of samples.
+   - The audio itself is not compared sample by sample: Kokoro adds random noise, so the same text generated twice differs slightly while the timings and length stay identical.
 3. **Cache:** repeating a request returns in under 100 ms and doesn't load the model. Check by starting a fresh server whose cache already holds the result.
 4. **Idle exit:** `--idle-exit 1` exits about a minute after the last request.
 5. **The user listens in Chrome:**
