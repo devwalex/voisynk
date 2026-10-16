@@ -2,10 +2,12 @@ import type { Speech, SpeechEngine } from "@voisynk/core";
 
 /**
  * A SpeechEngine backed by the local speech server (adapters/speech/kokoro/server.py) at `base`.
+ * `base` must be a same-origin path ending in /api: the server answers with /api/audio/... URLs.
  * Moves to interfaces/ with the desktop app.
  */
 export function createHttpEngine(base = "/api"): SpeechEngine {
   const unreachable = `Speech engine not reachable at ${base}. Start it with: cd adapters/speech/kokoro && uv run server.py`;
+  const unexpected = (path: string) => new Error(`The speech engine at ${base} gave an unexpected answer to ${path}.`);
 
   /** The parsed JSON body; rejects with the server's error, or `unreachable` when there is no JSON answer. */
   async function call(path: string, init?: RequestInit): Promise<unknown> {
@@ -31,15 +33,21 @@ export function createHttpEngine(base = "/api"): SpeechEngine {
 
   return {
     async voices() {
-      return (await call("/voices")) as string[];
+      const body = await call("/voices");
+      if (!Array.isArray(body) || !body.every((voice) => typeof voice === "string")) throw unexpected("/voices");
+      return body;
     },
     async synthesize(request): Promise<Speech> {
       const body = (await call("/speech", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),
-      })) as { text: string; audio: string; words: Speech["timing"]["words"] };
-      return { timing: { text: body.text, words: body.words }, audio: body.audio };
+      })) as { text?: unknown; audio?: unknown; words?: unknown } | null;
+      // Fail here, readably, rather than deep in the Reader: e.g. another program answering on the engine's port.
+      if (typeof body?.audio !== "string" || !Array.isArray(body.words) || body.text !== request.text) {
+        throw unexpected("/speech");
+      }
+      return { timing: { text: body.text, words: body.words as Speech["timing"]["words"] }, audio: body.audio };
     },
   };
 }
