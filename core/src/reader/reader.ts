@@ -211,6 +211,16 @@ export function createReader(audio: AudioPort): Reader {
     set({ speed: rate });
   }
 
+  function unload(): void {
+    if (disposed) return;
+    const wasEmpty = state.status === "empty";
+    loadId++; // a pending load or replace is now stale
+    pendingResume = null;
+    // Set "empty" first, so the "paused" event that follows changes nothing.
+    set({ status: "empty", timeline: null, currentWord: -1, currentSentence: -1, error: null });
+    if (!wasEmpty) audio.pause();
+  }
+
   function dispose(): void {
     if (disposed) return;
     disposed = true;
@@ -240,6 +250,7 @@ export function createReader(audio: AudioPort): Reader {
     previousSentence,
     nextSentence,
     setSpeed,
+    unload,
     dispose,
   };
 }
