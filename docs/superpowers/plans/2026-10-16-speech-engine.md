@@ -412,13 +412,17 @@ describe("unload", () => {
     expect(reader.getState()).toMatchObject(EMPTY);
   });
 
-  it("drops a pending replace's place", async () => {
+  it("drops a pending replace's place, and the replace neither seeks nor plays", async () => {
     const { audio, reader } = await loadedReader();
-    reader.seekToWord(2);
+    reader.play();
+    audio.advance(2.1); // word 2, playing
     const replacing = reader.replace(STORY, "b.wav");
     reader.unload();
+    const after = audio.calls.length;
     audio.resolveLoad("b.wav");
     await replacing;
+    expect(reader.getState()).toMatchObject(EMPTY);
+    expect(audio.calls.slice(after)).toEqual([]);
     // A replace now has no place to keep: nothing is loaded, so it acts like load.
     const next = reader.replace(STORY, "c.wav");
     audio.resolveLoad("c.wav");
@@ -426,10 +430,63 @@ describe("unload", () => {
     expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: -1 });
   });
 
+  it("ignores an audio error that arrives afterwards", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.play();
+    reader.unload();
+    audio.emit({ type: "error", message: "Could not play audio: old.wav" });
+    expect(reader.getState()).toEqual({ ...EMPTY, speed: 1 });
+  });
+
+  it("ignores a play failure or load failure that arrives afterwards", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.failNextPlay = new Error("NotAllowedError: autoplay blocked");
+    reader.play();
+    const loading = reader.load(STORY, "b.wav");
+    reader.unload();
+    audio.rejectLoad("b.wav", "Could not load audio: b.wav");
+    await loading;
+    await flush();
+    expect(reader.getState()).toEqual({ ...EMPTY, speed: 1 });
+  });
+
+  it("clears a failed load's error without touching the audio", async () => {
+    const audio = createFakeAudio();
+    const reader = createReader(audio);
+    const loading = reader.load(STORY, "a.wav");
+    audio.rejectLoad("a.wav", "Could not load audio: a.wav");
+    await loading;
+    reader.unload();
+    expect(reader.getState()).toEqual({ ...EMPTY, speed: 1 });
+    expect(audio.calls).toEqual(["load a.wav"]);
+  });
+
+  it("stops a load from reaching the audio when called during its loading notification", async () => {
+    const audio = createFakeAudio();
+    const reader = createReader(audio);
+    reader.subscribe((state) => {
+      if (state.status === "loading") reader.unload();
+    });
+    await reader.load(STORY, "a.wav");
+    expect(reader.getState().status).toBe("empty");
+    expect(audio.calls).not.toContain("load a.wav");
+  });
+
   it("doesn't touch the audio when already empty", () => {
     const audio = createFakeAudio();
     createReader(audio).unload();
     expect(audio.calls).toEqual([]);
+  });
+
+  it("lets a later load work normally", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.unload();
+    const loading = reader.load(STORY, "b.wav");
+    audio.resolveLoad("b.wav");
+    await loading;
+    expect(reader.getState()).toMatchObject({ status: "stopped", timeline: STORY, currentWord: -1 });
+    reader.play();
+    expect(reader.getState().status).toBe("playing");
   });
 
   it("does nothing after dispose", async () => {
@@ -451,7 +508,7 @@ describe("subscribe and dispose", () => {
 npx vitest run --root core src/reader/reader.test.ts
 ```
 
-Expected: FAIL. The 8 new tests fail with `TypeError: reader.unload is not a function`. In the file it shows as `Tests  8 failed | 48 passed (56)`.
+Expected: FAIL. The 13 new tests fail with `TypeError: reader.unload is not a function`. In the file it shows as `Tests  13 failed | 48 passed (61)`.
 
 - [ ] **Step 3: Add `unload` to the `Reader` interface**
 
@@ -475,7 +532,47 @@ with:
 
 In `core/src/reader/reader.ts`:
 
-Edit 1 of 2. Replace:
+Edit 1 of 5. Replace:
+
+```ts
+  /** Bumped by every load, replace and dispose; a load whose id is no longer current is stale. */
+```
+
+with:
+
+```ts
+  /** Bumped by every load, replace, unload and dispose; a load whose id is no longer current is stale. */
+```
+
+Edit 2 of 5. Replace:
+
+```ts
+      case "error":
+```
+
+with:
+
+```ts
+      case "error":
+        if (state.status === "empty") break; // nothing is loaded: the error belongs to audio that is gone
+```
+
+Edit 3 of 5. Replace:
+
+```ts
+    set({ status: "loading", timeline, currentWord: -1, currentSentence: -1, error: null });
+    try {
+```
+
+with:
+
+```ts
+    set({ status: "loading", timeline, currentWord: -1, currentSentence: -1, error: null });
+    if (id !== loadId) return "stale"; // a listener started something newer during that notification
+    try {
+```
+
+Edit 4 of 5. Replace:
 
 ```ts
   function dispose(): void {
@@ -497,7 +594,7 @@ with:
   function dispose(): void {
 ```
 
-Edit 2 of 2. Replace:
+Edit 5 of 5. Replace:
 
 ```ts
     setSpeed,
@@ -522,7 +619,7 @@ npm test
 npm run typecheck
 ```
 
-Expected: `Tests  67 passed (67)` for the reader folder, then Core `265 passed (265)` and the experiment `2 passed (2)`. The typecheck exits 0.
+Expected: `Tests  72 passed (72)` for the reader folder, then Core `270 passed (270)` and the experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 6: Commit**
 
@@ -536,14 +633,14 @@ git commit -m "feat(core): reader.unload() returns the Reader to empty"
 ### Task 3: The Kokoro engine
 
 **Files:**
-- Create: `adapters/speech/kokoro/{.python-version,uv.lock,voices.txt}` (copied), `pyproject.toml`, `kokoro_engine.py`, `server.py`
+- Create: `adapters/speech/kokoro/{.python-version,uv.lock}` (copied), `pyproject.toml`, `voices.txt`, `kokoro_engine.py`, `server.py`
 - Test: `adapters/speech/kokoro/test_server.py`
 
 - [ ] **Step 1: Start from the experiment's pinned environment**
 
 ```bash
 mkdir -p adapters/speech/kokoro
-cp experiments/day3-timing/speech/.python-version experiments/day3-timing/speech/uv.lock experiments/day3-timing/speech/voices.txt adapters/speech/kokoro/
+cp experiments/day3-timing/speech/.python-version experiments/day3-timing/speech/uv.lock adapters/speech/kokoro/
 ```
 
 Create `adapters/speech/kokoro/pyproject.toml`:
@@ -562,6 +659,18 @@ dependencies = [
     # instead of misaki pip-installing it on first use (which needs the network at run time).
     "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
 ]
+```
+
+Create `adapters/speech/kokoro/voices.txt` (the experiment's list, with a header that describes the engine):
+
+```
+# Voices this engine offers (GET /api/voices), in display order: one Kokoro voice per line; "#" starts a comment.
+af_heart    # US, female (the page's default)
+af_bella    # US, female
+af_nicole   # US, female, softer
+am_michael  # US, male
+bf_emma     # UK, female
+bm_george   # UK, male
 ```
 
 - [ ] **Step 2: Lock and install**
@@ -600,6 +709,8 @@ Heavy imports (torch, Kokoro, espeak) happen on the first synthesis, so the serv
 and a cache hit never loads the model.
 """
 
+import atexit
+import shutil
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
@@ -614,7 +725,7 @@ class SynthesisError(Exception):
 
 
 def _fix_espeak_data_path() -> None:
-    """Work around espeakng-loader's bundled libespeak-ng on macOS.
+    """Work around espeakng-loader's bundled libespeak-ng on macOS (harmless elsewhere).
 
     The bundled dylib bakes in a CI-runner data path, and when misaki hands it the real
     espeak-ng-data directory it rejects it and exits ("Error processing file ... phontab").
@@ -626,6 +737,7 @@ def _fix_espeak_data_path() -> None:
 
     data = Path(espeakng_loader.get_data_path())
     shim = Path(tempfile.mkdtemp(prefix="espeak-data-"))
+    atexit.register(shutil.rmtree, shim, ignore_errors=True)
     for entry in data.iterdir():
         (shim / entry.name).symlink_to(entry)
     (shim / "espeak-ng-data").symlink_to(data)
@@ -637,7 +749,10 @@ _espeak_fixed = False
 
 
 def _pipeline_for(voice: str):
-    """One Kokoro pipeline per language (the voice's first letter), created on first use."""
+    """One Kokoro pipeline per language (the voice's first letter), created on first use.
+
+    Not thread-safe on its own: the server only calls synthesize() under its synthesis lock.
+    """
     global _espeak_fixed
     # Import Kokoro before the espeak fix: importing it (via misaki) resets the espeak data path.
     from kokoro import KPipeline
@@ -706,67 +821,88 @@ Two details matter here:
 ```python
 """Tests for server.py with a fake synthesizer: no model, no network. Run: uv run python -m unittest -v"""
 
+import http.client
 import json
+import socket
 import tempfile
 import threading
 import time
 import unittest
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 import kokoro_engine
 import server
 
 VOICES = ["af_heart", "bf_emma"]
+WAV = b"RIFF fake wav"  # 13 bytes
 
 
 class FakeSynth:
-    """Writes a placeholder WAV and one timed word per space-separated token; records each call."""
+    """Writes a placeholder WAV and one timed word per space-separated token; records each call.
 
-    def __init__(self, fail: Exception | None = None):
+    `fail` makes it raise; `gate` makes it wait until the test sets the event.
+    """
+
+    def __init__(self, fail: Exception | None = None, gate: threading.Event | None = None):
         self.calls: list[tuple[str, str]] = []
         self.fail = fail
+        self.gate = gate
 
     def __call__(self, text: str, voice: str, wav_path: Path) -> list[dict]:
         self.calls.append((text, voice))
+        if self.gate:
+            self.gate.wait(timeout=5)
         if self.fail:
             wav_path.write_bytes(b"partial")
             raise self.fail
-        wav_path.write_bytes(b"RIFF fake wav")
+        wav_path.write_bytes(WAV)
         return [{"text": word, "start": i, "end": i + 0.5} for i, word in enumerate(text.split())]
 
 
 class ServerTest(unittest.TestCase):
-    def start(self, synth: FakeSynth | None = None, cache_dir: Path | None = None, idle: float | None = None):
+    def start(
+        self,
+        synth: FakeSynth | None = None,
+        cache_dir: Path | None = None,
+        idle: float | None = None,
+        read_timeout: float = server.READ_TIMEOUT,
+    ):
         self.synth = synth or FakeSynth()
         self.cache_dir = cache_dir or Path(tempfile.mkdtemp(prefix="voisynk-test-cache-"))
         service = server.SpeechService(self.cache_dir, VOICES, self.synth, "test-engine/1")
-        self.server = server.EngineServer(("127.0.0.1", 0), service, idle)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.server = server.EngineServer(("127.0.0.1", 0), service, idle, read_timeout)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.thread.start()
-        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.port = self.server.server_address[1]
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
 
     def tearDown(self) -> None:
-        if hasattr(self, "server"):
-            self.server.shutdown()
+        if self.thread.is_alive():
+            self.stop()
+        else:
             self.server.server_close()
 
-    def request(self, method: str, path: str, body: bytes | None = None) -> tuple[int, bytes]:
-        req = urllib.request.Request(self.base + path, data=body, method=method)
-        try:
-            with urllib.request.urlopen(req) as response:
-                return response.status, response.read()
-        except urllib.error.HTTPError as err:
-            return err.code, err.read()
+    def request(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+        """(status, headers, body) for one request; POSTs default to Content-Type: application/json."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        all_headers = {"Content-Type": "application/json"} if method == "POST" else {}
+        all_headers.update(headers or {})
+        conn.request(method, path, body=body, headers=all_headers)
+        response = conn.getresponse()
+        result = response.status, dict(response.getheaders()), response.read()
+        conn.close()
+        return result
 
     def speak(self, body: object) -> tuple[int, dict]:
-        status, data = self.request("POST", "/api/speech", json.dumps(body).encode())
+        status, _, data = self.request("POST", "/api/speech", json.dumps(body).encode())
         return status, json.loads(data)
 
     def test_lists_the_voices(self) -> None:
         self.start()
-        status, data = self.request("GET", "/api/voices")
+        status, _, data = self.request("GET", "/api/voices")
         self.assertEqual((status, json.loads(data)), (200, VOICES))
 
     def test_speaks_the_text_exactly_as_sent_and_returns_words_and_an_audio_url(self) -> None:
@@ -780,20 +916,54 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(body["words"], [{"text": "Hello", "start": 0, "end": 0.5}, {"text": "there.", "start": 1, "end": 1.5}])
         self.assertEqual(self.synth.calls, [("Hello there.", "bf_emma")])
 
-    def test_rejects_bad_requests_with_400(self) -> None:
-        self.start()
-        cases = [b"not json", b"[1, 2]", b'{"voice": "af_heart"}', b'{"text": 5, "voice": "af_heart"}', b'{"text": "Hi"}', b'{"text": "  ", "voice": "af_heart"}']
-        for body in cases:
-            status, data = self.request("POST", "/api/speech", body)
-            self.assertEqual(status, 400, body)
-            self.assertIn("error", json.loads(data))
-        self.assertEqual(self.synth.calls, [])
-
     def test_does_not_trim_or_otherwise_change_the_text(self) -> None:
         self.start()
         _, body = self.speak({"text": " Hi.\x1c", "voice": "af_heart"})
         self.assertEqual(body["text"], " Hi.\x1c")  # Python's strip() would drop both ends
         self.assertEqual(self.synth.calls, [(" Hi.\x1c", "af_heart")])
+
+    def test_rejects_bad_requests_with_400(self) -> None:
+        self.start()
+        cases = [
+            b"not json",
+            b"\xff\xfe",
+            b"[1, 2]",
+            b'{"voice": "af_heart"}',
+            b'{"text": 5, "voice": "af_heart"}',
+            b'{"text": "Hi"}',
+            b'{"text": "Hi", "voice": 7}',
+            b'{"text": "  ", "voice": "af_heart"}',
+            b'{"text": "\\ud800 hi", "voice": "af_heart"}',  # a lone surrogate
+        ]
+        for body in cases:
+            status, _, data = self.request("POST", "/api/speech", body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("error", json.loads(data))
+        self.assertEqual(self.synth.calls, [])
+
+    def test_rejects_a_bad_content_length_with_400(self) -> None:
+        self.start()
+        for length in ["abc", "\xb2"]:  # "²" is a digit to str.isdigit(), but not to int()
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.putrequest("POST", "/api/speech")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", length)
+            conn.endheaders()
+            self.assertEqual(conn.getresponse().status, 400, repr(length))
+            conn.close()
+
+    def test_rejects_a_body_that_is_too_large_with_413_without_reading_it(self) -> None:
+        self.start()
+        status, _, _ = self.request("POST", "/api/speech", b"{}", {"Content-Length": str(server.MAX_BODY + 1)})
+        self.assertEqual(status, 413)
+
+    def test_rejects_requests_that_are_not_json_with_415(self) -> None:
+        # A cross-site page can send text/plain without a CORS preflight; it must not reach synthesis.
+        self.start()
+        body = json.dumps({"text": "Hi.", "voice": "af_heart"}).encode()
+        status, _, _ = self.request("POST", "/api/speech", body, {"Content-Type": "text/plain"})
+        self.assertEqual(status, 415)
+        self.assertEqual(self.synth.calls, [])
 
     def test_rejects_an_unknown_voice(self) -> None:
         self.start()
@@ -818,26 +988,66 @@ class ServerTest(unittest.TestCase):
         second = self.speak({"text": "Hi there.", "voice": "af_heart"})
         self.assertEqual(first, second)
         self.assertEqual(len(self.synth.calls), 1)
-        self.server.shutdown()
-        self.server.server_close()
+        self.stop()
         self.start(cache_dir=self.cache_dir)  # a fresh server with the same cache
         self.assertEqual(self.speak({"text": "Hi there.", "voice": "af_heart"}), first)
         self.assertEqual(self.synth.calls, [])
 
+    def test_rebuilds_a_corrupt_cache_entry(self) -> None:
+        self.start()
+        _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
+        key = first["audio"].split("/")[-1].removesuffix(".wav")
+        (self.cache_dir / f"{key}.json").write_text("{not json")
+        status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual((status, again), (200, first))
+        self.assertEqual(len(self.synth.calls), 2)
+
+    def test_synthesizes_identical_concurrent_requests_once(self) -> None:
+        gate = threading.Event()
+        self.start(FakeSynth(gate=gate))
+        results: list[tuple[int, dict]] = []
+        threads = [threading.Thread(target=lambda: results.append(self.speak({"text": "Hi.", "voice": "af_heart"}))) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        time.sleep(0.2)  # both requests are in: one synthesizing, one waiting on the lock
+        gate.set()
+        for thread in threads:
+            thread.join(timeout=5)
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(len(self.synth.calls), 1)
+
     def test_serves_cached_audio_and_404s_anything_else(self) -> None:
         self.start()
         _, body = self.speak({"text": "Hi.", "voice": "af_heart"})
-        status, data = self.request("GET", body["audio"])
-        self.assertEqual((status, data), (200, b"RIFF fake wav"))
+        status, headers, data = self.request("GET", body["audio"])
+        self.assertEqual((status, data), (200, WAV))
+        self.assertEqual(headers["Accept-Ranges"], "bytes")
         for path in ["/api/audio/" + "0" * 64 + ".wav", "/api/audio/../server.py", "/api/audio/" + "A" * 64 + ".wav", "/api/nope"]:
             self.assertEqual(self.request("GET", path)[0], 404, path)
         self.assertEqual(self.request("POST", "/api/nope", b"{}")[0], 404)
+
+    def test_serves_byte_ranges_so_browsers_can_seek(self) -> None:
+        self.start()
+        _, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        cases = {
+            "bytes=2-5": (206, WAV[2:6], "bytes 2-5/13"),
+            "bytes=9-": (206, WAV[9:], "bytes 9-12/13"),
+            "bytes=-4": (206, WAV[-4:], "bytes 9-12/13"),
+            "bytes=5-99": (206, WAV[5:], "bytes 5-12/13"),
+            "bytes=0-1,4-5": (200, WAV, None),  # several ranges: the whole file
+        }
+        for header, (status, data, content_range) in cases.items():
+            got_status, headers, got_data = self.request("GET", body["audio"], headers={"Range": header})
+            self.assertEqual((got_status, got_data), (status, data), header)
+            self.assertEqual(headers.get("Content-Range"), content_range, header)
+        status, headers, _ = self.request("GET", body["audio"], headers={"Range": "bytes=20-"})
+        self.assertEqual((status, headers["Content-Range"]), (416, "bytes */13"))
 
     def test_exits_after_being_idle(self) -> None:
         self.start(idle=0.3)
         self.thread.join(timeout=3)
         self.assertFalse(self.thread.is_alive())
-        del self.server  # already shut down by the idle timer
 
     def test_stays_up_while_requests_keep_coming(self) -> None:
         self.start(idle=0.4)
@@ -845,6 +1055,28 @@ class ServerTest(unittest.TestCase):
             time.sleep(0.15)
             self.request("GET", "/api/voices")
         self.assertTrue(self.thread.is_alive())
+
+    def test_stays_up_during_a_synthesis_longer_than_the_idle_limit(self) -> None:
+        gate = threading.Event()
+        self.start(FakeSynth(gate=gate), idle=0.3)
+        speaking = threading.Thread(target=lambda: self.speak({"text": "Hi.", "voice": "af_heart"}))
+        speaking.start()
+        time.sleep(0.8)
+        self.assertTrue(self.thread.is_alive())
+        gate.set()
+        speaking.join(timeout=5)
+        self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
+
+    def test_drops_a_stalled_connection_quietly_so_idle_exit_still_happens(self) -> None:
+        self.start(idle=0.3, read_timeout=0.3)
+        stalled = socket.create_connection(("127.0.0.1", self.port))
+        stalled.sendall(b"POST /api/speech HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+        stalled.settimeout(3)
+        self.assertEqual(stalled.recv(1024), b"")  # closed without an answer, rather than a 500
+        self.thread.join(timeout=4)
+        self.assertFalse(self.thread.is_alive())
+        stalled.close()
 
 
 if __name__ == "__main__":
@@ -870,7 +1102,7 @@ Usage (from adapters/speech/kokoro):
 Endpoints (127.0.0.1 only):
     GET  /api/voices              -> ["af_heart", ...]
     POST /api/speech {text, voice} -> {text, voice, sampleRate, audio, words}  (text spoken exactly as sent)
-    GET  /api/audio/<key>.wav     -> the cached WAV
+    GET  /api/audio/<key>.wav     -> the cached WAV (supports a single byte Range, so browsers can seek)
 Errors are JSON: {"error": "..."}.
 """
 
@@ -879,7 +1111,9 @@ import hashlib
 import json
 import os
 import re
+import signal
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -890,7 +1124,12 @@ import kokoro_engine
 
 HERE = Path(__file__).resolve().parent
 MAX_TEXT = 100_000
-AUDIO_PATH = re.compile(r"^/api/audio/([0-9a-f]{64})\.wav$")
+# Comfortably above the largest valid body (MAX_TEXT characters, JSON-escaped), and far below anything harmful.
+MAX_BODY = 2_000_000
+# Seconds a connection may stall while sending its request; synthesis time doesn't count.
+READ_TIMEOUT = 30.0
+AUDIO_PATH = re.compile(r"/api/audio/([0-9a-f]{64})\.wav")
+RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 
 Synthesize = Callable[[str, str, Path], list[dict]]
 
@@ -912,6 +1151,28 @@ def read_voices(path: Path) -> list[str]:
         if name:
             voices.append(name)
     return voices
+
+
+def byte_range(header: str | None, size: int) -> tuple[int, int, int]:
+    """(status, first, last) bytes to send for a Range header, inclusive.
+
+    200 for the whole file (no header, or one we don't parse, such as several ranges),
+    206 for one satisfiable range, 416 when the range lies outside the file.
+    """
+    match = RANGE.fullmatch(header.strip()) if header else None
+    if not match or match.groups() == ("", ""):
+        return 200, 0, size - 1
+    first, last = match.groups()
+    if first:
+        start = int(first)
+        end = min(int(last), size - 1) if last else size - 1
+    else:  # "bytes=-N": the last N bytes
+        if int(last) == 0:
+            return 416, 0, size - 1
+        start, end = max(0, size - int(last)), size - 1
+    if start >= size or start > end:
+        return 416, 0, size - 1
+    return 206, start, end
 
 
 class RequestError(Exception):
@@ -944,6 +1205,10 @@ class SpeechService:
         text, voice = body.get("text"), body.get("voice")
         if not isinstance(text, str) or not isinstance(voice, str):
             raise RequestError(400, "text and voice must both be strings.")
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError as err:  # e.g. a lone surrogate escaped in the JSON
+            raise RequestError(400, "text is not valid Unicode.") from err
         # Speak the text exactly as sent: clients trim it, and the reply's text must match the request.
         if not text.strip():
             raise RequestError(400, "text is empty.")
@@ -960,14 +1225,13 @@ class SpeechService:
             cached = self._cached(key)  # another request may have made it while we waited
             if cached is not None:
                 return cached
-            wav = self.cache_dir / f"{key}.wav"
-            tmp_wav = self.cache_dir / f".{key}.wav.tmp"
+            tmp_wav = self._temp(f".{key}.", ".wav.tmp")
             try:
                 words = self.synthesize(text, voice, tmp_wav)
+                os.replace(tmp_wav, self.cache_dir / f"{key}.wav")
             except Exception as err:  # SynthesisError, or anything unexpected from the synthesizer
                 tmp_wav.unlink(missing_ok=True)
                 raise RequestError(500, str(err)) from err
-            os.replace(tmp_wav, wav)
             result = {
                 "text": text,
                 "voice": voice,
@@ -975,20 +1239,38 @@ class SpeechService:
                 "audio": f"/api/audio/{key}.wav",
                 "words": words,
             }
-            tmp_json = self.cache_dir / f".{key}.json.tmp"
-            tmp_json.write_text(json.dumps(result), encoding="utf-8")
-            os.replace(tmp_json, self.cache_dir / f"{key}.json")
+            # The JSON goes last: an entry counts as cached only once both files exist.
+            self._write_atomically(self.cache_dir / f"{key}.json", json.dumps(result).encode())
             return result
 
+    def _temp(self, prefix: str, suffix: str) -> Path:
+        """A new, uniquely named file in the cache directory (unique even across engine processes)."""
+        fd, name = tempfile.mkstemp(dir=self.cache_dir, prefix=prefix, suffix=suffix)
+        os.close(fd)
+        return Path(name)
+
+    def _write_atomically(self, path: Path, data: bytes) -> None:
+        tmp = self._temp(f".{path.name}.", ".tmp")
+        try:
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+
     def _cached(self, key: str) -> dict | None:
+        """The cached result for `key`, or None; an unreadable entry counts as missing and is rebuilt."""
         path = self.cache_dir / f"{key}.json"
         if not path.is_file() or not (self.cache_dir / f"{key}.wav").is_file():
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
 
     def audio_file(self, path: str) -> Path | None:
         """The cached WAV for an /api/audio/<key>.wav path, or None (bad key or not cached)."""
-        match = AUDIO_PATH.match(path)
+        match = AUDIO_PATH.fullmatch(path)
         if not match:
             return None
         wav = self.cache_dir / f"{match.group(1)}.wav"
@@ -997,6 +1279,11 @@ class SpeechService:
 
 class Handler(BaseHTTPRequestHandler):
     server: "EngineServer"
+
+    def setup(self) -> None:
+        # A socket timeout, so a client that stalls mid-request can't hold a handler (and idle exit) forever.
+        self.timeout = self.server.read_timeout
+        super().setup()
 
     def do_GET(self) -> None:
         with self.server.busy():
@@ -1007,12 +1294,7 @@ class Handler(BaseHTTPRequestHandler):
             if wav is None:
                 self.send_json(404, {"error": f"Not found: {self.path}"})
                 return
-            data = wav.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "audio/wav")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            self.send_audio(wav)
 
     def do_POST(self) -> None:
         with self.server.busy():
@@ -1020,14 +1302,25 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(404, {"error": f"Not found: {self.path}"})
                 return
             try:
-                length = int(self.headers.get("Content-Length") or 0)
+                # Requiring JSON makes browsers preflight cross-site requests, which this server never allows,
+                # so other web pages can't make it synthesize.
+                content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if content_type != "application/json":
+                    raise RequestError(415, "Send the body as application/json.")
+                length = self.headers.get("Content-Length") or "0"
+                if not (length.isascii() and length.isdigit()):
+                    raise RequestError(400, "Content-Length must be a number of bytes.")
+                if int(length) > MAX_BODY:
+                    raise RequestError(413, f"Body is larger than {MAX_BODY} bytes.")
                 try:
-                    body = json.loads(self.rfile.read(length) or b"null")
+                    body = json.loads(self.rfile.read(int(length)) or b"null")
                 except (json.JSONDecodeError, UnicodeDecodeError) as err:
                     raise RequestError(400, "Body is not valid JSON.") from err
                 self.send_json(200, self.server.service.speak(body))
             except RequestError as err:
                 self.send_json(err.status, {"error": str(err)})
+            except TimeoutError:  # the client stalled mid-request: drop it quietly
+                self.close_connection = True
             except Exception as err:  # never leave the client without an answer
                 self.send_json(500, {"error": f"Speech engine error: {err}"})
 
@@ -1039,15 +1332,51 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_audio(self, wav: Path) -> None:
+        """Stream the WAV, or the one byte range asked for: browsers need ranges to seek in audio."""
+        size = wav.stat().st_size
+        status, start, end = byte_range(self.headers.get("Range"), size)
+        self.send_response(status)
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 416:
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(end - start + 1))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        try:
+            with wav.open("rb") as audio:
+                audio.seek(start)
+                remaining = end - start + 1
+                while remaining > 0:
+                    chunk = audio.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):  # browsers often abort audio requests mid-way; normal
+            self.close_connection = True
+
 
 class EngineServer(ThreadingHTTPServer):
     """The HTTP server, plus an optional exit after `idle_exit_seconds` with no requests."""
 
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], service: SpeechService, idle_exit_seconds: float | None = None):
+    def __init__(
+        self,
+        address: tuple[str, int],
+        service: SpeechService,
+        idle_exit_seconds: float | None = None,
+        read_timeout: float = READ_TIMEOUT,
+    ):
         super().__init__(address, Handler)
         self.service = service
+        self.read_timeout = read_timeout
         self._active = 0
         self._last_activity = time.monotonic()
         self._activity = threading.Lock()
@@ -1058,6 +1387,8 @@ class EngineServer(ThreadingHTTPServer):
         return _Busy(self)
 
     def _exit_when_idle(self, limit: float) -> None:
+        # A request still sending its headers isn't counted yet; if one lands in that instant it is cut off,
+        # and the client sees the engine as gone (as it must handle anyway, e.g. if espeak kills the process).
         while True:
             time.sleep(min(limit / 4, 5.0))
             with self._activity:
@@ -1084,10 +1415,17 @@ class _Busy:
             self.server._last_activity = time.monotonic()
 
 
+def positive_minutes(value: str) -> float:
+    minutes = float(value)
+    if minutes <= 0:
+        raise argparse.ArgumentTypeError("must be a number of minutes above 0")
+    return minutes
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Voisynk's local Kokoro speech engine.")
     parser.add_argument("--port", type=int, default=8787)
-    parser.add_argument("--idle-exit", type=float, metavar="MINUTES", help="exit after this many idle minutes")
+    parser.add_argument("--idle-exit", type=positive_minutes, metavar="MINUTES", help="exit after this many idle minutes")
     parser.add_argument("--cache-dir", type=Path, default=None)
     args = parser.parse_args()
 
@@ -1096,6 +1434,8 @@ def main() -> None:
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle)
     print(f"Voisynk speech engine on http://127.0.0.1:{args.port} (cache: {cache_dir})", flush=True)
+    # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -1115,7 +1455,7 @@ cd adapters/speech/kokoro && uv run --offline python -m unittest 2>&1 | tail -3;
 npm test
 ```
 
-Expected: `Ran 11 tests` then `OK`. The server prints one line per request to stderr while tests run, which is normal. Core stays at `265`, and the experiment at `2`.
+Expected: `Ran 19 tests` then `OK`. The server prints one line per request to stderr while tests run, which is normal. Core stays at `270`, and the experiment at `2`.
 
 - [ ] **Step 7: Commit**
 
@@ -1155,7 +1495,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   server: {
     proxy: {
-      "/api": process.env.VOISYNK_ENGINE_URL ?? "http://127.0.0.1:8787",
+      "/api": process.env.VOISYNK_ENGINE_URL || "http://127.0.0.1:8787",
     },
   },
 });
@@ -1170,10 +1510,12 @@ import type { Speech, SpeechEngine } from "@voisynk/core";
 
 /**
  * A SpeechEngine backed by the local speech server (adapters/speech/kokoro/server.py) at `base`.
+ * `base` must be a same-origin path ending in /api: the server answers with /api/audio/... URLs.
  * Moves to interfaces/ with the desktop app.
  */
 export function createHttpEngine(base = "/api"): SpeechEngine {
   const unreachable = `Speech engine not reachable at ${base}. Start it with: cd adapters/speech/kokoro && uv run server.py`;
+  const unexpected = (path: string) => new Error(`The speech engine at ${base} gave an unexpected answer to ${path}.`);
 
   /** The parsed JSON body; rejects with the server's error, or `unreachable` when there is no JSON answer. */
   async function call(path: string, init?: RequestInit): Promise<unknown> {
@@ -1199,15 +1541,21 @@ export function createHttpEngine(base = "/api"): SpeechEngine {
 
   return {
     async voices() {
-      return (await call("/voices")) as string[];
+      const body = await call("/voices");
+      if (!Array.isArray(body) || !body.every((voice) => typeof voice === "string")) throw unexpected("/voices");
+      return body;
     },
     async synthesize(request): Promise<Speech> {
       const body = (await call("/speech", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(request),
-      })) as { text: string; audio: string; words: Speech["timing"]["words"] };
-      return { timing: { text: body.text, words: body.words }, audio: body.audio };
+      })) as { text?: unknown; audio?: unknown; words?: unknown } | null;
+      // Fail here, readably, rather than deep in the Reader: e.g. another program answering on the engine's port.
+      if (typeof body?.audio !== "string" || !Array.isArray(body.words) || body.text !== request.text) {
+        throw unexpected("/speech");
+      }
+      return { timing: { text: body.text, words: body.words as Speech["timing"]["words"] }, audio: body.audio };
     },
   };
 }
@@ -1224,7 +1572,7 @@ git add experiments/day3-timing/web/vite.config.ts experiments/day3-timing/web/s
 git commit -m "feat(day3): HTTP speech engine client and /api dev proxy"
 ```
 
-Expected: the typecheck exits 0, Core `265`, experiment `2`.
+Expected: the typecheck exits 0, Core `270`, experiment `2`.
 
 ---
 
@@ -1416,29 +1764,41 @@ function togglePlay(): void {
   else reader.play();
 }
 
-/** Unload the Reader and clear the text after something can't be read. */
-function fail(message: string): void {
+/** A readable message for anything thrown. */
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Unload the Reader and clear the text: nothing old stays playable or on screen. */
+function clearText(): void {
   reader.unload();
   opened = null;
   render([], "");
   spokenBox.textContent = "";
-  showStatus(null);
-  showError(message);
 }
 
-/** Fill the voice dropdown from the engine, once; false (with an error shown) if the engine can't be reached. */
-async function ensureVoices(): Promise<boolean> {
-  if (voiceSelect.options.length > 0) return true;
-  try {
-    const voices = await engine.voices();
-    if (voices.length === 0) throw new Error("The speech engine has no voices.");
-    const first = voices.includes(DEFAULT_VOICE) ? DEFAULT_VOICE : voices[0];
-    voiceSelect.replaceChildren(...voices.map((voice) => new Option(voiceLabel(voice), voice, false, voice === first)));
-    return true;
-  } catch (err) {
-    fail(err instanceof Error ? err.message : String(err));
-    return false;
-  }
+/** Clear everything after something can't be read, and say why. */
+function fail(error: string): void {
+  clearText();
+  showStatus(null);
+  showError(error);
+}
+
+/** The voices request in flight, shared by every choice made while it runs. */
+let voicesLoading: Promise<void> | null = null;
+
+/** Fill the voice dropdown from the engine, once; rejects if the engine can't be reached. */
+function loadVoices(): Promise<void> {
+  if (voiceSelect.options.length > 0) return Promise.resolve();
+  voicesLoading ??= engine
+    .voices()
+    .then((voices) => {
+      if (voices.length === 0) throw new Error("The speech engine has no voices.");
+      const first = voices.includes(DEFAULT_VOICE) ? DEFAULT_VOICE : voices[0];
+      voiceSelect.replaceChildren(...voices.map((voice) => new Option(voiceLabel(voice), voice, false, voice === first)));
+    })
+    .finally(() => {
+      voicesLoading = null;
+    });
+  return voicesLoading;
 }
 
 /**
@@ -1449,13 +1809,7 @@ async function open(choice: Choice, voice: string, keepPlace: boolean): Promise<
   const id = ++requestId;
   errorBox.hidden = true;
   const sameText = keepPlace && opened?.source === choice.source && opened.format === choice.format;
-  if (!sameText) {
-    // New text: nothing old stays playable while this one is generated.
-    reader.unload();
-    opened = null;
-    render([], "");
-    spokenBox.textContent = "";
-  }
+  if (!sameText) clearText(); // new text: nothing old stays playable while this one is generated
   showStatus("Generating speech…");
   try {
     const { timeline, audio: source } = await prepareSpeech(engine, choice.source, { voice, format: choice.format });
@@ -1463,17 +1817,28 @@ async function open(choice: Choice, voice: string, keepPlace: boolean): Promise<
     render(timeline.words, timeline.speakable.source);
     spokenBox.textContent = timeline.speakable.speakable;
     opened = choice;
-    showStatus(null);
+    showStatus("Loading audio…");
     await (sameText ? reader.replace(timeline, source) : reader.load(timeline, source));
+    if (id === requestId) showStatus(null);
   } catch (err) {
-    if (id === requestId) fail(err instanceof Error ? err.message : String(err));
+    if (id === requestId) fail(message(err));
   }
 }
 
-/** Read a new text from the start, in the selected voice. */
+/** Read a new text from the start, in the selected voice (once the engine's voices are known). */
 async function choose(choice: Choice): Promise<void> {
   chosen = choice;
-  if (await ensureVoices()) await open(choice, voiceSelect.value, false);
+  const id = ++requestId;
+  errorBox.hidden = true;
+  clearText();
+  if (voiceSelect.options.length === 0) showStatus("Connecting to the speech engine…");
+  try {
+    await loadVoices();
+  } catch (err) {
+    if (id === requestId) fail(message(err));
+    return;
+  }
+  if (id === requestId) await open(choice, voiceSelect.value, false);
 }
 
 /** The Reader error on screen, if any, so it can be hidden again once the Reader clears it. */
@@ -1518,7 +1883,14 @@ stopButton.addEventListener("click", () => reader.stop());
 const applySpeed = () => reader.setSpeed(Number(speedSelect.value));
 speedSelect.addEventListener("change", applySpeed);
 sampleSelect.addEventListener("change", () => void choose(SAMPLES[sampleSelect.value]));
-readButton.addEventListener("click", () => void choose({ source: yourText.value, format: formatSelect.value as SourceFormat }));
+readButton.addEventListener("click", () => {
+  if (!yourText.value.trim()) {
+    showError("Type or paste some text to read first.");
+    return;
+  }
+  sampleSelect.selectedIndex = -1; // so picking any sample afterwards reads it, even the one shown before
+  void choose({ source: yourText.value, format: formatSelect.value as SourceFormat });
+});
 voiceSelect.addEventListener("change", () => {
   if (chosen) void open(chosen, voiceSelect.value, true);
 });
@@ -1555,7 +1927,7 @@ cd ../../..
 
 Expected:
 - `no pre-generated loading left`.
-- Core `265`, experiment `2`, and the typecheck exits 0.
+- Core `270`, experiment `2`, and the typecheck exits 0.
 - The build prints at most a `[PLUGIN_TIMINGS]` notice, and then three `bundled:` lines: the sample text, the client's message and `prepareSpeech`'s message.
 
 - [ ] **Step 5: Commit**
@@ -1604,7 +1976,7 @@ Either one plugs in behind `SpeechEngine` without changing Core, the Reader or t
 
 In `experiments/day3-timing/FINDINGS.md`:
 
-Replace:
+Edit 1 of 2. Replace:
 
 ```markdown
 ## 8. Changes to TECHNICAL_DECISION.md
@@ -1618,6 +1990,8 @@ with:
 Spec: `docs/superpowers/specs/2026-10-15-speech-engine-design.md`.
 
 **How it works:** the page no longer needs pre-generated audio. Samples and pasted text (Text or Markdown) go through Core's `prepareSpeech` to the local engine (`cd adapters/speech/kokoro && uv run server.py`), and Vite forwards `/api` to it. Results are cached on disk, so a repeat is instant.
+
+The page calls `reader.unload()` before generating speech for a new text and after any failure, so old audio can never play behind an error or while new speech is generated.
 
 **Results:**
 - **Timings match the reference exactly.** All 7 samples with `af_heart`, and `long` with each of the other 5 voices: every word's text, start and end equals the pre-generated `out/` JSON (12 of 12, zero difference).
@@ -1633,9 +2007,23 @@ Spec: `docs/superpowers/specs/2026-10-15-speech-engine-design.md`.
 - The engine process dies if espeak hits a fatal error.
 - The cache has no size limit.
 - A superseded request can't be cancelled: a long synthesis keeps the engine busy even after the page has moved on.
+- Requests queue: the engine synthesizes one at a time, so choosing a long text and then a short one makes the short one wait (the long one is cached for later).
+- The page has no request timeout: a hung engine leaves "Generating speech…" up until another choice.
 - Building the timeline grows faster than linearly on very large texts (about 15 s for 200,000 words). That's small next to synthesis time today, but worth fixing before chunked synthesis.
 
 ## 8. Changes to TECHNICAL_DECISION.md
+```
+
+Edit 2 of 2. Replace:
+
+```markdown
+Play, Space and ←/→ then still play that hidden sample, and the page's error stays on screen.
+```
+
+with:
+
+```markdown
+Play, Space and ←/→ then still play that hidden sample, and the page's error stays on screen. **Closed (2026-10-16):** the page now calls `reader.unload()` before each new text and after any failure (§7f).
 ```
 
 Then append to the end of the file:
