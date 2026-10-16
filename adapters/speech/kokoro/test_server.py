@@ -2,12 +2,16 @@
 
 import http.client
 import json
+import logging
 import socket
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import kokoro_engine
 import server
@@ -266,8 +270,14 @@ class ServerTest(unittest.TestCase):
             self.speak({"text": "Hi.", "voice": "zz_nobody"})
         lines = "\n".join(logs.output)
         self.assertRegex(lines, r"speech af_heart · 9 chars · miss · [\d.]+s · 2 words")
-        self.assertRegex(lines, r"speech af_heart · 9 chars · hit · \d+ ms")
+        self.assertRegex(lines, r"speech af_heart · 9 chars · hit · \d+ ms · 2 words")
         self.assertIn("WARNING:voisynk.server:speech request failed: 400 Unknown voice 'zz_nobody'", lines)
+
+    def test_logs_a_failed_synthesis_as_an_error(self) -> None:
+        self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro gave no word timings.")))
+        with self.assertLogs("voisynk.server", level="ERROR") as logs:
+            self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertIn("ERROR:voisynk.server:speech request failed: 500 Kokoro gave no word timings.", logs.output)
 
     def test_logs_plain_request_lines_only_at_debug(self) -> None:
         self.start()
@@ -302,12 +312,33 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.speak({"text": "Hi.", "voice": "af_heart"})[0], 200)
 
 
+def fake_torch(mps: bool, cuda: bool) -> SimpleNamespace:
+    return SimpleNamespace(
+        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: mps)),
+        cuda=SimpleNamespace(is_available=lambda: cuda),
+    )
+
+
 class DeviceTest(unittest.TestCase):
     def test_uses_the_requested_device(self) -> None:
         self.assertEqual(kokoro_engine.pick_device("cpu"), "cpu")
 
-    def test_picks_an_available_device_by_itself(self) -> None:
+    def test_prefers_the_apple_gpu_then_nvidia_then_the_cpu(self) -> None:
+        for mps, cuda, expected in [(True, True, "mps"), (False, True, "cuda"), (False, False, "cpu")]:
+            with mock.patch.dict(sys.modules, {"torch": fake_torch(mps, cuda)}):
+                self.assertEqual(kokoro_engine.pick_device(), expected)
+
+    def test_picks_an_available_device_on_this_machine(self) -> None:
         self.assertIn(kokoro_engine.pick_device(), kokoro_engine.DEVICES)
+
+
+class QuietPhonemizerTest(unittest.TestCase):
+    def test_phonemizer_warnings_stay_out_of_the_engine_log(self) -> None:
+        from phonemizer.logger import get_logger
+
+        get_logger()  # what the phonemizer does when Kokoro sets it up; it resets the logger's level
+        with self.assertNoLogs(level="WARNING"):
+            logging.getLogger("phonemizer").warning("words count mismatch on 100.0%% of the lines (1/1)")
 
 
 if __name__ == "__main__":

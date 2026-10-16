@@ -130,12 +130,12 @@ class SpeechService:
         key = self.key(text, voice)
         cached = self._cached(key)
         if cached is not None:
-            log.info("%s · hit · %.0f ms", label, (time.perf_counter() - started) * 1000)
+            log.info("%s · hit · %.0f ms · %d words", label, (time.perf_counter() - started) * 1000, len(cached["words"]))
             return cached
         with self.lock:
             cached = self._cached(key)  # another request may have made it while we waited
             if cached is not None:
-                log.info("%s · hit after waiting · %.1fs", label, time.perf_counter() - started)
+                log.info("%s · hit after waiting · %.1fs · %d words", label, time.perf_counter() - started, len(cached["words"]))
                 return cached
             tmp_wav = self._temp(f".{key}.", ".wav.tmp")
             try:
@@ -367,14 +367,14 @@ def main() -> None:
     logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
 
     cache_dir = args.cache_dir or default_cache_dir()
-    device = kokoro_engine.pick_device(None if args.device == "auto" else args.device)
-    kokoro_engine.configure(device)
+    # Picked when the model loads (which logs it), so the port opens without waiting for torch.
+    kokoro_engine.configure(None if args.device == "auto" else args.device)
     voices = read_voices(HERE / "voices.txt")
     service = SpeechService(cache_dir, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle)
     port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
-    log.info("engine on http://127.0.0.1:%d · device %s · cache %s", port, device, cache_dir)
+    log.info("engine on http://127.0.0.1:%d · device %s · cache %s", port, args.device, cache_dir)
     if not args.no_warm_up:
         threading.Thread(target=service.warm_up, args=(lambda: kokoro_engine.warm_up(voices),), daemon=True).start()
     # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.

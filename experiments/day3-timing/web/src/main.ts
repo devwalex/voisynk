@@ -187,7 +187,8 @@ async function open(choice: Choice, voice: string, keepPlace: boolean): Promise<
     opened = choice;
     showStatus("Loading audio…");
     await (sameText ? reader.replace(timeline, source) : reader.load(timeline, source));
-    if (id === requestId) showStatus(null);
+    if (id !== requestId) return; // a newer choice took over while the audio loaded
+    showStatus(null);
     console.log(`speech ready in ${seconds(ready - started)} · audio loaded in ${seconds(performance.now() - ready)} (${voice})`);
   } catch (err) {
     if (id === requestId) fail(message(err));

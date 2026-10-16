@@ -18,7 +18,8 @@ os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 log = logging.getLogger("voisynk.engine")
 # The phonemizer warns about every code block ("words count mismatch"); harmless, and it drowns the useful lines.
-logging.getLogger("phonemizer").setLevel(logging.ERROR)
+# It sets its own logger up as quiet but lets records pass on to ours; stop that. (It resets the level, not this.)
+logging.getLogger("phonemizer").propagate = False
 
 SAMPLE_RATE = 24_000
 REPO_ID = "hexgrad/Kokoro-82M"
@@ -53,8 +54,8 @@ def pick_device(requested: str | None = None) -> str:
 _device: str | None = None
 
 
-def configure(device: str) -> None:
-    """Choose the device the model will run on. Call before the first synthesis."""
+def configure(device: str | None) -> None:
+    """Choose the device the model will run on (None: the fastest available). Call before the first synthesis."""
     global _device
     _device = device
 
@@ -101,7 +102,7 @@ def _pipeline_for(voice: str):
     lang = voice[0]
     if lang not in _pipelines:
         if _model is None:
-            _device = _device or pick_device()
+            _device = pick_device(_device)
             started = time.perf_counter()
             _model = KModel(repo_id=REPO_ID).to(_device).eval()
             log.info("model loaded on %s in %.1fs", _device, time.perf_counter() - started)
