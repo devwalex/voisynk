@@ -595,18 +595,64 @@ describe("unload", () => {
     expect(reader.getState()).toMatchObject(EMPTY);
   });
 
-  it("drops a pending replace's place", async () => {
+  it("drops a pending replace's place, and the replace neither seeks nor plays", async () => {
     const { audio, reader } = await loadedReader();
-    reader.seekToWord(2);
+    reader.play();
+    audio.advance(2.1); // word 2, playing
     const replacing = reader.replace(STORY, "b.wav");
     reader.unload();
+    const after = audio.calls.length;
     audio.resolveLoad("b.wav");
     await replacing;
+    expect(reader.getState()).toMatchObject(EMPTY);
+    expect(audio.calls.slice(after)).toEqual([]);
     // A replace now has no place to keep: nothing is loaded, so it acts like load.
     const next = reader.replace(STORY, "c.wav");
     audio.resolveLoad("c.wav");
     await next;
     expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: -1 });
+  });
+
+  it("ignores an audio error that arrives afterwards", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.play();
+    reader.unload();
+    audio.emit({ type: "error", message: "Could not play audio: old.wav" });
+    expect(reader.getState()).toEqual({ ...EMPTY, speed: 1 });
+  });
+
+  it("ignores a play failure or load failure that arrives afterwards", async () => {
+    const { audio, reader } = await loadedReader();
+    audio.failNextPlay = new Error("NotAllowedError: autoplay blocked");
+    reader.play();
+    const loading = reader.load(STORY, "b.wav");
+    reader.unload();
+    audio.rejectLoad("b.wav", "Could not load audio: b.wav");
+    await loading;
+    await flush();
+    expect(reader.getState()).toEqual({ ...EMPTY, speed: 1 });
+  });
+
+  it("clears a failed load's error without touching the audio", async () => {
+    const audio = createFakeAudio();
+    const reader = createReader(audio);
+    const loading = reader.load(STORY, "a.wav");
+    audio.rejectLoad("a.wav", "Could not load audio: a.wav");
+    await loading;
+    reader.unload();
+    expect(reader.getState()).toEqual({ ...EMPTY, speed: 1 });
+    expect(audio.calls).toEqual(["load a.wav"]);
+  });
+
+  it("stops a load from reaching the audio when called during its loading notification", async () => {
+    const audio = createFakeAudio();
+    const reader = createReader(audio);
+    reader.subscribe((state) => {
+      if (state.status === "loading") reader.unload();
+    });
+    await reader.load(STORY, "a.wav");
+    expect(reader.getState().status).toBe("empty");
+    expect(audio.calls).not.toContain("load a.wav");
   });
 
   it("doesn't touch the audio when already empty", () => {
