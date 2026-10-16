@@ -8,7 +8,8 @@
 - Core stays platform-free: `prepareSpeech` composes `toSpeakable`, then `engine.synthesize`, then `buildTimeline`, and only calls an interface.
 - The engine (`adapters/speech/kokoro/`) is a standard-library `ThreadingHTTPServer` with three parts:
   - a `SpeechService`: validation, a sha256-keyed disk cache, and synthesis one at a time
-  - a lazily loaded Kokoro pipeline
+  - a Kokoro pipeline on the fastest device (Apple GPU, NVIDIA GPU or CPU), warmed up in the background at start
+  - logging of every step with its timing
   - an optional idle exit
 - The page talks to it through a fetch-based `SpeechEngine` (`/api`, proxied by Vite).
 
@@ -45,6 +46,8 @@
 | `experiments/day3-timing/web/index.html`, `src/main.ts` | 5 | A "Your text" box; samples and your text go through `prepareSpeech` |
 | `experiments/day3-timing/web/src/types.ts` | 5 | Deleted. Its `SpeechResult` was only used for the pre-generated JSON. |
 | `TECHNICAL_DECISION.md`, `FINDINGS.md`, `README.md` | 6 | The decision note (§20), findings §7f, and how to run the engine |
+| `adapters/speech/kokoro/{kokoro_engine,server,test_server}.py`, `web/src/main.ts` | 7 | The device choice, the warm-up, logging, and the page's console timing line |
+| `TECHNICAL_DECISION.md`, `FINDINGS.md`, `README.md` | 8 | GPU speed, warm-up and logging |
 
 ---
 
@@ -66,7 +69,7 @@ npm run typecheck
 
 Expected: tests report `Tests  250 passed (250)` for Core and `Tests  2 passed (2)` for the experiment. The typecheck exits 0.
 
-- [ ] **Step 2: Copy the reference output, which Task 7 uses**
+- [ ] **Step 2: Copy the reference output, which Task 9 uses**
 
 ```bash
 cp -R ../day3-timing-experiment/experiments/day3-timing/out experiments/day3-timing/out
@@ -1498,7 +1501,7 @@ Before committing, check `git status --short`. It must list exactly these 7 file
 - Modify: `experiments/day3-timing/web/vite.config.ts` (whole file shown)
 - Create: `experiments/day3-timing/web/src/httpEngine.ts`
 
-It's `fetch` code, so there's no unit test. It's covered by the typecheck now, and by Task 7's checks.
+It's `fetch` code, so there's no unit test. It's covered by the typecheck now, and by Task 9's checks.
 
 - [ ] **Step 1: Proxy `/api` to the engine**
 
@@ -2111,7 +2114,995 @@ git commit -m "docs: speech engine decision, findings and README"
 
 ---
 
-### Task 7: Verify with the real engine, and listen
+### Task 7: Run on the GPU, warm up at start, and log timings
+
+Added after listening: on the CPU a long pasted text took about 20 s before playback. The engine now runs Kokoro on the fastest device (Apple GPU, then NVIDIA, then CPU), warms up at start, and logs every step with its timing. Machines without a GPU keep CPU speed; fast first audio, designed CPU-first, is the next sub-project.
+
+**Files:**
+- Modify: `adapters/speech/kokoro/test_server.py`, `adapters/speech/kokoro/kokoro_engine.py`, `adapters/speech/kokoro/server.py`, `experiments/day3-timing/web/src/main.ts`
+
+- [ ] **Step 1: Write the failing tests**
+
+In `adapters/speech/kokoro/test_server.py`:
+
+Edit 1 of 4. Replace:
+
+```python
+import http.client
+import json
+import socket
+import tempfile
+```
+
+with:
+
+```python
+import http.client
+import json
+import logging
+import socket
+import tempfile
+```
+
+Edit 2 of 4. Replace:
+
+```python
+import unittest
+from pathlib import Path
+
+import kokoro_engine
+import server
+
+VOICES = ["af_heart", "bf_emma"]
+```
+
+with:
+
+```python
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import kokoro_engine
+import server
+
+logging.getLogger("voisynk").addHandler(logging.NullHandler())  # keep log lines out of the test output
+
+VOICES = ["af_heart", "bf_emma"]
+```
+
+Edit 3 of 4. Replace:
+
+```python
+        self.assertEqual(len(self.synth.calls), 2)
+
+    def test_synthesizes_identical_concurrent_requests_once(self) -> None:
+        gate = threading.Event()
+```
+
+with:
+
+```python
+        self.assertEqual(len(self.synth.calls), 2)
+
+    def test_rebuilds_a_cache_entry_without_words(self) -> None:
+        self.start()
+        _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
+        key = first["audio"].split("/")[-1].removesuffix(".wav")
+        (self.cache_dir / f"{key}.json").write_text('{"text": "Hi."}')
+        status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual((status, again), (200, first))
+        self.assertEqual(len(self.synth.calls), 2)
+
+    def test_synthesizes_identical_concurrent_requests_once(self) -> None:
+        gate = threading.Event()
+```
+
+Edit 4 of 4. Replace:
+
+```python
+        stalled.close()
+
+
+if __name__ == "__main__":
+```
+
+with:
+
+```python
+        stalled.close()
+
+    def test_logs_each_speech_request_with_its_timing(self) -> None:
+        self.start()
+        with self.assertLogs("voisynk.server", level="INFO") as logs:
+            self.speak({"text": "Hi there.", "voice": "af_heart"})
+            self.speak({"text": "Hi there.", "voice": "af_heart"})
+            self.speak({"text": "Hi.", "voice": "zz_nobody"})
+        lines = "\n".join(logs.output)
+        self.assertRegex(lines, r"speech af_heart · 9 chars · miss · [\d.]+s · 2 words")
+        self.assertRegex(lines, r"speech af_heart · 9 chars · hit · \d+ ms · 2 words")
+        self.assertIn("WARNING:voisynk.server:speech request failed: 400 Unknown voice 'zz_nobody'", lines)
+
+    def test_logs_a_failed_synthesis_as_an_error(self) -> None:
+        self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro gave no word timings.")))
+        with self.assertLogs("voisynk.server", level="ERROR") as logs:
+            self.speak({"text": "Hi.", "voice": "af_heart"})
+        [line] = logs.output
+        self.assertTrue(line.startswith("ERROR:voisynk.server:speech request failed: 500 Kokoro gave no word timings."))
+        self.assertIn("Traceback", line)  # a 500 is a bug or a Kokoro failure: keep its cause
+
+    def test_logs_plain_request_lines_only_at_debug(self) -> None:
+        self.start()
+        with self.assertLogs("voisynk.server", level="DEBUG") as logs:
+            self.request("GET", "/api/voices")
+        self.assertTrue(any(line.startswith("DEBUG:") and "GET /api/voices" in line for line in logs.output))
+        with self.assertNoLogs("voisynk.server", level="INFO"):
+            self.request("GET", "/api/voices")
+
+    def test_warm_up_holds_the_synthesis_lock(self) -> None:
+        gate = threading.Event()
+        self.start()
+        entered = threading.Event()
+        warming = threading.Thread(target=self.server.warm_up, args=(lambda: (entered.set(), gate.wait(5)),))
+        warming.start()
+        self.assertTrue(entered.wait(5))
+        speaking = threading.Thread(target=lambda: self.speak({"text": "Hi.", "voice": "af_heart"}))
+        speaking.start()
+        time.sleep(0.3)
+        self.assertEqual(self.synth.calls, [])  # the request waits for the warm-up
+        gate.set()
+        speaking.join(timeout=5)
+        warming.join(timeout=5)
+        self.assertEqual(len(self.synth.calls), 1)
+
+    def test_a_failed_warm_up_is_logged_and_harmless(self) -> None:
+        self.start()
+
+        def broken() -> None:
+            raise RuntimeError("no GPU after all")
+
+        with self.assertLogs("voisynk.server", level="WARNING") as logs:
+            self.server.warm_up(broken)
+        self.assertIn("warm-up failed: no GPU after all", logs.output[0])
+        self.assertEqual(self.speak({"text": "Hi.", "voice": "af_heart"})[0], 200)
+
+    def test_idle_exit_waits_for_the_warm_up(self) -> None:
+        gate = threading.Event()
+        self.start(idle=0.3)
+        warming = threading.Thread(target=self.server.warm_up, args=(lambda: gate.wait(5),))
+        warming.start()
+        time.sleep(0.8)
+        self.assertTrue(self.thread.is_alive())
+        gate.set()
+        warming.join(timeout=5)
+        self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
+
+
+
+class WarmUpTest(unittest.TestCase):
+    def test_speaks_once_with_the_first_voice_of_each_language(self) -> None:
+        with mock.patch.object(kokoro_engine, "synthesize") as synthesize:
+            kokoro_engine.warm_up(["af_heart", "am_adam", "bf_emma", "bm_george"])
+        self.assertEqual([call.args[1] for call in synthesize.call_args_list], ["af_heart", "bf_emma"])
+
+
+class DeviceTest(unittest.TestCase):
+    def gpus(self, mps: bool, cuda: bool):
+        return mock.patch("torch.backends.mps.is_available", return_value=mps), mock.patch(
+            "torch.cuda.is_available", return_value=cuda
+        )
+
+    def test_uses_the_requested_device(self) -> None:
+        self.assertEqual(kokoro_engine.pick_device("cpu"), "cpu")
+
+    def test_prefers_the_apple_gpu_then_nvidia_then_the_cpu(self) -> None:
+        for mps, cuda, expected in [(True, True, "mps"), (False, True, "cuda"), (False, False, "cpu")]:
+            patch_mps, patch_cuda = self.gpus(mps, cuda)
+            with patch_mps, patch_cuda:
+                self.assertEqual(kokoro_engine.pick_device(), expected)
+
+    def test_refuses_a_requested_device_that_is_not_there(self) -> None:
+        patch_mps, patch_cuda = self.gpus(False, False)
+        with patch_mps, patch_cuda, self.assertRaisesRegex(ValueError, "device 'cuda' isn't available"):
+            kokoro_engine.pick_device("cuda")
+
+    def test_picks_an_available_device_on_this_machine(self) -> None:
+        self.assertIn(kokoro_engine.pick_device(), kokoro_engine.DEVICES)
+
+
+class QuietPhonemizerTest(unittest.TestCase):
+    def test_phonemizer_warnings_stay_out_of_the_engine_log(self) -> None:
+        from phonemizer.logger import get_logger
+
+        get_logger()  # what the phonemizer does when Kokoro sets it up; it resets the logger's level
+        with self.assertNoLogs(level="WARNING"):
+            logging.getLogger("phonemizer").warning("words count mismatch on 100.0%% of the lines (1/1)")
+
+
+if __name__ == "__main__":
+```
+
+- [ ] **Step 2: Run them and watch them fail**
+
+```bash
+cd adapters/speech/kokoro
+uv run python -m unittest 2>&1 | tail -1
+```
+
+Expected: `FAILED (failures=5, errors=8)` out of 32. The 13 new tests fail (no `pick_device`, `warm_up` or logging yet); the 19 earlier tests still pass.
+
+- [ ] **Step 3: Device, warm-up and timing logs in the engine**
+
+In `adapters/speech/kokoro/kokoro_engine.py`:
+
+Edit 1 of 7. Replace:
+
+```python
+"""Kokoro speech with native word timings: the engine behind server.py.
+
+Heavy imports (torch, Kokoro, espeak) happen on the first synthesis, so the server starts fast
+and a cache hit never loads the model.
+"""
+
+import atexit
+import shutil
+import tempfile
+from importlib.metadata import version
+from pathlib import Path
+
+SAMPLE_RATE = 24_000
+```
+
+with:
+
+```python
+"""Kokoro speech with native word timings: the engine behind server.py.
+
+Heavy imports (Kokoro, espeak) happen on the first synthesis or warm-up, so a cache hit never
+needs the model.
+"""
+
+import atexit
+import logging
+import os
+import shutil
+import tempfile
+import time
+from importlib.metadata import version
+from pathlib import Path
+
+# Let operations the Apple GPU (MPS) lacks run on the CPU instead of failing. Must be set before torch loads.
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
+log = logging.getLogger("voisynk.engine")
+# The phonemizer warns about every code block ("words count mismatch"); harmless, and it drowns the useful lines.
+# It sets its own logger up as quiet but lets records pass on to ours; stop that. (It resets the level, not this.)
+logging.getLogger("phonemizer").propagate = False
+
+SAMPLE_RATE = 24_000
+```
+
+Edit 2 of 7. Replace:
+
+```python
+class SynthesisError(Exception):
+    """Kokoro could not produce audio with word timings for a request."""
+```
+
+with:
+
+```python
+DEVICES = ("cpu", "mps", "cuda")
+
+
+class SynthesisError(Exception):
+    """Kokoro could not produce audio with word timings for a request."""
+
+
+def pick_device(requested: str | None = None) -> str:
+    """`requested` if given, else the fastest available: Apple GPU (mps), then NVIDIA (cuda), then cpu.
+
+    On this project's Mac the Apple GPU runs Kokoro about 2.7x faster than the CPU, with identical timings.
+    Raises ValueError when `requested` isn't available on this machine.
+    """
+    import torch
+
+    available = {"mps": torch.backends.mps.is_available(), "cuda": torch.cuda.is_available(), "cpu": True}
+    if requested:
+        if not available[requested]:
+            raise ValueError(f"device {requested!r} isn't available on this machine")
+        return requested
+    return next(device for device, ok in available.items() if ok)
+
+
+_device: str | None = None
+
+
+def configure(device: str | None) -> None:
+    """Choose the device the model will run on (None: the fastest available). Call before the first synthesis."""
+    global _device
+    _device = device
+```
+
+Edit 3 of 7. Replace:
+
+```python
+    Not thread-safe on its own: the server only calls synthesize() under its synthesis lock.
+    """
+    global _espeak_fixed, _model
+    # Import Kokoro before the espeak fix: importing it (via misaki) resets the espeak data path.
+    import torch
+    from kokoro import KModel, KPipeline
+```
+
+with:
+
+```python
+    Not thread-safe on its own: the server only calls synthesize() under its synthesis lock.
+    """
+    global _espeak_fixed, _model, _device
+    started = time.perf_counter()
+    # Import Kokoro before the espeak fix: importing it (via misaki) resets the espeak data path.
+    from kokoro import KModel, KPipeline
+```
+
+Edit 4 of 7. Replace:
+
+```python
+    if lang not in _pipelines:
+        if _model is None:
+            device = "cuda" if torch.cuda.is_available() else "cpu"  # what KPipeline would choose itself
+            _model = KModel(repo_id=REPO_ID).to(device).eval()
+        _pipelines[lang] = KPipeline(lang_code=lang, repo_id=REPO_ID, model=_model)
+    return _pipelines[lang]
+```
+
+with:
+
+```python
+    if lang not in _pipelines:
+        if _model is None:
+            _device = pick_device(_device)
+            _model = KModel(repo_id=REPO_ID).to(_device).eval()
+            log.info("model loaded on %s in %.1fs (imports included)", _device, time.perf_counter() - started)
+            started = time.perf_counter()
+        _pipelines[lang] = KPipeline(lang_code=lang, repo_id=REPO_ID, model=_model)
+        log.info("pronunciation for language %r ready in %.1fs", lang, time.perf_counter() - started)
+    return _pipelines[lang]
+```
+
+Edit 5 of 7. Replace:
+
+```python
+    words: list[dict] = []
+    offset = 0.0
+    try:
+        pipeline = _pipeline_for(voice)
+        with sf.SoundFile(wav_path, "w", samplerate=SAMPLE_RATE, channels=1, format="WAV", subtype="PCM_16") as wav:
+            for result in pipeline(text, voice=voice):
+```
+
+with:
+
+```python
+    words: list[dict] = []
+    offset = 0.0
+    first_chunk: float | None = None
+    try:
+        pipeline = _pipeline_for(voice)
+        started = time.perf_counter()
+        with sf.SoundFile(wav_path, "w", samplerate=SAMPLE_RATE, channels=1, format="WAV", subtype="PCM_16") as wav:
+            for result in pipeline(text, voice=voice):
+```
+
+Edit 6 of 7. Replace:
+
+```python
+                wav.write(audio)
+                offset += len(audio) / SAMPLE_RATE
+    except Exception as err:  # Kokoro raises when a voice can't be loaded or synthesis fails
+        raise SynthesisError(f"Kokoro could not synthesize with voice {voice}: {err}") from err
+```
+
+with:
+
+```python
+                wav.write(audio)
+                offset += len(audio) / SAMPLE_RATE
+                if first_chunk is None:
+                    first_chunk = time.perf_counter() - started
+    except Exception as err:  # Kokoro raises when a voice can't be loaded or synthesis fails
+        raise SynthesisError(f"Kokoro could not synthesize with voice {voice}: {err}") from err
+```
+
+Edit 7 of 7. Replace:
+
+```python
+    if not words:
+        raise SynthesisError(f"Kokoro produced audio but no word timestamps for voice {voice}.")
+    return words
+```
+
+with:
+
+```python
+    if not words:
+        raise SynthesisError(f"Kokoro produced audio but no word timestamps for voice {voice}.")
+    took = time.perf_counter() - started
+    log.info(
+        "synthesized %.1fs of audio in %.1fs (%.1fx faster than real time) · first chunk %.1fs · %s",
+        offset, took, offset / took, first_chunk or 0.0, _device,
+    )
+    return words
+
+
+def warm_up(voices: list[str]) -> None:
+    """Load the model and speak one short sentence per language, so first requests needn't wait for either.
+
+    On the Apple GPU the very first run is several times slower (it compiles its kernels), and each
+    language's pronunciation setup loads on its first use; this pays both early.
+    """
+    started = time.perf_counter()
+    first_per_language: dict[str, str] = {}
+    for voice in voices:
+        first_per_language.setdefault(voice[0], voice)
+    with tempfile.TemporaryDirectory() as tmp:
+        for voice in first_per_language.values():
+            synthesize("Getting ready to read.", voice, Path(tmp) / f"{voice}.wav")
+    log.info("warm-up done in %.1fs", time.perf_counter() - started)
+```
+
+- [ ] **Step 4: Logging, flags and the warm-up thread in the server**
+
+In `adapters/speech/kokoro/server.py`:
+
+Edit 1 of 12. Replace:
+
+```python
+Usage (from adapters/speech/kokoro):
+    uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]
+
+Endpoints (127.0.0.1 only):
+```
+
+with:
+
+```python
+Usage (from adapters/speech/kokoro):
+    uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]
+                     [--device auto|cpu|mps|cuda] [--no-warm-up] [--log-level debug|info|warning]
+
+Endpoints (127.0.0.1 only):
+```
+
+Edit 2 of 12. Replace:
+
+```python
+import hashlib
+import json
+import os
+import re
+```
+
+with:
+
+```python
+import hashlib
+import json
+import logging
+import os
+import re
+```
+
+Edit 3 of 12. Replace:
+
+```python
+Synthesize = Callable[[str, str, Path], list[dict]]
+```
+
+with:
+
+```python
+Synthesize = Callable[[str, str, Path], list[dict]]
+
+log = logging.getLogger("voisynk.server")
+```
+
+Edit 4 of 12. Replace:
+
+```python
+            raise RequestError(400, f"Unknown voice {voice!r}. Available: {', '.join(self.voices)}.")
+
+        key = self.key(text, voice)
+        cached = self._cached(key)
+        if cached is not None:
+            return cached
+        with self.lock:
+            cached = self._cached(key)  # another request may have made it while we waited
+            if cached is not None:
+                return cached
+            tmp_wav = self._temp(f".{key}.", ".wav.tmp")
+```
+
+with:
+
+```python
+            raise RequestError(400, f"Unknown voice {voice!r}. Available: {', '.join(self.voices)}.")
+
+        started = time.perf_counter()
+        label = f"speech {voice} · {len(text):,} chars"
+        key = self.key(text, voice)
+        cached = self._cached(key)
+        if cached is not None:
+            log.info("%s · hit · %.0f ms · %d words", label, (time.perf_counter() - started) * 1000, len(cached["words"]))
+            return cached
+        with self.lock:
+            cached = self._cached(key)  # another request may have made it while we waited
+            if cached is not None:
+                log.info("%s · hit after waiting · %.1fs · %d words", label, time.perf_counter() - started, len(cached["words"]))
+                return cached
+            tmp_wav = self._temp(f".{key}.", ".wav.tmp")
+```
+
+Edit 5 of 12. Replace:
+
+```python
+            # The JSON goes last: an entry counts as cached only once both files exist.
+            self._write_atomically(self.cache_dir / f"{key}.json", json.dumps(result).encode())
+            return result
+
+    def _temp(self, prefix: str, suffix: str) -> Path:
+```
+
+with:
+
+```python
+            # The JSON goes last: an entry counts as cached only once both files exist.
+            self._write_atomically(self.cache_dir / f"{key}.json", json.dumps(result).encode())
+            log.info("%s · miss · %.1fs · %d words", label, time.perf_counter() - started, len(words))
+            return result
+
+    def warm_up(self, warm: Callable[[], None]) -> None:
+        """Run `warm` (e.g. load the model) under the synthesis lock, so requests wait for it instead of racing it."""
+        with self.lock:
+            try:
+                warm()
+            except Exception as err:  # a failed warm-up only costs speed: the first request loads the model instead
+                log.warning("warm-up failed: %s", err, exc_info=True)
+
+    def _temp(self, prefix: str, suffix: str) -> Path:
+```
+
+Edit 6 of 12. Replace:
+
+```python
+            return None
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def audio_file(self, path: str) -> Path | None:
+```
+
+with:
+
+```python
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) and isinstance(data.get("words"), list) else None
+
+    def audio_file(self, path: str) -> Path | None:
+```
+
+Edit 7 of 12. Replace:
+
+```python
+class Handler(BaseHTTPRequestHandler):
+    server: "EngineServer"
+
+    def setup(self) -> None:
+```
+
+with:
+
+```python
+class Handler(BaseHTTPRequestHandler):
+    server: "EngineServer"
+
+    def log_message(self, format: str, *args: object) -> None:
+        # Every request line (voices, audio ranges, …) at debug; the useful summaries are logged at info.
+        log.debug("%s %s", self.address_string(), format % args)
+
+    def log_error(self, format: str, *args: object) -> None:
+        # Malformed requests and the like: worth seeing at the default level.
+        log.warning("%s %s", self.address_string(), format % args)
+
+    def setup(self) -> None:
+```
+
+Edit 8 of 12. Replace:
+
+```python
+                self.send_json(200, self.server.service.speak(body))
+            except RequestError as err:
+                self.send_json(err.status, {"error": str(err)})
+            except TimeoutError:  # the client stalled mid-request: drop it quietly
+```
+
+with:
+
+```python
+                self.send_json(200, self.server.service.speak(body))
+            except RequestError as err:
+                (log.error if err.status >= 500 else log.warning)(
+                    "speech request failed: %s %s", err.status, err, exc_info=err.status >= 500
+                )
+                self.send_json(err.status, {"error": str(err)})
+            except TimeoutError:  # the client stalled mid-request: drop it quietly
+```
+
+Edit 9 of 12. Replace:
+
+```python
+                self.close_connection = True
+            except Exception as err:  # never leave the client without an answer
+                self.send_json(500, {"error": f"Speech engine error: {err}"})
+```
+
+with:
+
+```python
+                self.close_connection = True
+            except Exception as err:  # never leave the client without an answer
+                log.exception("speech request failed")
+                self.send_json(500, {"error": f"Speech engine error: {err}"})
+```
+
+Edit 10 of 12. Replace:
+
+```python
+        return _Busy(self)
+
+    def _exit_when_idle(self, limit: float) -> None:
+        # A request still sending its headers isn't counted yet; if one lands in that instant it is cut off,
+```
+
+with:
+
+```python
+        return _Busy(self)
+
+    def warm_up(self, warm: Callable[[], None]) -> None:
+        """The service's warm-up, counted as activity: idle exit waits for it, and its clock starts after it."""
+        with self.busy():
+            self.service.warm_up(warm)
+
+    def _exit_when_idle(self, limit: float) -> None:
+        # A request still sending its headers isn't counted yet; if one lands in that instant it is cut off,
+```
+
+Edit 11 of 12. Replace:
+
+```python
+                idle = self._active == 0 and time.monotonic() - self._last_activity >= limit
+            if idle:
+                print(f"Idle for {limit:g}s; exiting.", file=sys.stderr, flush=True)
+                self.shutdown()
+                return
+```
+
+with:
+
+```python
+                idle = self._active == 0 and time.monotonic() - self._last_activity >= limit
+            if idle:
+                log.info("idle for %gs; exiting", limit)
+                self.shutdown()
+                return
+```
+
+Edit 12 of 12. Replace:
+
+```python
+    parser.add_argument("--idle-exit", type=positive_minutes, metavar="MINUTES", help="exit after this many idle minutes")
+    parser.add_argument("--cache-dir", type=Path, default=None)
+    args = parser.parse_args()
+
+    cache_dir = args.cache_dir or default_cache_dir()
+    service = SpeechService(cache_dir, read_voices(HERE / "voices.txt"), kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
+    idle = args.idle_exit * 60 if args.idle_exit else None
+    server = EngineServer(("127.0.0.1", args.port), service, idle)
+    port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
+    print(f"Voisynk speech engine on http://127.0.0.1:{port} (cache: {cache_dir})", flush=True)
+    # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+```
+
+with:
+
+```python
+    parser.add_argument("--idle-exit", type=positive_minutes, metavar="MINUTES", help="exit after this many idle minutes")
+    parser.add_argument("--cache-dir", type=Path, default=None)
+    parser.add_argument("--device", choices=("auto", *kokoro_engine.DEVICES), default="auto",
+                        help="where the model runs (default: the Apple GPU or an NVIDIA GPU if there is one, else the CPU)")
+    parser.add_argument("--no-warm-up", action="store_true", help="load the model on the first request instead of at start")
+    parser.add_argument("--log-level", choices=("debug", "info", "warning"), default="info")
+    args = parser.parse_args()
+    logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
+    # torch and Kokoro warn about internals on every start (dropout, weight_norm, …): harmless, so only at debug.
+    logging.captureWarnings(True)
+    if args.log_level != "debug":
+        logging.getLogger("py.warnings").setLevel(logging.ERROR)
+    if args.device != "auto":
+        try:
+            kokoro_engine.pick_device(args.device)
+        except ValueError as err:
+            parser.error(str(err))
+
+    cache_dir = args.cache_dir or default_cache_dir()
+    # Picked when the model loads (which logs it), so the port opens without waiting for torch.
+    kokoro_engine.configure(None if args.device == "auto" else args.device)
+    voices = read_voices(HERE / "voices.txt")
+    service = SpeechService(cache_dir, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
+    idle = args.idle_exit * 60 if args.idle_exit else None
+    server = EngineServer(("127.0.0.1", args.port), service, idle)
+    port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
+    log.info("engine on http://127.0.0.1:%d · device %s · cache %s", port, args.device, cache_dir)
+    if not args.no_warm_up:
+        threading.Thread(target=server.warm_up, args=(lambda: kokoro_engine.warm_up(voices),), daemon=True).start()
+    # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+```
+
+- [ ] **Step 5: Run the tests**
+
+```bash
+uv run python -m unittest 2>&1 | tail -1
+uv run server.py --device cuda 2>&1 | tail -1   # on a machine without an NVIDIA GPU
+cd ../../..
+```
+
+Expected: `OK` (32 tests), then `server.py: error: device 'cuda' isn't available on this machine`.
+
+- [ ] **Step 6: A console timing line on the page**
+
+In `experiments/day3-timing/web/src/main.ts`:
+
+Edit 1 of 3. Replace:
+
+```ts
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Unload the Reader and clear the text: nothing old stays playable or on screen. */
+function clearText(): void {
+```
+
+with:
+
+```ts
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Milliseconds as "1.2s", for the console timing line. */
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+
+/** Unload the Reader and clear the text: nothing old stays playable or on screen. */
+function clearText(): void {
+```
+
+Edit 2 of 3. Replace:
+
+```ts
+  if (!sameText) clearText(); // new text: nothing old stays playable while this one is generated
+  showStatus("Generating speech…");
+  try {
+    const { timeline, audio: source } = await prepareSpeech(engine, choice.source, { voice, format: choice.format });
+    if (id !== requestId) return; // a newer choice was made; let it win
+    render(timeline.words, timeline.speakable.source);
+    spokenBox.textContent = timeline.speakable.speakable;
+```
+
+with:
+
+```ts
+  if (!sameText) clearText(); // new text: nothing old stays playable while this one is generated
+  showStatus("Generating speech…");
+  const started = performance.now();
+  try {
+    const { timeline, audio: source } = await prepareSpeech(engine, choice.source, { voice, format: choice.format });
+    if (id !== requestId) return; // a newer choice was made; let it win
+    const ready = performance.now();
+    render(timeline.words, timeline.speakable.source);
+    spokenBox.textContent = timeline.speakable.speakable;
+```
+
+Edit 3 of 3. Replace:
+
+```ts
+    showStatus("Loading audio…");
+    await (sameText ? reader.replace(timeline, source) : reader.load(timeline, source));
+    if (id === requestId) showStatus(null);
+  } catch (err) {
+    if (id === requestId) fail(message(err));
+```
+
+with:
+
+```ts
+    showStatus("Loading audio…");
+    await (sameText ? reader.replace(timeline, source) : reader.load(timeline, source));
+    if (id !== requestId) return; // a newer choice took over while the audio loaded
+    showStatus(null);
+    console.log(`speech ready in ${seconds(ready - started)} · audio loaded in ${seconds(performance.now() - ready)} (${voice})`);
+  } catch (err) {
+    if (id === requestId) fail(message(err));
+```
+
+```bash
+npm test
+npm run typecheck
+```
+
+Expected: Core `270`, experiment `2`, and the typecheck exits 0.
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add adapters/speech/kokoro/kokoro_engine.py adapters/speech/kokoro/server.py adapters/speech/kokoro/test_server.py experiments/day3-timing/web/src/main.ts
+git commit -m "feat(engine): run Kokoro on the GPU when there is one, warm up at start, log timings"
+```
+
+---
+
+### Task 8: Docs for the GPU, warm-up and logging
+
+**Files:**
+- Modify: `TECHNICAL_DECISION.md`, `experiments/day3-timing/FINDINGS.md`, `README.md`
+
+- [ ] **Step 1: The decision note**
+
+In `TECHNICAL_DECISION.md`:
+
+Edit 1 of 2. Replace:
+
+```markdown
+| Cold start | about 8 s (imports 5.3 s, model load 2.7 s), paid on the first request that misses the cache |
+| Generation speed | 0.15–0.21× real time: a 105 s text takes about 16 s |
+| Memory | about 1.0 GB after the model loads (one model, shared by US and UK voices); about 2.0 GB peak during a 105 s text |
+| On disk | Python environment 909 MB (torch 553 MB); model 327 MB, plus about 0.5 MB per voice |
+
+How it stays light: the model loads lazily, results are cached on disk (a repeat takes about 1 ms and never loads the model), and `--idle-exit N` frees all of it after N idle minutes. During playback the engine only serves the finished audio file; its responses can be cached forever (the URLs are content hashes), so the browser rarely needs to ask again.
+
+**Still to decide, in the packaging sub-project, after a short spike:** how the engine ships without a Python install.
+```
+
+with:
+
+```markdown
+| Cold start | about 8 s (imports 5.3 s, model load 2.7 s), paid on the first request that misses the cache |
+| Generation speed | 0.15–0.21× real time: a 105 s text takes about 16 s |
+| On the Apple GPU (MPS, warm) | 0.06–0.11× real time: the same text takes about 7 s, with identical word timings; model load about 1 s |
+| Memory | about 1.0 GB after the model loads (one model, shared by US and UK voices); about 2.0 GB peak during a 105 s text |
+| On disk | Python environment 909 MB (torch 553 MB); model 327 MB, plus about 0.5 MB per voice |
+
+The engine picks the fastest device by itself (Apple GPU, then NVIDIA, then CPU; `--device` overrides) and warms up in the background at start, because the first GPU run compiles kernels and is several times slower. It logs each step with its timing to stderr (`--log-level`). Machines without a GPU stay at CPU speed, so the next sub-project, fast first audio, is designed for the CPU first.
+
+How it stays light: the model loads once (in the start-up warm-up, or on the first miss with `--no-warm-up`), results are cached on disk (a repeat takes about 1 ms and never loads the model), and `--idle-exit N` frees all of it after N idle minutes. During playback the engine only serves the finished audio file; its responses can be cached forever (the URLs are content hashes), so the browser rarely needs to ask again.
+
+**Still to decide, in the packaging sub-project, after a short spike:** how the engine ships without a Python install.
+```
+
+Edit 2 of 2. Replace:
+
+```markdown
+- **The webview's origin won't be the engine's.** Audio URLs are root-relative (`/api/audio/…`), the server sends no CORS headers, and it answers the browser's CORS preflight with 501. Tauri needs a proxy or custom protocol, or a CORS allowlist plus absolute audio URLs; plan it together with a `Host` allowlist against DNS rebinding. Cached JSON stores the audio URL, so a URL change needs per-response URLs or a cache-version bump.
+- **Windows:** the macOS espeak workaround builds a folder of symlinks, which fails on Windows without Developer Mode, so it should run on macOS only. Windows has no SIGTERM, so exit handlers won't run there.
+- **Linux:** torch pulls about 43 `nvidia-*` CUDA packages; a frozen sidecar needs the CPU-only torch index.
+- **Long texts:** the 100,000-character limit means about 20 minutes of synthesis holding the one-at-a-time lock, with no cancellation. A lower limit may be wiser until segmented synthesis exists.
+- Leftover temporary files from a killed engine (`.*.tmp` in the cache, `espeak-data-*` in the temp folder) are worth sweeping at startup.
+```
+
+with:
+
+```markdown
+- **The webview's origin won't be the engine's.** Audio URLs are root-relative (`/api/audio/…`), the server sends no CORS headers, and it answers the browser's CORS preflight with 501. Tauri needs a proxy or custom protocol, or a CORS allowlist plus absolute audio URLs; plan it together with a `Host` allowlist against DNS rebinding. Cached JSON stores the audio URL, so a URL change needs per-response URLs or a cache-version bump.
+- **Windows:** the macOS espeak workaround builds a folder of symlinks, which fails on Windows without Developer Mode, so it should run on macOS only. Windows has no SIGTERM, so exit handlers won't run there.
+- **Linux:** torch pulls about 43 `nvidia-*` CUDA packages; a frozen sidecar needs the CPU-only torch index, which gives up CUDA. Whether to ship a GPU build is part of the size decision.
+- **The warm-up costs memory at start:** the model (about 1 GB) loads as soon as the engine starts, not on the first request. With the app starting the engine on demand and `--idle-exit`, that's the right trade; decide when the app starts it.
+- **Long texts:** the 100,000-character limit means about 20 minutes of synthesis holding the one-at-a-time lock, with no cancellation. A lower limit may be wiser until segmented synthesis exists.
+- Leftover temporary files from a killed engine (`.*.tmp` in the cache, `espeak-data-*` in the temp folder) are worth sweeping at startup.
+```
+
+- [ ] **Step 2: Findings §7f**
+
+In `experiments/day3-timing/FINDINGS.md`:
+
+Edit 1 of 2. Replace:
+
+```markdown
+- **Timings match the reference exactly.** All 7 samples with `af_heart`, and `long` with each of the other 5 voices: every word's text, start and end equals the pre-generated `out/` JSON (12 of 12, zero difference).
+- **The audio is not bit-identical, and can't be.** Kokoro adds random noise when synthesizing, so the same sentence generated twice differs by about 10% RMS, while the length and every word timing stay identical. Comparisons should use timings and length, not samples.
+- **Speed:** whole-text generation runs at 0.15–0.21× real time once the model is loaded (about 16 s for the 105 s `complex` sample). A cache hit takes about 1 ms.
+
+**Pitfalls found:**
+- misaki resets espeak's data path when Kokoro is imported, so the macOS workaround must run after `import kokoro`, or espeak exits the whole process. `kokoro_engine.py` imports Kokoro first.
+- Each Kokoro `KPipeline` loads its own model by default, so a UK voice after a US one cost another load and about 330 MB more memory. The engine now shares one `KModel` across languages (a UK voice adds about 19 MB), and the timings still match the reference 12 of 12.
+- Browsers need byte ranges to seek in audio, so the engine serves `Range` requests (`206`); before, Vite's static server did.
+```
+
+with:
+
+```markdown
+- **Timings match the reference exactly.** All 7 samples with `af_heart`, and `long` with each of the other 5 voices: every word's text, start and end equals the pre-generated `out/` JSON (12 of 12, zero difference).
+- **The audio is not bit-identical, and can't be.** Kokoro adds random noise when synthesizing, so the same sentence generated twice differs by about 10% RMS, while the length and every word timing stay identical. Comparisons should use timings and length, not samples.
+- **Speed:** whole-text generation runs at 0.15–0.21× real time on the CPU once the model is loaded (about 16 s for the 105 s `complex` sample). A cache hit takes about 1 ms.
+- **On the Apple GPU (MPS) it's 2–3× faster:** 0.06–0.11× real time once warm (`complex` in about 7 s), and all 12 timing checks still match exactly. After listening, a pasted text took about 20 s on the CPU, so the engine now picks the GPU when there is one and warms up at start.
+- **Logging:** the engine logs startup, model load, each language's pronunciation setup, warm-up, every synthesis (audio length, time, how many times faster than real time, first chunk) and every request (hit or miss, characters, time, words) to stderr; the page logs `speech ready in X · audio loaded in Y` per text to the console.
+
+**Pitfalls found:**
+- misaki resets espeak's data path when Kokoro is imported, so the macOS workaround must run after `import kokoro`, or espeak exits the whole process. `kokoro_engine.py` imports Kokoro first.
+- Each Kokoro `KPipeline` loads its own model by default, so a UK voice after a US one cost another load and about 330 MB more memory. The engine now shares one `KModel` across languages (a UK voice adds about 19 MB), and the timings still match the reference 12 of 12.
+- The first run on the Apple GPU is several times slower than later ones (it compiles kernels), and the UK pipeline is set up on first use; the start-up warm-up speaks one sentence per language to pay both before the first request.
+- A cold start is mostly not the model: the imports take about 4–5 s, the model load about 1 s, and each language's pronunciation setup (spaCy, espeak) 2–7 s. The warm-up pays all of it, about 10–17 s, before the first request.
+- The phonemizer warns "words count mismatch" on code-heavy text. It's harmless (the timings still match), but once the engine logs through Python's `logging` it flooded the log; its logger no longer passes records on.
+- Browsers need byte ranges to seek in audio, so the engine serves `Range` requests (`206`); before, Vite's static server did.
+```
+
+Edit 2 of 2. Replace:
+
+```markdown
+**Known gaps:**
+- The wait grows with length (about 15% of the audio duration); there's no streaming or first-chunk playback yet.
+- The engine process dies if espeak hits a fatal error.
+- The cache has no size limit.
+```
+
+with:
+
+```markdown
+**Known gaps:**
+- The wait grows with length (about 15% of the audio duration on the CPU, 6–11% on the Apple GPU); there's no streaming or first-chunk playback yet. That's the next sub-project, designed CPU-first.
+- The engine process dies if espeak hits a fatal error.
+- The cache has no size limit.
+```
+
+- [ ] **Step 3: The README**
+
+In `README.md`:
+
+Replace:
+
+````markdown
+cd adapters/speech/kokoro
+uv run server.py                             # http://127.0.0.1:8787, cached in ~/Library/Caches/voisynk/speech
+uv run python -m unittest                    # the engine's tests (no model needed)
+```
+````
+
+with:
+
+````markdown
+cd adapters/speech/kokoro
+uv run server.py                             # http://127.0.0.1:8787, cached in ~/Library/Caches/voisynk/speech
+uv run server.py --help                      # --device (GPU when there is one), --no-warm-up, --log-level, --idle-exit
+uv run python -m unittest                    # the engine's tests (no model needed)
+```
+````
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add TECHNICAL_DECISION.md experiments/day3-timing/FINDINGS.md README.md
+git commit -m "docs: GPU, warm-up and logging in the decision note, findings and README"
+```
+
+---
+
+### Task 9: Verify with the real engine, and listen
 
 Nothing in this task is committed.
 
@@ -2124,7 +3115,9 @@ cd adapters/speech/kokoro
 uv run server.py --cache-dir ../../../experiments/day3-timing/out/.verify/cache
 ```
 
-Expected: `Voisynk speech engine on http://127.0.0.1:8787 (cache: …)`. Kokoro prints some `FutureWarning`/`UserWarning` lines on the first request; they're harmless.
+Expected, on stderr:
+- `HH:MM:SS INFO    engine on http://127.0.0.1:8787 · device auto · cache …`
+- then the warm-up: `model loaded on mps in …s (imports included)`, a `pronunciation for language … ready` line for `a` and `b`, two `synthesized …` lines, and `warm-up done in …s` (about 10–20 s). On a machine without an Apple or NVIDIA GPU the device is `cpu`.
 
 - [ ] **Step 2: Compare with the reference**
 
@@ -2188,7 +3181,7 @@ adapters/speech/kokoro/.venv/bin/python experiments/day3-timing/out/.verify/live
 
 Expected:
 - 12 lines that each say `words same, length same`, then `12/12 match the reference`, then a cache-hit time under 100 ms.
-- The first 12 requests take a few seconds each, with the first slower because the model loads then.
+- The first 12 requests take up to about 8 s each on the Apple GPU (about 16 s on the CPU for `complex`), and the engine logs a `miss` line for each.
 
 The audio is **not** compared sample by sample: Kokoro adds random noise, so the same text generated twice differs slightly while every timing and the length stay identical.
 
@@ -2201,7 +3194,7 @@ cd adapters/speech/kokoro
 uv run server.py --port 8788 --idle-exit 0.1 --cache-dir ../../../experiments/day3-timing/out/.verify/cache
 ```
 
-Expected: after about 6 seconds with no requests it prints `Idle for 6s; exiting.` and returns to the shell.
+Expected: the warm-up runs first (idle exit waits for it), then about 6 seconds later it logs `idle for 6s; exiting` and returns to the shell.
 
 - [ ] **Step 4: The user listens (manual)**
 
@@ -2218,5 +3211,6 @@ Start the engine (`cd adapters/speech/kokoro && uv run server.py`), then the pag
 - **Your text:** paste a paragraph and press "Read your text". Then paste some Markdown with a code block and choose Markdown. Switch voice mid-way: the place is kept.
 - **Engine stopped:** stop the engine and reload the page. It shows "Speech engine not reachable at /api. Start it with: …", and Play does nothing. Start the engine again, then pick a sample: it works.
 - **Repeats:** reading the same text and voice again starts at once (a cache hit).
+- **Timing:** the browser console shows `speech ready in … · audio loaded in …` for each text, and the engine's terminal shows a `hit` or `miss` line for each request.
 
 If anything differs, stop and debug with superpowers:systematic-debugging.

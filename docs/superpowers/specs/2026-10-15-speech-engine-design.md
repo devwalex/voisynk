@@ -21,6 +21,8 @@ Read any text without generating audio ahead of time. Core gets a `SpeechEngine`
 | Peak memory during a 105 s text | About 2.0 GB |
 | On disk | Python environment 909 MB (torch 553 MB); model file 327 MB, plus about 0.5 MB per voice |
 
+**On the Apple GPU (MPS), added after listening:** once warm, 0.06–0.11× real time (the 105 s `complex` in about 7 s, `long` in about 4 s), with the first chunk after 0.6–1.9 s and timings identical to the CPU's. The first run after start is several times slower while the GPU compiles its kernels, which the warm-up pays. A cold start is about 4–5 s of imports, 1 s to load the model, and 2–7 s per language for pronunciation setup; the warm-up pays that too (10–17 s in all).
+
 ## Decisions
 
 | Decision | Choice |
@@ -28,7 +30,8 @@ Read any text without generating audio ahead of time. Core gets a `SpeechEngine`
 | How generation fits playback | **Whole text, then play.** One request returns one audio file and its timings, so the Reader is unchanged. The wait is about 15% of the audio length. Segmented or streamed playback will be its own later sub-project. |
 | Transport | **A local HTTP server in Python**, long-lived so the model loads once. It listens on `127.0.0.1` only. In development, Vite forwards `/api` to it. Later it becomes the Tauri sidecar. |
 | Returning audio | **A disk cache with stable URLs.** Results are keyed by engine version, voice and text. The server owns the files, so clients never free anything, and a cache hit needs no model. |
-| Memory when idle | **The model loads lazily, on the first cache miss. The server can exit when idle** (`--idle-exit N`). During playback the engine only serves the finished audio file, with long-lived cache headers, so the browser rarely needs it again. |
+| Memory when idle | **The model loads in a background warm-up at start** (`--no-warm-up`: on the first cache miss instead). **The server can exit when idle** (`--idle-exit N`). During playback the engine only serves the finished audio file, with long-lived cache headers, so the browser rarely needs it again. |
+| Device (added after listening) | **The fastest available:** the Apple GPU (MPS), then an NVIDIA GPU (CUDA), then the CPU; `--device` overrides. On the CPU a long pasted text took about 20 s. Machines without a GPU keep CPU speed, so fast first audio, designed CPU-first, is the next sub-project. |
 | Page scope | **Everything goes through the live engine:** the 7 samples, and a new "Your text" box (Text or Markdown). Voices come from the engine. The page no longer uses `out/`. |
 | Reader status while generating | **None in the Reader.** The page shows "Generating speech…". The Reader gets `unload()`, which closes the known gap in FINDINGS. |
 | Packaging | **Out of scope.** Shipping a frozen-Python sidecar versus an ONNX engine is decided in the packaging sub-project, after a spike. This is recorded in TECHNICAL_DECISION.md. |
@@ -137,11 +140,11 @@ export function prepareSpeech(engine: SpeechEngine, source: string, options: Pre
 
 ## The engine server
 
-**Running it:** `cd adapters/speech/kokoro && uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]`.
+**Running it:** `cd adapters/speech/kokoro && uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH] [--device auto|cpu|mps|cuda] [--no-warm-up] [--log-level debug|info|warning]`.
 
 - It uses only Python's standard library for the server (`http.server.ThreadingHTTPServer`).
 - It binds to `127.0.0.1`.
-- It logs one line per request.
+- **Logging:** Python `logging` to stderr, at `--log-level` (default `info`). One line per event: startup (port, device setting, cache folder), model load (device, seconds including imports), each language's pronunciation setup, each synthesis (audio length, seconds, how many times faster than real time, first chunk), warm-up, each speech request (voice, characters, cache hit or miss, time, words), failures (`5xx` at error with the traceback, `4xx` at warning) and idle exit. Plain HTTP request lines are logged at `debug`; malformed requests at warning. torch's and Kokoro's start-up warnings show only at `debug`, and the phonemizer's "words count mismatch" warnings never.
 
 | Endpoint | Response |
 | --- | --- |
@@ -174,7 +177,9 @@ The body is JSON: `{error: "<message>"}`.
 
 ### Model and memory
 
-- **Lazy load:** the model, the pipeline and the espeak data-path fix are set up on the first cache miss.
+- **Device:** chosen when the model loads (`--device auto`: MPS, then CUDA, then CPU), so the port opens without waiting for torch. A device asked for by name that this machine lacks stops the server at start with an error. `PYTORCH_ENABLE_MPS_FALLBACK=1` lets operations the Apple GPU lacks run on the CPU.
+- **Warm-up:** a background thread loads the model and speaks one short sentence per language in `voices.txt`, holding the synthesis lock, so a first request waits for it rather than racing it. It counts as activity, so idle exit waits for it. A failed warm-up is logged and changes nothing. `--no-warm-up` loads on the first cache miss instead.
+- **Lazy pieces:** each language's pipeline and the espeak data-path fix run on first use.
 - **One model:** every language's pipeline (US `a`, UK `b`) shares one `KModel`. By default each pipeline would load its own 327 MB copy.
 - **One synthesis at a time:** a lock serializes them. Concurrent requests wait. Cache hits don't take the lock.
 - **Lower peak memory:** chunks are written to the WAV as they're produced, rather than collected and joined.
@@ -213,6 +218,7 @@ With `--idle-exit N`, a background timer shuts the server down N minutes after t
 2. `reader.unload()` and clear the text. The first time, wait for the voice list ("Connecting to the speech engine…"); all choices share one in-flight voices request.
 3. Show "Generating speech…" and call `prepareSpeech`.
 4. If still the newest choice, render it, show "Loading audio…", `reader.load`, then clear the status.
+5. If still the newest choice, log `speech ready in X · audio loaded in Y (voice)` to the console.
 
 **Changing voice:**
 - With the same source text and format as what the Reader holds (`opened`; the last choice is `chosen`), it does `prepareSpeech` in the new voice and then `reader.replace`, which keeps the place. Otherwise it opens the text as above.
@@ -256,6 +262,10 @@ With `--idle-exit N`, a background timer shuts the server down N minutes after t
   - cache miss then hit (the fake is called once)
   - audio served, unknown key `404`, and a traversal attempt `404`
   - the idle exit fires
+  - logging: a miss, a hit and a `4xx` at info/warning, a `5xx` at error with its traceback, request lines only at debug, and the phonemizer kept quiet
+  - the warm-up holds the lock, idle exit waits for it, a failed warm-up is harmless, and it speaks once per language
+  - the device order (MPS, then CUDA, then CPU), and refusing a missing device, with torch's checks mocked
+  - a cache entry without `words` is rebuilt
 - **The HTTP client** has no unit tests. It's covered by verification.
 
 ## Verification (before calling it done)
