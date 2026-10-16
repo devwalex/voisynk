@@ -1,0 +1,7 @@
+# Default voices for generate-all.sh: one Kokoro voice per line; "#" starts a comment.
+af_heart    # US, female (previous default)
+af_bella    # US, female
+af_nicole   # US, female, softer
+am_michael  # US, male
+bf_emma     # UK, female
+bm_george   # UK, male
