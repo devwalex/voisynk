@@ -2122,7 +2122,10 @@ ENGINE = "http://127.0.0.1:8787"
 
 def speak(text: str, voice: str) -> tuple[dict, float]:
     request = urllib.request.Request(
-        f"{ENGINE}/api/speech", data=json.dumps({"text": text, "voice": voice}).encode(), method="POST"
+        f"{ENGINE}/api/speech",
+        data=json.dumps({"text": text, "voice": voice}).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json"},  # the engine answers 415 otherwise
     )
     start = time.perf_counter()
     with urllib.request.urlopen(request) as response:
