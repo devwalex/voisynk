@@ -35,6 +35,14 @@
       #error {
         color: #c92a2a;
       }
+      #status {
+        color: #495057;
+      }
+      #your-text {
+        width: 100%;
+        box-sizing: border-box;
+        font: inherit;
+      }
       #unmapped {
         font-family: ui-monospace, monospace;
         font-size: 0.9rem;
@@ -75,6 +83,16 @@
       <label><input type="checkbox" id="show-spoken" /> Show what's spoken</label>
     </div>
 
+    <textarea id="your-text" rows="4" placeholder="Paste text or Markdown to read…" aria-label="Your text"></textarea>
+    <div class="controls">
+      <select id="format" aria-label="Format">
+        <option value="text">Text</option>
+        <option value="markdown">Markdown</option>
+      </select>
+      <button id="read">Read your text</button>
+    </div>
+
+    <p id="status" hidden></p>
     <p id="error" hidden></p>
     <p id="text"></p>
     <pre id="spoken" hidden></pre>

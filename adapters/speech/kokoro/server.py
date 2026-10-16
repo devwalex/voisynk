@@ -1,0 +1,415 @@
+"""Voisynk's local speech engine: Kokoro behind a small HTTP API, with a disk cache.
+
+Usage (from adapters/speech/kokoro):
+    uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]
+                     [--device auto|cpu|mps|cuda] [--no-warm-up] [--log-level debug|info|warning]
+
+Endpoints (127.0.0.1 only):
+    GET  /api/voices              -> ["af_heart", ...]
+    POST /api/speech {text, voice} -> {text, voice, sampleRate, audio, words}  (text spoken exactly as sent)
+    GET  /api/audio/<key>.wav     -> the cached WAV (supports a single byte Range, so browsers can seek)
+Errors are JSON: {"error": "..."}.
+"""
+
+import argparse
+import hashlib
+import json
+import logging
+import os
+import re
+import signal
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import kokoro_engine
+
+HERE = Path(__file__).resolve().parent
+MAX_TEXT = 100_000
+# Comfortably above the largest valid body (MAX_TEXT characters, JSON-escaped), and far below anything harmful.
+MAX_BODY = 2_000_000
+# Seconds a connection may stall while sending its request; synthesis time doesn't count.
+READ_TIMEOUT = 30.0
+AUDIO_PATH = re.compile(r"/api/audio/([0-9a-f]{64})\.wav")
+RANGE = re.compile(r"bytes=(\d*)-(\d*)")
+
+Synthesize = Callable[[str, str, Path], list[dict]]
+
+log = logging.getLogger("voisynk.server")
+
+
+def default_cache_dir() -> Path:
+    """$XDG_CACHE_HOME/voisynk/speech, else ~/Library/Caches (macOS) or ~/.cache."""
+    if os.environ.get("XDG_CACHE_HOME"):
+        return Path(os.environ["XDG_CACHE_HOME"]) / "voisynk" / "speech"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "voisynk" / "speech"
+    return Path.home() / ".cache" / "voisynk" / "speech"
+
+
+def read_voices(path: Path) -> list[str]:
+    """Voice ids from a voices file: one per line, "#" starts a comment."""
+    voices = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name = line.split("#", 1)[0].strip()
+        if name:
+            voices.append(name)
+    return voices
+
+
+def byte_range(header: str | None, size: int) -> tuple[int, int, int]:
+    """(status, first, last) bytes to send for a Range header, inclusive.
+
+    200 for the whole file (no header, or one we don't parse, such as several ranges),
+    206 for one satisfiable range, 416 when the range lies outside the file.
+    """
+    match = RANGE.fullmatch(header.strip()) if header else None
+    if not match or match.groups() == ("", ""):
+        return 200, 0, size - 1
+    first, last = match.groups()
+    if first:
+        start = int(first)
+        end = min(int(last), size - 1) if last else size - 1
+    else:  # "bytes=-N": the last N bytes
+        if int(last) == 0:
+            return 416, 0, size - 1
+        start, end = max(0, size - int(last)), size - 1
+    if start >= size or start > end:
+        return 416, 0, size - 1
+    return 206, start, end
+
+
+class RequestError(Exception):
+    """A request the client got wrong; `status` is the HTTP status to answer with."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class SpeechService:
+    """Validation, the disk cache and synthesis, with no HTTP in it (so tests can fake synthesis)."""
+
+    def __init__(self, cache_dir: Path, voices: list[str], synthesize: Synthesize, engine_version: str):
+        self.cache_dir = cache_dir
+        self.voices = voices
+        self.synthesize = synthesize
+        self.engine_version = engine_version
+        # One synthesis at a time: there is one model, and parallel runs would double memory.
+        self.lock = threading.Lock()
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+    def key(self, text: str, voice: str) -> str:
+        return hashlib.sha256(f"{self.engine_version}\0{voice}\0{text}".encode()).hexdigest()
+
+    def speak(self, body: object) -> dict:
+        """Answer a /api/speech body: from the cache, or by synthesizing. Raises RequestError."""
+        if not isinstance(body, dict):
+            raise RequestError(400, "Expected a JSON object with text and voice.")
+        text, voice = body.get("text"), body.get("voice")
+        if not isinstance(text, str) or not isinstance(voice, str):
+            raise RequestError(400, "text and voice must both be strings.")
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError as err:  # e.g. a lone surrogate escaped in the JSON
+            raise RequestError(400, "text is not valid Unicode.") from err
+        # Speak the text exactly as sent: clients trim it, and the reply's text must match the request.
+        if not text.strip():
+            raise RequestError(400, "text is empty.")
+        if len(text) > MAX_TEXT:
+            raise RequestError(413, f"text is longer than {MAX_TEXT} characters.")
+        if voice not in self.voices:
+            raise RequestError(400, f"Unknown voice {voice!r}. Available: {', '.join(self.voices)}.")
+
+        started = time.perf_counter()
+        label = f"speech {voice} · {len(text):,} chars"
+        key = self.key(text, voice)
+        cached = self._cached(key)
+        if cached is not None:
+            log.info("%s · hit · %.0f ms · %d words", label, (time.perf_counter() - started) * 1000, len(cached["words"]))
+            return cached
+        with self.lock:
+            cached = self._cached(key)  # another request may have made it while we waited
+            if cached is not None:
+                log.info("%s · hit after waiting · %.1fs · %d words", label, time.perf_counter() - started, len(cached["words"]))
+                return cached
+            tmp_wav = self._temp(f".{key}.", ".wav.tmp")
+            try:
+                words = self.synthesize(text, voice, tmp_wav)
+                os.replace(tmp_wav, self.cache_dir / f"{key}.wav")
+            except Exception as err:  # SynthesisError, or anything unexpected from the synthesizer
+                tmp_wav.unlink(missing_ok=True)
+                raise RequestError(500, str(err)) from err
+            result = {
+                "text": text,
+                "voice": voice,
+                "sampleRate": kokoro_engine.SAMPLE_RATE,
+                "audio": f"/api/audio/{key}.wav",
+                "words": words,
+            }
+            # The JSON goes last: an entry counts as cached only once both files exist.
+            self._write_atomically(self.cache_dir / f"{key}.json", json.dumps(result).encode())
+            log.info("%s · miss · %.1fs · %d words", label, time.perf_counter() - started, len(words))
+            return result
+
+    def warm_up(self, warm: Callable[[], None]) -> None:
+        """Run `warm` (e.g. load the model) under the synthesis lock, so requests wait for it instead of racing it."""
+        with self.lock:
+            try:
+                warm()
+            except Exception as err:  # a failed warm-up only costs speed: the first request loads the model instead
+                log.warning("warm-up failed: %s", err, exc_info=True)
+
+    def _temp(self, prefix: str, suffix: str) -> Path:
+        """A new, uniquely named file in the cache directory (unique even across engine processes)."""
+        fd, name = tempfile.mkstemp(dir=self.cache_dir, prefix=prefix, suffix=suffix)
+        os.close(fd)
+        return Path(name)
+
+    def _write_atomically(self, path: Path, data: bytes) -> None:
+        tmp = self._temp(f".{path.name}.", ".tmp")
+        try:
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+
+    def _cached(self, key: str) -> dict | None:
+        """The cached result for `key`, or None; an unreadable entry counts as missing and is rebuilt."""
+        path = self.cache_dir / f"{key}.json"
+        if not path.is_file() or not (self.cache_dir / f"{key}.wav").is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) and isinstance(data.get("words"), list) else None
+
+    def audio_file(self, path: str) -> Path | None:
+        """The cached WAV for an /api/audio/<key>.wav path, or None (bad key or not cached)."""
+        match = AUDIO_PATH.fullmatch(path)
+        if not match:
+            return None
+        wav = self.cache_dir / f"{match.group(1)}.wav"
+        return wav if wav.is_file() else None
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: "EngineServer"
+
+    def log_message(self, format: str, *args: object) -> None:
+        # Every request line (voices, audio ranges, …) at debug; the useful summaries are logged at info.
+        log.debug("%s %s", self.address_string(), format % args)
+
+    def log_error(self, format: str, *args: object) -> None:
+        # Malformed requests and the like: worth seeing at the default level.
+        log.warning("%s %s", self.address_string(), format % args)
+
+    def setup(self) -> None:
+        # A socket timeout, so a client that stalls mid-request can't hold a handler (and idle exit) forever.
+        self.timeout = self.server.read_timeout
+        super().setup()
+
+    def do_GET(self) -> None:
+        with self.server.busy():
+            if self.path == "/api/voices":
+                self.send_json(200, self.server.service.voices)
+                return
+            wav = self.server.service.audio_file(self.path)
+            if wav is None:
+                self.send_json(404, {"error": f"Not found: {self.path}"})
+                return
+            self.send_audio(wav)
+
+    def do_POST(self) -> None:
+        with self.server.busy():
+            if self.path != "/api/speech":
+                self.send_json(404, {"error": f"Not found: {self.path}"})
+                return
+            try:
+                # Requiring JSON makes browsers preflight cross-site requests, which this server never allows,
+                # so other web pages can't make it synthesize.
+                content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if content_type != "application/json":
+                    raise RequestError(415, "Send the body as application/json.")
+                length = self.headers.get("Content-Length") or "0"
+                if not (length.isascii() and length.isdigit()):
+                    raise RequestError(400, "Content-Length must be a number of bytes.")
+                if int(length) > MAX_BODY:
+                    raise RequestError(413, f"Body is larger than {MAX_BODY} bytes.")
+                try:
+                    body = json.loads(self.rfile.read(int(length)) or b"null")
+                except (json.JSONDecodeError, UnicodeDecodeError) as err:
+                    raise RequestError(400, "Body is not valid JSON.") from err
+                self.send_json(200, self.server.service.speak(body))
+            except RequestError as err:
+                (log.error if err.status >= 500 else log.warning)(
+                    "speech request failed: %s %s", err.status, err, exc_info=err.status >= 500
+                )
+                self.send_json(err.status, {"error": str(err)})
+            except TimeoutError:  # the client stalled mid-request: drop it quietly
+                self.close_connection = True
+            except (BrokenPipeError, ConnectionResetError):  # the client left (e.g. a page reload); the result is cached
+                self.close_connection = True
+            except Exception as err:  # never leave the client without an answer
+                log.exception("speech request failed")
+                self.send_json(500, {"error": f"Speech engine error: {err}"})
+
+    def send_json(self, status: int, body: object) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def send_audio(self, wav: Path) -> None:
+        """Stream the WAV, or the one byte range asked for: browsers need ranges to seek in audio."""
+        size = wav.stat().st_size
+        status, start, end = byte_range(self.headers.get("Range"), size)
+        self.send_response(status)
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 416:
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_header("Content-Type", "audio/wav")
+        # Keys are content hashes, so a URL's audio never changes: let the browser keep what it has
+        # (it then needn't ask the engine again to replay or seek).
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        self.send_header("Content-Length", str(end - start + 1))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        try:
+            with wav.open("rb") as audio:
+                audio.seek(start)
+                remaining = end - start + 1
+                while remaining > 0:
+                    chunk = audio.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):  # browsers often abort audio requests mid-way; normal
+            self.close_connection = True
+
+
+class EngineServer(ThreadingHTTPServer):
+    """The HTTP server, plus an optional exit after `idle_exit_seconds` with no requests."""
+
+    daemon_threads = True
+
+    def __init__(
+        self,
+        address: tuple[str, int],
+        service: SpeechService,
+        idle_exit_seconds: float | None = None,
+        read_timeout: float = READ_TIMEOUT,
+    ):
+        super().__init__(address, Handler)
+        self.service = service
+        self.read_timeout = read_timeout
+        self._active = 0
+        self._last_activity = time.monotonic()
+        self._activity = threading.Lock()
+        if idle_exit_seconds:
+            threading.Thread(target=self._exit_when_idle, args=(idle_exit_seconds,), daemon=True).start()
+
+    def busy(self) -> "_Busy":
+        return _Busy(self)
+
+    def warm_up(self, warm: Callable[[], None]) -> None:
+        """The service's warm-up, counted as activity: idle exit waits for it, and its clock starts after it."""
+        with self.busy():
+            self.service.warm_up(warm)
+
+    def _exit_when_idle(self, limit: float) -> None:
+        # A request still sending its headers isn't counted yet; if one lands in that instant it is cut off,
+        # and the client sees the engine as gone (as it must handle anyway, e.g. if espeak kills the process).
+        while True:
+            time.sleep(min(limit / 4, 5.0))
+            with self._activity:
+                idle = self._active == 0 and time.monotonic() - self._last_activity >= limit
+            if idle:
+                log.info("idle for %gs; exiting", limit)
+                self.shutdown()
+                return
+
+
+class _Busy:
+    """Marks a request in progress, so the idle timer never fires during a long synthesis."""
+
+    def __init__(self, server: EngineServer):
+        self.server = server
+
+    def __enter__(self) -> None:
+        with self.server._activity:
+            self.server._active += 1
+
+    def __exit__(self, *_: object) -> None:
+        with self.server._activity:
+            self.server._active -= 1
+            self.server._last_activity = time.monotonic()
+
+
+def positive_minutes(value: str) -> float:
+    minutes = float(value)
+    if minutes <= 0:
+        raise argparse.ArgumentTypeError("must be a number of minutes above 0")
+    return minutes
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Voisynk's local Kokoro speech engine.")
+    parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument("--idle-exit", type=positive_minutes, metavar="MINUTES", help="exit after this many idle minutes")
+    parser.add_argument("--cache-dir", type=Path, default=None)
+    parser.add_argument("--device", choices=("auto", *kokoro_engine.DEVICES), default="auto",
+                        help="where the model runs (default: the Apple GPU or an NVIDIA GPU if there is one, else the CPU)")
+    parser.add_argument("--no-warm-up", action="store_true", help="load the model on the first request instead of at start")
+    parser.add_argument("--log-level", choices=("debug", "info", "warning"), default="info")
+    args = parser.parse_args()
+    logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
+    # Only at debug: torch's and Kokoro's warnings about internals on every start (dropout, weight_norm, …),
+    # and the Hugging Face Hub checking the model files (a line per file, and a note about tokens).
+    logging.captureWarnings(True)
+    if args.log_level != "debug":
+        for name in ("py.warnings", "httpx"):
+            logging.getLogger(name).setLevel(logging.ERROR)
+        os.environ.setdefault("HF_HUB_VERBOSITY", "error")  # the Hub sets its logger's level from this when imported
+    if args.device != "auto":
+        try:
+            kokoro_engine.pick_device(args.device)
+        except ValueError as err:
+            parser.error(str(err))
+
+    cache_dir = args.cache_dir or default_cache_dir()
+    # Picked when the model loads (which logs it), so the port opens without waiting for torch.
+    kokoro_engine.configure(None if args.device == "auto" else args.device)
+    voices = read_voices(HERE / "voices.txt")
+    service = SpeechService(cache_dir, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
+    idle = args.idle_exit * 60 if args.idle_exit else None
+    server = EngineServer(("127.0.0.1", args.port), service, idle)
+    port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
+    log.info("engine on http://127.0.0.1:%d · device %s · cache %s", port, args.device, cache_dir)
+    if not args.no_warm_up:
+        threading.Thread(target=server.warm_up, args=(lambda: kokoro_engine.warm_up(voices),), daemon=True).start()
+    # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -33,7 +33,7 @@ function message(err: unknown): string {
 export function createReader(audio: AudioPort): Reader {
   let state = INITIAL;
   const listeners = new Set<(state: ReaderState) => void>();
-  /** Bumped by every load, replace and dispose; a load whose id is no longer current is stale. */
+  /** Bumped by every load, replace, unload and dispose; a load whose id is no longer current is stale. */
   let loadId = 0;
   /** Set while a `replace` is loading, so a second quick replace returns to the first one's place. */
   let pendingResume: ResumePoint | null = null;
@@ -78,6 +78,7 @@ export function createReader(audio: AudioPort): Reader {
         break;
       }
       case "error":
+        if (state.status === "empty") break; // nothing is loaded: the error belongs to audio that is gone
         set({ error: event.message, status: state.status === "playing" ? "paused" : state.status });
         break;
     }
@@ -87,6 +88,7 @@ export function createReader(audio: AudioPort): Reader {
   async function loadAudio(timeline: Timeline, source: AudioSource): Promise<LoadResult> {
     const id = ++loadId;
     set({ status: "loading", timeline, currentWord: -1, currentSentence: -1, error: null });
+    if (id !== loadId) return "stale"; // a listener started something newer during that notification
     try {
       await audio.load(source);
     } catch (err) {
@@ -211,6 +213,16 @@ export function createReader(audio: AudioPort): Reader {
     set({ speed: rate });
   }
 
+  function unload(): void {
+    if (disposed) return;
+    const wasEmpty = state.status === "empty";
+    loadId++; // a pending load or replace is now stale
+    pendingResume = null;
+    // Set "empty" first, so the "paused" event that follows changes nothing.
+    set({ status: "empty", timeline: null, currentWord: -1, currentSentence: -1, error: null });
+    if (!wasEmpty) audio.pause();
+  }
+
   function dispose(): void {
     if (disposed) return;
     disposed = true;
@@ -240,6 +252,7 @@ export function createReader(audio: AudioPort): Reader {
     previousSentence,
     nextSentence,
     setSpeed,
+    unload,
     dispose,
   };
 }

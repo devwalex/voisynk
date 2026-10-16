@@ -1,0 +1,13 @@
+[project]
+name = "voisynk-kokoro"
+version = "0.0.0"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "kokoro>=0.9.4",
+    "soundfile>=0.12",
+    "numpy>=1.26",
+    "transformers>=4.40",
+    # misaki (Kokoro's G2P) needs spaCy's English model; pin it so `uv sync` installs it
+    # instead of misaki pip-installing it on first use (which needs the network at run time).
+    "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+]

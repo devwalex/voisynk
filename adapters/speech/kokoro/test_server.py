@@ -1,0 +1,383 @@
+"""Tests for server.py with a fake synthesizer: no model, no network. Run: uv run python -m unittest -v"""
+
+import http.client
+import json
+import logging
+import socket
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import kokoro_engine
+import server
+
+logging.getLogger("voisynk").addHandler(logging.NullHandler())  # keep log lines out of the test output
+
+VOICES = ["af_heart", "bf_emma"]
+WAV = b"RIFF fake wav"  # 13 bytes
+
+
+class FakeSynth:
+    """Writes a placeholder WAV and one timed word per space-separated token; records each call.
+
+    `fail` makes it raise; `gate` makes it wait until the test sets the event.
+    """
+
+    def __init__(self, fail: Exception | None = None, gate: threading.Event | None = None):
+        self.calls: list[tuple[str, str]] = []
+        self.fail = fail
+        self.gate = gate
+
+    def __call__(self, text: str, voice: str, wav_path: Path) -> list[dict]:
+        self.calls.append((text, voice))
+        if self.gate:
+            self.gate.wait(timeout=5)
+        if self.fail:
+            wav_path.write_bytes(b"partial")
+            raise self.fail
+        wav_path.write_bytes(WAV)
+        return [{"text": word, "start": i, "end": i + 0.5} for i, word in enumerate(text.split())]
+
+
+class ServerTest(unittest.TestCase):
+    def start(
+        self,
+        synth: FakeSynth | None = None,
+        cache_dir: Path | None = None,
+        idle: float | None = None,
+        read_timeout: float = server.READ_TIMEOUT,
+    ):
+        self.synth = synth or FakeSynth()
+        self.cache_dir = cache_dir or Path(tempfile.mkdtemp(prefix="voisynk-test-cache-"))
+        service = server.SpeechService(self.cache_dir, VOICES, self.synth, "test-engine/1")
+        self.server = server.EngineServer(("127.0.0.1", 0), service, idle, read_timeout)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        self.thread.start()
+        self.port = self.server.server_address[1]
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    def tearDown(self) -> None:
+        if self.thread.is_alive():
+            self.stop()
+        else:
+            self.server.server_close()
+
+    def request(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+        """(status, headers, body) for one request; POSTs default to Content-Type: application/json."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        all_headers = {"Content-Type": "application/json"} if method == "POST" else {}
+        all_headers.update(headers or {})
+        conn.request(method, path, body=body, headers=all_headers)
+        response = conn.getresponse()
+        result = response.status, dict(response.getheaders()), response.read()
+        conn.close()
+        return result
+
+    def speak(self, body: object) -> tuple[int, dict]:
+        status, _, data = self.request("POST", "/api/speech", json.dumps(body).encode())
+        return status, json.loads(data)
+
+    def test_lists_the_voices(self) -> None:
+        self.start()
+        status, _, data = self.request("GET", "/api/voices")
+        self.assertEqual((status, json.loads(data)), (200, VOICES))
+
+    def test_speaks_the_text_exactly_as_sent_and_returns_words_and_an_audio_url(self) -> None:
+        self.start()
+        status, body = self.speak({"text": "Hello there.", "voice": "bf_emma"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["text"], "Hello there.")
+        self.assertEqual(body["voice"], "bf_emma")
+        self.assertEqual(body["sampleRate"], kokoro_engine.SAMPLE_RATE)
+        self.assertRegex(body["audio"], r"^/api/audio/[0-9a-f]{64}\.wav$")
+        self.assertEqual(body["words"], [{"text": "Hello", "start": 0, "end": 0.5}, {"text": "there.", "start": 1, "end": 1.5}])
+        self.assertEqual(self.synth.calls, [("Hello there.", "bf_emma")])
+
+    def test_does_not_trim_or_otherwise_change_the_text(self) -> None:
+        self.start()
+        _, body = self.speak({"text": " Hi.\x1c", "voice": "af_heart"})
+        self.assertEqual(body["text"], " Hi.\x1c")  # Python's strip() would drop both ends
+        self.assertEqual(self.synth.calls, [(" Hi.\x1c", "af_heart")])
+
+    def test_rejects_bad_requests_with_400(self) -> None:
+        self.start()
+        cases = [
+            b"not json",
+            b"\xff\xfe",
+            b"[1, 2]",
+            b'{"voice": "af_heart"}',
+            b'{"text": 5, "voice": "af_heart"}',
+            b'{"text": "Hi"}',
+            b'{"text": "Hi", "voice": 7}',
+            b'{"text": "  ", "voice": "af_heart"}',
+            b'{"text": "\\ud800 hi", "voice": "af_heart"}',  # a lone surrogate
+        ]
+        for body in cases:
+            status, _, data = self.request("POST", "/api/speech", body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("error", json.loads(data))
+        self.assertEqual(self.synth.calls, [])
+
+    def test_rejects_a_bad_content_length_with_400(self) -> None:
+        self.start()
+        for length in ["abc", "\xb2"]:  # "²" is a digit to str.isdigit(), but not to int()
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.putrequest("POST", "/api/speech")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", length)
+            conn.endheaders()
+            self.assertEqual(conn.getresponse().status, 400, repr(length))
+            conn.close()
+
+    def test_rejects_a_body_that_is_too_large_with_413_without_reading_it(self) -> None:
+        self.start()
+        status, _, _ = self.request("POST", "/api/speech", b"{}", {"Content-Length": str(server.MAX_BODY + 1)})
+        self.assertEqual(status, 413)
+
+    def test_rejects_requests_that_are_not_json_with_415(self) -> None:
+        # A cross-site page can send text/plain without a CORS preflight; it must not reach synthesis.
+        self.start()
+        body = json.dumps({"text": "Hi.", "voice": "af_heart"}).encode()
+        status, _, _ = self.request("POST", "/api/speech", body, {"Content-Type": "text/plain"})
+        self.assertEqual(status, 415)
+        self.assertEqual(self.synth.calls, [])
+
+    def test_rejects_an_unknown_voice(self) -> None:
+        self.start()
+        status, body = self.speak({"text": "Hi.", "voice": "zz_nobody"})
+        self.assertEqual(status, 400)
+        self.assertIn("zz_nobody", body["error"])
+
+    def test_rejects_text_that_is_too_long_with_413(self) -> None:
+        self.start()
+        status, _ = self.speak({"text": "a" * (server.MAX_TEXT + 1), "voice": "af_heart"})
+        self.assertEqual(status, 413)
+
+    def test_reports_a_synthesis_failure_as_500_and_caches_nothing(self) -> None:
+        self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro produced no audio for voice af_heart.")))
+        status, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual((status, body), (500, {"error": "Kokoro produced no audio for voice af_heart."}))
+        self.assertEqual(list(self.cache_dir.iterdir()), [])
+
+    def test_caches_results_across_requests_and_server_restarts(self) -> None:
+        self.start()
+        first = self.speak({"text": "Hi there.", "voice": "af_heart"})
+        second = self.speak({"text": "Hi there.", "voice": "af_heart"})
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.synth.calls), 1)
+        self.stop()
+        self.start(cache_dir=self.cache_dir)  # a fresh server with the same cache
+        self.assertEqual(self.speak({"text": "Hi there.", "voice": "af_heart"}), first)
+        self.assertEqual(self.synth.calls, [])
+
+    def test_rebuilds_a_corrupt_cache_entry(self) -> None:
+        self.start()
+        _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
+        key = first["audio"].split("/")[-1].removesuffix(".wav")
+        (self.cache_dir / f"{key}.json").write_text("{not json")
+        status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual((status, again), (200, first))
+        self.assertEqual(len(self.synth.calls), 2)
+
+    def test_rebuilds_a_cache_entry_without_words(self) -> None:
+        self.start()
+        _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
+        key = first["audio"].split("/")[-1].removesuffix(".wav")
+        (self.cache_dir / f"{key}.json").write_text('{"text": "Hi."}')
+        status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual((status, again), (200, first))
+        self.assertEqual(len(self.synth.calls), 2)
+
+    def test_synthesizes_identical_concurrent_requests_once(self) -> None:
+        gate = threading.Event()
+        self.start(FakeSynth(gate=gate))
+        results: list[tuple[int, dict]] = []
+        threads = [threading.Thread(target=lambda: results.append(self.speak({"text": "Hi.", "voice": "af_heart"}))) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        time.sleep(0.2)  # both requests are in: one synthesizing, one waiting on the lock
+        gate.set()
+        for thread in threads:
+            thread.join(timeout=5)
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(len(self.synth.calls), 1)
+
+    def test_serves_cached_audio_and_404s_anything_else(self) -> None:
+        self.start()
+        _, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        status, headers, data = self.request("GET", body["audio"])
+        self.assertEqual((status, data), (200, WAV))
+        self.assertEqual(headers["Accept-Ranges"], "bytes")
+        self.assertIn("immutable", headers["Cache-Control"])  # content-addressed: safe to keep forever
+        for path in ["/api/audio/" + "0" * 64 + ".wav", "/api/audio/../server.py", "/api/audio/" + "A" * 64 + ".wav", "/api/nope"]:
+            self.assertEqual(self.request("GET", path)[0], 404, path)
+        self.assertEqual(self.request("POST", "/api/nope", b"{}")[0], 404)
+
+    def test_serves_byte_ranges_so_browsers_can_seek(self) -> None:
+        self.start()
+        _, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        cases = {
+            "bytes=2-5": (206, WAV[2:6], "bytes 2-5/13"),
+            "bytes=9-": (206, WAV[9:], "bytes 9-12/13"),
+            "bytes=-4": (206, WAV[-4:], "bytes 9-12/13"),
+            "bytes=5-99": (206, WAV[5:], "bytes 5-12/13"),
+            "bytes=0-1,4-5": (200, WAV, None),  # several ranges: the whole file
+        }
+        for header, (status, data, content_range) in cases.items():
+            got_status, headers, got_data = self.request("GET", body["audio"], headers={"Range": header})
+            self.assertEqual((got_status, got_data), (status, data), header)
+            self.assertEqual(headers.get("Content-Range"), content_range, header)
+        status, headers, _ = self.request("GET", body["audio"], headers={"Range": "bytes=20-"})
+        self.assertEqual((status, headers["Content-Range"]), (416, "bytes */13"))
+
+    def test_exits_after_being_idle(self) -> None:
+        self.start(idle=0.3)
+        self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
+
+    def test_stays_up_while_requests_keep_coming(self) -> None:
+        self.start(idle=0.4)
+        for _ in range(4):
+            time.sleep(0.15)
+            self.request("GET", "/api/voices")
+        self.assertTrue(self.thread.is_alive())
+
+    def test_stays_up_during_a_synthesis_longer_than_the_idle_limit(self) -> None:
+        gate = threading.Event()
+        self.start(FakeSynth(gate=gate), idle=0.3)
+        speaking = threading.Thread(target=lambda: self.speak({"text": "Hi.", "voice": "af_heart"}))
+        speaking.start()
+        time.sleep(0.8)
+        self.assertTrue(self.thread.is_alive())
+        gate.set()
+        speaking.join(timeout=5)
+        self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
+
+    def test_drops_a_stalled_connection_quietly_so_idle_exit_still_happens(self) -> None:
+        self.start(idle=0.3, read_timeout=0.3)
+        stalled = socket.create_connection(("127.0.0.1", self.port))
+        stalled.sendall(b"POST /api/speech HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+        stalled.settimeout(3)
+        self.assertEqual(stalled.recv(1024), b"")  # closed without an answer, rather than a 500
+        self.thread.join(timeout=4)
+        self.assertFalse(self.thread.is_alive())
+        stalled.close()
+
+    def test_logs_each_speech_request_with_its_timing(self) -> None:
+        self.start()
+        with self.assertLogs("voisynk.server", level="INFO") as logs:
+            self.speak({"text": "Hi there.", "voice": "af_heart"})
+            self.speak({"text": "Hi there.", "voice": "af_heart"})
+            self.speak({"text": "Hi.", "voice": "zz_nobody"})
+        lines = "\n".join(logs.output)
+        self.assertRegex(lines, r"speech af_heart · 9 chars · miss · [\d.]+s · 2 words")
+        self.assertRegex(lines, r"speech af_heart · 9 chars · hit · \d+ ms · 2 words")
+        self.assertIn("WARNING:voisynk.server:speech request failed: 400 Unknown voice 'zz_nobody'", lines)
+
+    def test_logs_a_failed_synthesis_as_an_error(self) -> None:
+        self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro gave no word timings.")))
+        with self.assertLogs("voisynk.server", level="ERROR") as logs:
+            self.speak({"text": "Hi.", "voice": "af_heart"})
+        [line] = logs.output
+        self.assertTrue(line.startswith("ERROR:voisynk.server:speech request failed: 500 Kokoro gave no word timings."))
+        self.assertIn("Traceback", line)  # a 500 is a bug or a Kokoro failure: keep its cause
+
+    def test_logs_plain_request_lines_only_at_debug(self) -> None:
+        self.start()
+        with self.assertLogs("voisynk.server", level="DEBUG") as logs:
+            self.request("GET", "/api/voices")
+        self.assertTrue(any(line.startswith("DEBUG:") and "GET /api/voices" in line for line in logs.output))
+        with self.assertNoLogs("voisynk.server", level="INFO"):
+            self.request("GET", "/api/voices")
+
+    def test_warm_up_holds_the_synthesis_lock(self) -> None:
+        gate = threading.Event()
+        self.start()
+        entered = threading.Event()
+        warming = threading.Thread(target=self.server.warm_up, args=(lambda: (entered.set(), gate.wait(5)),))
+        warming.start()
+        self.assertTrue(entered.wait(5))
+        speaking = threading.Thread(target=lambda: self.speak({"text": "Hi.", "voice": "af_heart"}))
+        speaking.start()
+        time.sleep(0.3)
+        self.assertEqual(self.synth.calls, [])  # the request waits for the warm-up
+        gate.set()
+        speaking.join(timeout=5)
+        warming.join(timeout=5)
+        self.assertEqual(len(self.synth.calls), 1)
+
+    def test_a_failed_warm_up_is_logged_and_harmless(self) -> None:
+        self.start()
+
+        def broken() -> None:
+            raise RuntimeError("no GPU after all")
+
+        with self.assertLogs("voisynk.server", level="WARNING") as logs:
+            self.server.warm_up(broken)
+        self.assertIn("warm-up failed: no GPU after all", logs.output[0])
+        self.assertEqual(self.speak({"text": "Hi.", "voice": "af_heart"})[0], 200)
+
+    def test_idle_exit_waits_for_the_warm_up(self) -> None:
+        gate = threading.Event()
+        self.start(idle=0.3)
+        warming = threading.Thread(target=self.server.warm_up, args=(lambda: gate.wait(5),))
+        warming.start()
+        time.sleep(0.8)
+        self.assertTrue(self.thread.is_alive())
+        gate.set()
+        warming.join(timeout=5)
+        self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
+
+
+
+class WarmUpTest(unittest.TestCase):
+    def test_speaks_once_with_the_first_voice_of_each_language(self) -> None:
+        with mock.patch.object(kokoro_engine, "synthesize") as synthesize:
+            kokoro_engine.warm_up(["af_heart", "am_adam", "bf_emma", "bm_george"])
+        self.assertEqual([call.args[1] for call in synthesize.call_args_list], ["af_heart", "bf_emma"])
+
+
+class DeviceTest(unittest.TestCase):
+    def gpus(self, mps: bool, cuda: bool):
+        return mock.patch("torch.backends.mps.is_available", return_value=mps), mock.patch(
+            "torch.cuda.is_available", return_value=cuda
+        )
+
+    def test_uses_the_requested_device(self) -> None:
+        self.assertEqual(kokoro_engine.pick_device("cpu"), "cpu")
+
+    def test_prefers_the_apple_gpu_then_nvidia_then_the_cpu(self) -> None:
+        for mps, cuda, expected in [(True, True, "mps"), (False, True, "cuda"), (False, False, "cpu")]:
+            patch_mps, patch_cuda = self.gpus(mps, cuda)
+            with patch_mps, patch_cuda:
+                self.assertEqual(kokoro_engine.pick_device(), expected)
+
+    def test_refuses_a_requested_device_that_is_not_there(self) -> None:
+        patch_mps, patch_cuda = self.gpus(False, False)
+        with patch_mps, patch_cuda, self.assertRaisesRegex(ValueError, "device 'cuda' isn't available"):
+            kokoro_engine.pick_device("cuda")
+
+    def test_picks_an_available_device_on_this_machine(self) -> None:
+        self.assertIn(kokoro_engine.pick_device(), kokoro_engine.DEVICES)
+
+
+class QuietPhonemizerTest(unittest.TestCase):
+    def test_phonemizer_warnings_stay_out_of_the_engine_log(self) -> None:
+        from phonemizer.logger import get_logger
+
+        get_logger()  # what the phonemizer does when Kokoro sets it up; it resets the logger's level
+        with self.assertNoLogs(level="WARNING"):
+            logging.getLogger("phonemizer").warning("words count mismatch on 100.0%% of the lines (1/1)")
+
+
+if __name__ == "__main__":
+    unittest.main()

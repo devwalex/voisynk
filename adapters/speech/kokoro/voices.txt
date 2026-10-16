@@ -1,0 +1,7 @@
+# Voices this engine offers (GET /api/voices), in display order: one Kokoro voice per line; "#" starts a comment.
+af_heart    # US, female (the page's default)
+af_bella    # US, female
+af_nicole   # US, female, softer
+am_michael  # US, male
+bf_emma     # UK, female
+bm_george   # UK, male

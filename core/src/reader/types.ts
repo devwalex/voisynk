@@ -95,6 +95,8 @@ export interface Reader {
   nextSentence(): void;
   /** Throws RangeError unless `rate` is a finite number above 0. */
   setSpeed(rate: number): void;
+  /** Forget the loaded speech: back to "empty" (keeping the speed), cancelling any pending load or replace. */
+  unload(): void;
   /** Release the audio. Later commands do nothing, and getState() keeps the last snapshot (possibly "loading"). */
   dispose(): void;
 }
