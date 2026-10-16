@@ -144,7 +144,7 @@ export function prepareSpeech(engine: SpeechEngine, source: string, options: Pre
 
 - It uses only Python's standard library for the server (`http.server.ThreadingHTTPServer`).
 - It binds to `127.0.0.1`.
-- **Logging:** Python `logging` to stderr, at `--log-level` (default `info`). One line per event: startup (port, device setting, cache folder), model load (device, seconds including imports), each language's pronunciation setup, each synthesis (audio length, seconds, how many times faster than real time, first chunk), warm-up, each speech request (voice, characters, cache hit or miss, time, words), failures (`5xx` at error with the traceback, `4xx` at warning) and idle exit. Plain HTTP request lines are logged at `debug`; malformed requests at warning. torch's and Kokoro's start-up warnings show only at `debug`, and the phonemizer's "words count mismatch" warnings never.
+- **Logging:** Python `logging` to stderr, at `--log-level` (default `info`). One line per event: startup (port, device setting, cache folder), model load (device, seconds including imports), each language's pronunciation setup, each synthesis (audio length, seconds, speed as a multiple of real time, first chunk), warm-up, each speech request (voice, characters, cache hit or miss, time, words), failures (`5xx` at error with the traceback, `4xx` at warning) and idle exit. Plain HTTP request lines are logged at `debug`; malformed requests at warning. torch's and Kokoro's start-up warnings, and the Hugging Face Hub's model-file checks, show only at `debug`, and the phonemizer's "words count mismatch" warnings never.
 
 | Endpoint | Response |
 | --- | --- |
