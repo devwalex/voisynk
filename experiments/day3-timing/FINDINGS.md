@@ -256,17 +256,22 @@ The page calls `reader.unload()` before generating speech for a new text and aft
 **Results:**
 - **Timings match the reference exactly.** All 7 samples with `af_heart`, and `long` with each of the other 5 voices: every word's text, start and end equals the pre-generated `out/` JSON (12 of 12, zero difference).
 - **The audio is not bit-identical, and can't be.** Kokoro adds random noise when synthesizing, so the same sentence generated twice differs by about 10% RMS, while the length and every word timing stay identical. Comparisons should use timings and length, not samples.
-- **Speed:** whole-text generation runs at 0.15–0.21× real time once the model is loaded (about 16 s for the 105 s `complex` sample). A cache hit takes about 1 ms.
+- **Speed:** whole-text generation runs at 0.15–0.21× real time on the CPU once the model is loaded (about 16 s for the 105 s `complex` sample). A cache hit takes about 1 ms.
+- **On the Apple GPU (MPS) it's 2–3× faster:** 0.06–0.11× real time once warm (`complex` in about 7 s), and all 12 timing checks still match exactly. After listening, a pasted text took about 20 s on the CPU, so the engine now picks the GPU when there is one and warms up at start.
+- **Logging:** the engine logs startup, model load, each language's pronunciation setup, warm-up, every synthesis (audio length, time, how many times faster than real time, first chunk) and every request (hit or miss, characters, time, words) to stderr; the page logs `speech ready in X · audio loaded in Y` per text to the console.
 
 **Pitfalls found:**
 - misaki resets espeak's data path when Kokoro is imported, so the macOS workaround must run after `import kokoro`, or espeak exits the whole process. `kokoro_engine.py` imports Kokoro first.
 - Each Kokoro `KPipeline` loads its own model by default, so a UK voice after a US one cost another load and about 330 MB more memory. The engine now shares one `KModel` across languages (a UK voice adds about 19 MB), and the timings still match the reference 12 of 12.
+- The first run on the Apple GPU is several times slower than later ones (it compiles kernels), and the UK pipeline is set up on first use; the start-up warm-up speaks one sentence per language to pay both before the first request.
+- A cold start is mostly not the model: the imports take about 4–5 s, the model load about 1 s, and each language's pronunciation setup (spaCy, espeak) 2–7 s. The warm-up pays all of it, about 10–17 s, before the first request.
+- The phonemizer warns "words count mismatch" on code-heavy text. It's harmless (the timings still match), but once the engine logs through Python's `logging` it flooded the log; its logger no longer passes records on.
 - Browsers need byte ranges to seek in audio, so the engine serves `Range` requests (`206`); before, Vite's static server did.
 
 **Dependency:** spaCy's `en_core_web_sm` is now a pinned dependency of the engine. Before, misaki pip-installed it on first use, which needed the network at run time.
 
 **Known gaps:**
-- The wait grows with length (about 15% of the audio duration); there's no streaming or first-chunk playback yet.
+- The wait grows with length (about 15% of the audio duration on the CPU, 6–11% on the Apple GPU); there's no streaming or first-chunk playback yet. That's the next sub-project, designed CPU-first.
 - The engine process dies if espeak hits a fatal error.
 - The cache has no size limit.
 - A superseded request can't be cancelled: a long synthesis keeps the engine busy even after the page has moved on.

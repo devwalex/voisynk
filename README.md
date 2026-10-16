@@ -29,6 +29,7 @@ The page reads text through the local speech engine. Start it in a second termin
 ```bash
 cd adapters/speech/kokoro
 uv run server.py                             # http://127.0.0.1:8787, cached in ~/Library/Caches/voisynk/speech
+uv run server.py --help                      # --device (GPU when there is one), --no-warm-up, --log-level, --idle-exit
 uv run python -m unittest                    # the engine's tests (no model needed)
 ```
 
