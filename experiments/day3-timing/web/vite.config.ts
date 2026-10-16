@@ -1,7 +1,10 @@
 import { defineConfig } from "vite";
 
-// Generated wav/json files live in ../out and are served from the site root,
-// e.g. /hello.json and /hello.wav.
+// The page talks to the local speech engine (adapters/speech/kokoro/server.py) through /api.
 export default defineConfig({
-  publicDir: "../out",
+  server: {
+    proxy: {
+      "/api": process.env.VOISYNK_ENGINE_URL ?? "http://127.0.0.1:8787",
+    },
+  },
 });
