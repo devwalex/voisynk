@@ -4,6 +4,8 @@ Heavy imports (torch, Kokoro, espeak) happen on the first synthesis, so the serv
 and a cache hit never loads the model.
 """
 
+import atexit
+import shutil
 import tempfile
 from importlib.metadata import version
 from pathlib import Path
@@ -18,7 +20,7 @@ class SynthesisError(Exception):
 
 
 def _fix_espeak_data_path() -> None:
-    """Work around espeakng-loader's bundled libespeak-ng on macOS.
+    """Work around espeakng-loader's bundled libespeak-ng on macOS (harmless elsewhere).
 
     The bundled dylib bakes in a CI-runner data path, and when misaki hands it the real
     espeak-ng-data directory it rejects it and exits ("Error processing file ... phontab").
@@ -30,6 +32,7 @@ def _fix_espeak_data_path() -> None:
 
     data = Path(espeakng_loader.get_data_path())
     shim = Path(tempfile.mkdtemp(prefix="espeak-data-"))
+    atexit.register(shutil.rmtree, shim, ignore_errors=True)
     for entry in data.iterdir():
         (shim / entry.name).symlink_to(entry)
     (shim / "espeak-ng-data").symlink_to(data)
@@ -41,7 +44,10 @@ _espeak_fixed = False
 
 
 def _pipeline_for(voice: str):
-    """One Kokoro pipeline per language (the voice's first letter), created on first use."""
+    """One Kokoro pipeline per language (the voice's first letter), created on first use.
+
+    Not thread-safe on its own: the server only calls synthesize() under its synthesis lock.
+    """
     global _espeak_fixed
     # Import Kokoro before the espeak fix: importing it (via misaki) resets the espeak data path.
     from kokoro import KPipeline

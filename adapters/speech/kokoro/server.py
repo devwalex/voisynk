@@ -6,7 +6,7 @@ Usage (from adapters/speech/kokoro):
 Endpoints (127.0.0.1 only):
     GET  /api/voices              -> ["af_heart", ...]
     POST /api/speech {text, voice} -> {text, voice, sampleRate, audio, words}  (text spoken exactly as sent)
-    GET  /api/audio/<key>.wav     -> the cached WAV
+    GET  /api/audio/<key>.wav     -> the cached WAV (supports a single byte Range, so browsers can seek)
 Errors are JSON: {"error": "..."}.
 """
 
@@ -15,7 +15,9 @@ import hashlib
 import json
 import os
 import re
+import signal
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -26,7 +28,12 @@ import kokoro_engine
 
 HERE = Path(__file__).resolve().parent
 MAX_TEXT = 100_000
-AUDIO_PATH = re.compile(r"^/api/audio/([0-9a-f]{64})\.wav$")
+# Comfortably above the largest valid body (MAX_TEXT characters, JSON-escaped), and far below anything harmful.
+MAX_BODY = 2_000_000
+# Seconds a connection may stall while sending its request; synthesis time doesn't count.
+READ_TIMEOUT = 30.0
+AUDIO_PATH = re.compile(r"/api/audio/([0-9a-f]{64})\.wav")
+RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 
 Synthesize = Callable[[str, str, Path], list[dict]]
 
@@ -48,6 +55,28 @@ def read_voices(path: Path) -> list[str]:
         if name:
             voices.append(name)
     return voices
+
+
+def byte_range(header: str | None, size: int) -> tuple[int, int, int]:
+    """(status, first, last) bytes to send for a Range header, inclusive.
+
+    200 for the whole file (no header, or one we don't parse, such as several ranges),
+    206 for one satisfiable range, 416 when the range lies outside the file.
+    """
+    match = RANGE.fullmatch(header.strip()) if header else None
+    if not match or match.groups() == ("", ""):
+        return 200, 0, size - 1
+    first, last = match.groups()
+    if first:
+        start = int(first)
+        end = min(int(last), size - 1) if last else size - 1
+    else:  # "bytes=-N": the last N bytes
+        if int(last) == 0:
+            return 416, 0, size - 1
+        start, end = max(0, size - int(last)), size - 1
+    if start >= size or start > end:
+        return 416, 0, size - 1
+    return 206, start, end
 
 
 class RequestError(Exception):
@@ -80,6 +109,10 @@ class SpeechService:
         text, voice = body.get("text"), body.get("voice")
         if not isinstance(text, str) or not isinstance(voice, str):
             raise RequestError(400, "text and voice must both be strings.")
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError as err:  # e.g. a lone surrogate escaped in the JSON
+            raise RequestError(400, "text is not valid Unicode.") from err
         # Speak the text exactly as sent: clients trim it, and the reply's text must match the request.
         if not text.strip():
             raise RequestError(400, "text is empty.")
@@ -96,14 +129,13 @@ class SpeechService:
             cached = self._cached(key)  # another request may have made it while we waited
             if cached is not None:
                 return cached
-            wav = self.cache_dir / f"{key}.wav"
-            tmp_wav = self.cache_dir / f".{key}.wav.tmp"
+            tmp_wav = self._temp(f".{key}.", ".wav.tmp")
             try:
                 words = self.synthesize(text, voice, tmp_wav)
+                os.replace(tmp_wav, self.cache_dir / f"{key}.wav")
             except Exception as err:  # SynthesisError, or anything unexpected from the synthesizer
                 tmp_wav.unlink(missing_ok=True)
                 raise RequestError(500, str(err)) from err
-            os.replace(tmp_wav, wav)
             result = {
                 "text": text,
                 "voice": voice,
@@ -111,20 +143,38 @@ class SpeechService:
                 "audio": f"/api/audio/{key}.wav",
                 "words": words,
             }
-            tmp_json = self.cache_dir / f".{key}.json.tmp"
-            tmp_json.write_text(json.dumps(result), encoding="utf-8")
-            os.replace(tmp_json, self.cache_dir / f"{key}.json")
+            # The JSON goes last: an entry counts as cached only once both files exist.
+            self._write_atomically(self.cache_dir / f"{key}.json", json.dumps(result).encode())
             return result
 
+    def _temp(self, prefix: str, suffix: str) -> Path:
+        """A new, uniquely named file in the cache directory (unique even across engine processes)."""
+        fd, name = tempfile.mkstemp(dir=self.cache_dir, prefix=prefix, suffix=suffix)
+        os.close(fd)
+        return Path(name)
+
+    def _write_atomically(self, path: Path, data: bytes) -> None:
+        tmp = self._temp(f".{path.name}.", ".tmp")
+        try:
+            tmp.write_bytes(data)
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+
     def _cached(self, key: str) -> dict | None:
+        """The cached result for `key`, or None; an unreadable entry counts as missing and is rebuilt."""
         path = self.cache_dir / f"{key}.json"
         if not path.is_file() or not (self.cache_dir / f"{key}.wav").is_file():
             return None
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
 
     def audio_file(self, path: str) -> Path | None:
         """The cached WAV for an /api/audio/<key>.wav path, or None (bad key or not cached)."""
-        match = AUDIO_PATH.match(path)
+        match = AUDIO_PATH.fullmatch(path)
         if not match:
             return None
         wav = self.cache_dir / f"{match.group(1)}.wav"
@@ -133,6 +183,11 @@ class SpeechService:
 
 class Handler(BaseHTTPRequestHandler):
     server: "EngineServer"
+
+    def setup(self) -> None:
+        # A socket timeout, so a client that stalls mid-request can't hold a handler (and idle exit) forever.
+        self.timeout = self.server.read_timeout
+        super().setup()
 
     def do_GET(self) -> None:
         with self.server.busy():
@@ -143,12 +198,7 @@ class Handler(BaseHTTPRequestHandler):
             if wav is None:
                 self.send_json(404, {"error": f"Not found: {self.path}"})
                 return
-            data = wav.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "audio/wav")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            self.send_audio(wav)
 
     def do_POST(self) -> None:
         with self.server.busy():
@@ -156,9 +206,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(404, {"error": f"Not found: {self.path}"})
                 return
             try:
-                length = int(self.headers.get("Content-Length") or 0)
+                # Requiring JSON makes browsers preflight cross-site requests, which this server never allows,
+                # so other web pages can't make it synthesize.
+                content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if content_type != "application/json":
+                    raise RequestError(415, "Send the body as application/json.")
+                length = self.headers.get("Content-Length") or "0"
+                if not length.isdigit():
+                    raise RequestError(400, "Content-Length must be a number of bytes.")
+                if int(length) > MAX_BODY:
+                    raise RequestError(413, f"Body is larger than {MAX_BODY} bytes.")
                 try:
-                    body = json.loads(self.rfile.read(length) or b"null")
+                    body = json.loads(self.rfile.read(int(length)) or b"null")
                 except (json.JSONDecodeError, UnicodeDecodeError) as err:
                     raise RequestError(400, "Body is not valid JSON.") from err
                 self.send_json(200, self.server.service.speak(body))
@@ -175,15 +234,48 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_audio(self, wav: Path) -> None:
+        """Stream the WAV, or the one byte range asked for: browsers need ranges to seek in audio."""
+        size = wav.stat().st_size
+        status, start, end = byte_range(self.headers.get("Range"), size)
+        self.send_response(status)
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 416:
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(end - start + 1))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        with wav.open("rb") as audio:
+            audio.seek(start)
+            remaining = end - start + 1
+            while remaining > 0:
+                chunk = audio.read(min(64 * 1024, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
 
 class EngineServer(ThreadingHTTPServer):
     """The HTTP server, plus an optional exit after `idle_exit_seconds` with no requests."""
 
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], service: SpeechService, idle_exit_seconds: float | None = None):
+    def __init__(
+        self,
+        address: tuple[str, int],
+        service: SpeechService,
+        idle_exit_seconds: float | None = None,
+        read_timeout: float = READ_TIMEOUT,
+    ):
         super().__init__(address, Handler)
         self.service = service
+        self.read_timeout = read_timeout
         self._active = 0
         self._last_activity = time.monotonic()
         self._activity = threading.Lock()
@@ -194,6 +286,8 @@ class EngineServer(ThreadingHTTPServer):
         return _Busy(self)
 
     def _exit_when_idle(self, limit: float) -> None:
+        # A request still sending its headers isn't counted yet; if one lands in that instant it is cut off,
+        # and the client sees the engine as gone (as it must handle anyway, e.g. if espeak kills the process).
         while True:
             time.sleep(min(limit / 4, 5.0))
             with self._activity:
@@ -220,10 +314,17 @@ class _Busy:
             self.server._last_activity = time.monotonic()
 
 
+def positive_minutes(value: str) -> float:
+    minutes = float(value)
+    if minutes <= 0:
+        raise argparse.ArgumentTypeError("must be a number of minutes above 0")
+    return minutes
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Voisynk's local Kokoro speech engine.")
     parser.add_argument("--port", type=int, default=8787)
-    parser.add_argument("--idle-exit", type=float, metavar="MINUTES", help="exit after this many idle minutes")
+    parser.add_argument("--idle-exit", type=positive_minutes, metavar="MINUTES", help="exit after this many idle minutes")
     parser.add_argument("--cache-dir", type=Path, default=None)
     args = parser.parse_args()
 
@@ -232,6 +333,8 @@ def main() -> None:
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle)
     print(f"Voisynk speech engine on http://127.0.0.1:{args.port} (cache: {cache_dir})", flush=True)
+    # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
