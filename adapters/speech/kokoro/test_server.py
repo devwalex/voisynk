@@ -4,17 +4,17 @@ import http.client
 import json
 import logging
 import socket
-import sys
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 import kokoro_engine
 import server
+
+logging.getLogger("voisynk").addHandler(logging.NullHandler())  # keep log lines out of the test output
 
 VOICES = ["af_heart", "bf_emma"]
 WAV = b"RIFF fake wav"  # 13 bytes
@@ -185,6 +185,15 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((status, again), (200, first))
         self.assertEqual(len(self.synth.calls), 2)
 
+    def test_rebuilds_a_cache_entry_without_words(self) -> None:
+        self.start()
+        _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
+        key = first["audio"].split("/")[-1].removesuffix(".wav")
+        (self.cache_dir / f"{key}.json").write_text('{"text": "Hi."}')
+        status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual((status, again), (200, first))
+        self.assertEqual(len(self.synth.calls), 2)
+
     def test_synthesizes_identical_concurrent_requests_once(self) -> None:
         gate = threading.Event()
         self.start(FakeSynth(gate=gate))
@@ -277,20 +286,25 @@ class ServerTest(unittest.TestCase):
         self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro gave no word timings.")))
         with self.assertLogs("voisynk.server", level="ERROR") as logs:
             self.speak({"text": "Hi.", "voice": "af_heart"})
-        self.assertIn("ERROR:voisynk.server:speech request failed: 500 Kokoro gave no word timings.", logs.output)
+        [line] = logs.output
+        self.assertTrue(line.startswith("ERROR:voisynk.server:speech request failed: 500 Kokoro gave no word timings."))
+        self.assertIn("Traceback", line)  # a 500 is a bug or a Kokoro failure: keep its cause
 
     def test_logs_plain_request_lines_only_at_debug(self) -> None:
         self.start()
         with self.assertLogs("voisynk.server", level="DEBUG") as logs:
             self.request("GET", "/api/voices")
         self.assertTrue(any(line.startswith("DEBUG:") and "GET /api/voices" in line for line in logs.output))
+        with self.assertNoLogs("voisynk.server", level="INFO"):
+            self.request("GET", "/api/voices")
 
     def test_warm_up_holds_the_synthesis_lock(self) -> None:
         gate = threading.Event()
         self.start()
-        warming = threading.Thread(target=self.server.service.warm_up, args=(lambda: gate.wait(5),))
+        entered = threading.Event()
+        warming = threading.Thread(target=self.server.warm_up, args=(lambda: (entered.set(), gate.wait(5)),))
         warming.start()
-        time.sleep(0.1)
+        self.assertTrue(entered.wait(5))
         speaking = threading.Thread(target=lambda: self.speak({"text": "Hi.", "voice": "af_heart"}))
         speaking.start()
         time.sleep(0.3)
@@ -307,26 +321,50 @@ class ServerTest(unittest.TestCase):
             raise RuntimeError("no GPU after all")
 
         with self.assertLogs("voisynk.server", level="WARNING") as logs:
-            self.server.service.warm_up(broken)
+            self.server.warm_up(broken)
         self.assertIn("warm-up failed: no GPU after all", logs.output[0])
         self.assertEqual(self.speak({"text": "Hi.", "voice": "af_heart"})[0], 200)
 
+    def test_idle_exit_waits_for_the_warm_up(self) -> None:
+        gate = threading.Event()
+        self.start(idle=0.3)
+        warming = threading.Thread(target=self.server.warm_up, args=(lambda: gate.wait(5),))
+        warming.start()
+        time.sleep(0.8)
+        self.assertTrue(self.thread.is_alive())
+        gate.set()
+        warming.join(timeout=5)
+        self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
 
-def fake_torch(mps: bool, cuda: bool) -> SimpleNamespace:
-    return SimpleNamespace(
-        backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: mps)),
-        cuda=SimpleNamespace(is_available=lambda: cuda),
-    )
+
+
+class WarmUpTest(unittest.TestCase):
+    def test_speaks_once_with_the_first_voice_of_each_language(self) -> None:
+        with mock.patch.object(kokoro_engine, "synthesize") as synthesize:
+            kokoro_engine.warm_up(["af_heart", "am_adam", "bf_emma", "bm_george"])
+        self.assertEqual([call.args[1] for call in synthesize.call_args_list], ["af_heart", "bf_emma"])
 
 
 class DeviceTest(unittest.TestCase):
+    def gpus(self, mps: bool, cuda: bool):
+        return mock.patch("torch.backends.mps.is_available", return_value=mps), mock.patch(
+            "torch.cuda.is_available", return_value=cuda
+        )
+
     def test_uses_the_requested_device(self) -> None:
         self.assertEqual(kokoro_engine.pick_device("cpu"), "cpu")
 
     def test_prefers_the_apple_gpu_then_nvidia_then_the_cpu(self) -> None:
         for mps, cuda, expected in [(True, True, "mps"), (False, True, "cuda"), (False, False, "cpu")]:
-            with mock.patch.dict(sys.modules, {"torch": fake_torch(mps, cuda)}):
+            patch_mps, patch_cuda = self.gpus(mps, cuda)
+            with patch_mps, patch_cuda:
                 self.assertEqual(kokoro_engine.pick_device(), expected)
+
+    def test_refuses_a_requested_device_that_is_not_there(self) -> None:
+        patch_mps, patch_cuda = self.gpus(False, False)
+        with patch_mps, patch_cuda, self.assertRaisesRegex(ValueError, "device 'cuda' isn't available"):
+            kokoro_engine.pick_device("cuda")
 
     def test_picks_an_available_device_on_this_machine(self) -> None:
         self.assertIn(kokoro_engine.pick_device(), kokoro_engine.DEVICES)

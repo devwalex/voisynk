@@ -39,16 +39,16 @@ def pick_device(requested: str | None = None) -> str:
     """`requested` if given, else the fastest available: Apple GPU (mps), then NVIDIA (cuda), then cpu.
 
     On this project's Mac the Apple GPU runs Kokoro about 2.7x faster than the CPU, with identical timings.
+    Raises ValueError when `requested` isn't available on this machine.
     """
-    if requested:
-        return requested
     import torch
 
-    if torch.backends.mps.is_available():
-        return "mps"
-    if torch.cuda.is_available():
-        return "cuda"
-    return "cpu"
+    available = {"mps": torch.backends.mps.is_available(), "cuda": torch.cuda.is_available(), "cpu": True}
+    if requested:
+        if not available[requested]:
+            raise ValueError(f"device {requested!r} isn't available on this machine")
+        return requested
+    return next(device for device, ok in available.items() if ok)
 
 
 _device: str | None = None
@@ -93,6 +93,7 @@ def _pipeline_for(voice: str):
     Not thread-safe on its own: the server only calls synthesize() under its synthesis lock.
     """
     global _espeak_fixed, _model, _device
+    started = time.perf_counter()
     # Import Kokoro before the espeak fix: importing it (via misaki) resets the espeak data path.
     from kokoro import KModel, KPipeline
 
@@ -103,10 +104,11 @@ def _pipeline_for(voice: str):
     if lang not in _pipelines:
         if _model is None:
             _device = pick_device(_device)
-            started = time.perf_counter()
             _model = KModel(repo_id=REPO_ID).to(_device).eval()
-            log.info("model loaded on %s in %.1fs", _device, time.perf_counter() - started)
+            log.info("model loaded on %s in %.1fs (imports included)", _device, time.perf_counter() - started)
+            started = time.perf_counter()
         _pipelines[lang] = KPipeline(lang_code=lang, repo_id=REPO_ID, model=_model)
+        log.info("pronunciation for language %r ready in %.1fs", lang, time.perf_counter() - started)
     return _pipelines[lang]
 
 
@@ -157,8 +159,8 @@ def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
         raise SynthesisError(f"Kokoro produced audio but no word timestamps for voice {voice}.")
     took = time.perf_counter() - started
     log.info(
-        "synthesized %.1fs of audio in %.1fs (%.2fx real time) · first chunk %.1fs · %s",
-        offset, took, took / offset, first_chunk or 0.0, _device,
+        "synthesized %.1fs of audio in %.1fs (%.1fx faster than real time) · first chunk %.1fs · %s",
+        offset, took, offset / took, first_chunk or 0.0, _device,
     )
     return words
 
@@ -170,8 +172,10 @@ def warm_up(voices: list[str]) -> None:
     language's pronunciation setup loads on its first use; this pays both early.
     """
     started = time.perf_counter()
-    first_per_language = {voice[0]: voice for voice in reversed(voices)}  # the first voice of each language
+    first_per_language: dict[str, str] = {}
+    for voice in voices:
+        first_per_language.setdefault(voice[0], voice)
     with tempfile.TemporaryDirectory() as tmp:
-        for voice in sorted(first_per_language.values(), key=voices.index):
+        for voice in first_per_language.values():
             synthesize("Getting ready to read.", voice, Path(tmp) / f"{voice}.wav")
     log.info("warm-up done in %.1fs", time.perf_counter() - started)

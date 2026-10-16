@@ -162,7 +162,7 @@ class SpeechService:
             try:
                 warm()
             except Exception as err:  # a failed warm-up only costs speed: the first request loads the model instead
-                log.warning("warm-up failed: %s", err)
+                log.warning("warm-up failed: %s", err, exc_info=True)
 
     def _temp(self, prefix: str, suffix: str) -> Path:
         """A new, uniquely named file in the cache directory (unique even across engine processes)."""
@@ -185,9 +185,10 @@ class SpeechService:
         if not path.is_file() or not (self.cache_dir / f"{key}.wav").is_file():
             return None
         try:
-            return json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
+        return data if isinstance(data, dict) and isinstance(data.get("words"), list) else None
 
     def audio_file(self, path: str) -> Path | None:
         """The cached WAV for an /api/audio/<key>.wav path, or None (bad key or not cached)."""
@@ -204,6 +205,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:
         # Every request line (voices, audio ranges, …) at debug; the useful summaries are logged at info.
         log.debug("%s %s", self.address_string(), format % args)
+
+    def log_error(self, format: str, *args: object) -> None:
+        # Malformed requests and the like: worth seeing at the default level.
+        log.warning("%s %s", self.address_string(), format % args)
 
     def setup(self) -> None:
         # A socket timeout, so a client that stalls mid-request can't hold a handler (and idle exit) forever.
@@ -243,7 +248,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise RequestError(400, "Body is not valid JSON.") from err
                 self.send_json(200, self.server.service.speak(body))
             except RequestError as err:
-                (log.error if err.status >= 500 else log.warning)("speech request failed: %s %s", err.status, err)
+                (log.error if err.status >= 500 else log.warning)(
+                    "speech request failed: %s %s", err.status, err, exc_info=err.status >= 500
+                )
                 self.send_json(err.status, {"error": str(err)})
             except TimeoutError:  # the client stalled mid-request: drop it quietly
                 self.close_connection = True
@@ -318,6 +325,11 @@ class EngineServer(ThreadingHTTPServer):
     def busy(self) -> "_Busy":
         return _Busy(self)
 
+    def warm_up(self, warm: Callable[[], None]) -> None:
+        """The service's warm-up, counted as activity: idle exit waits for it, and its clock starts after it."""
+        with self.busy():
+            self.service.warm_up(warm)
+
     def _exit_when_idle(self, limit: float) -> None:
         # A request still sending its headers isn't counted yet; if one lands in that instant it is cut off,
         # and the client sees the engine as gone (as it must handle anyway, e.g. if espeak kills the process).
@@ -365,6 +377,15 @@ def main() -> None:
     parser.add_argument("--log-level", choices=("debug", "info", "warning"), default="info")
     args = parser.parse_args()
     logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
+    # torch and Kokoro warn about internals on every start (dropout, weight_norm, …): harmless, so only at debug.
+    logging.captureWarnings(True)
+    if args.log_level != "debug":
+        logging.getLogger("py.warnings").setLevel(logging.ERROR)
+    if args.device != "auto":
+        try:
+            kokoro_engine.pick_device(args.device)
+        except ValueError as err:
+            parser.error(str(err))
 
     cache_dir = args.cache_dir or default_cache_dir()
     # Picked when the model loads (which logs it), so the port opens without waiting for torch.
@@ -376,7 +397,7 @@ def main() -> None:
     port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
     log.info("engine on http://127.0.0.1:%d · device %s · cache %s", port, args.device, cache_dir)
     if not args.no_warm_up:
-        threading.Thread(target=service.warm_up, args=(lambda: kokoro_engine.warm_up(voices),), daemon=True).start()
+        threading.Thread(target=server.warm_up, args=(lambda: kokoro_engine.warm_up(voices),), daemon=True).start()
     # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
