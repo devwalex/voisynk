@@ -1,14 +1,24 @@
 """Kokoro speech with native word timings: the engine behind server.py.
 
-Heavy imports (torch, Kokoro, espeak) happen on the first synthesis, so the server starts fast
-and a cache hit never loads the model.
+Heavy imports (Kokoro, espeak) happen on the first synthesis or warm-up, so a cache hit never
+needs the model.
 """
 
 import atexit
+import logging
+import os
 import shutil
 import tempfile
+import time
 from importlib.metadata import version
 from pathlib import Path
+
+# Let operations the Apple GPU (MPS) lacks run on the CPU instead of failing. Must be set before torch loads.
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
+log = logging.getLogger("voisynk.engine")
+# The phonemizer warns about every code block ("words count mismatch"); harmless, and it drowns the useful lines.
+logging.getLogger("phonemizer").setLevel(logging.ERROR)
 
 SAMPLE_RATE = 24_000
 REPO_ID = "hexgrad/Kokoro-82M"
@@ -17,8 +27,36 @@ REPO_ID = "hexgrad/Kokoro-82M"
 ENGINE_VERSION = f"kokoro-{version('kokoro')}+misaki-{version('misaki')}/1"
 
 
+DEVICES = ("cpu", "mps", "cuda")
+
+
 class SynthesisError(Exception):
     """Kokoro could not produce audio with word timings for a request."""
+
+
+def pick_device(requested: str | None = None) -> str:
+    """`requested` if given, else the fastest available: Apple GPU (mps), then NVIDIA (cuda), then cpu.
+
+    On this project's Mac the Apple GPU runs Kokoro about 2.7x faster than the CPU, with identical timings.
+    """
+    if requested:
+        return requested
+    import torch
+
+    if torch.backends.mps.is_available():
+        return "mps"
+    if torch.cuda.is_available():
+        return "cuda"
+    return "cpu"
+
+
+_device: str | None = None
+
+
+def configure(device: str) -> None:
+    """Choose the device the model will run on. Call before the first synthesis."""
+    global _device
+    _device = device
 
 
 def _fix_espeak_data_path() -> None:
@@ -53,9 +91,8 @@ def _pipeline_for(voice: str):
     would cost another load and about 330 MB more memory.
     Not thread-safe on its own: the server only calls synthesize() under its synthesis lock.
     """
-    global _espeak_fixed, _model
+    global _espeak_fixed, _model, _device
     # Import Kokoro before the espeak fix: importing it (via misaki) resets the espeak data path.
-    import torch
     from kokoro import KModel, KPipeline
 
     if not _espeak_fixed:
@@ -64,8 +101,10 @@ def _pipeline_for(voice: str):
     lang = voice[0]
     if lang not in _pipelines:
         if _model is None:
-            device = "cuda" if torch.cuda.is_available() else "cpu"  # what KPipeline would choose itself
-            _model = KModel(repo_id=REPO_ID).to(device).eval()
+            _device = _device or pick_device()
+            started = time.perf_counter()
+            _model = KModel(repo_id=REPO_ID).to(_device).eval()
+            log.info("model loaded on %s in %.1fs", _device, time.perf_counter() - started)
         _pipelines[lang] = KPipeline(lang_code=lang, repo_id=REPO_ID, model=_model)
     return _pipelines[lang]
 
@@ -84,8 +123,10 @@ def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
 
     words: list[dict] = []
     offset = 0.0
+    first_chunk: float | None = None
     try:
         pipeline = _pipeline_for(voice)
+        started = time.perf_counter()
         with sf.SoundFile(wav_path, "w", samplerate=SAMPLE_RATE, channels=1, format="WAV", subtype="PCM_16") as wav:
             for result in pipeline(text, voice=voice):
                 if result.audio is None:
@@ -105,10 +146,31 @@ def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
                     )
                 wav.write(audio)
                 offset += len(audio) / SAMPLE_RATE
+                if first_chunk is None:
+                    first_chunk = time.perf_counter() - started
     except Exception as err:  # Kokoro raises when a voice can't be loaded or synthesis fails
         raise SynthesisError(f"Kokoro could not synthesize with voice {voice}: {err}") from err
     if offset == 0:
         raise SynthesisError(f"Kokoro produced no audio for voice {voice}.")
     if not words:
         raise SynthesisError(f"Kokoro produced audio but no word timestamps for voice {voice}.")
+    took = time.perf_counter() - started
+    log.info(
+        "synthesized %.1fs of audio in %.1fs (%.2fx real time) · first chunk %.1fs · %s",
+        offset, took, took / offset, first_chunk or 0.0, _device,
+    )
     return words
+
+
+def warm_up(voices: list[str]) -> None:
+    """Load the model and speak one short sentence per language, so first requests needn't wait for either.
+
+    On the Apple GPU the very first run is several times slower (it compiles its kernels), and each
+    language's pronunciation setup loads on its first use; this pays both early.
+    """
+    started = time.perf_counter()
+    first_per_language = {voice[0]: voice for voice in reversed(voices)}  # the first voice of each language
+    with tempfile.TemporaryDirectory() as tmp:
+        for voice in sorted(first_per_language.values(), key=voices.index):
+            synthesize("Getting ready to read.", voice, Path(tmp) / f"{voice}.wav")
+    log.info("warm-up done in %.1fs", time.perf_counter() - started)

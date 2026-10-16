@@ -258,6 +258,57 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(self.thread.is_alive())
         stalled.close()
 
+    def test_logs_each_speech_request_with_its_timing(self) -> None:
+        self.start()
+        with self.assertLogs("voisynk.server", level="INFO") as logs:
+            self.speak({"text": "Hi there.", "voice": "af_heart"})
+            self.speak({"text": "Hi there.", "voice": "af_heart"})
+            self.speak({"text": "Hi.", "voice": "zz_nobody"})
+        lines = "\n".join(logs.output)
+        self.assertRegex(lines, r"speech af_heart · 9 chars · miss · [\d.]+s · 2 words")
+        self.assertRegex(lines, r"speech af_heart · 9 chars · hit · \d+ ms")
+        self.assertIn("WARNING:voisynk.server:speech request failed: 400 Unknown voice 'zz_nobody'", lines)
+
+    def test_logs_plain_request_lines_only_at_debug(self) -> None:
+        self.start()
+        with self.assertLogs("voisynk.server", level="DEBUG") as logs:
+            self.request("GET", "/api/voices")
+        self.assertTrue(any(line.startswith("DEBUG:") and "GET /api/voices" in line for line in logs.output))
+
+    def test_warm_up_holds_the_synthesis_lock(self) -> None:
+        gate = threading.Event()
+        self.start()
+        warming = threading.Thread(target=self.server.service.warm_up, args=(lambda: gate.wait(5),))
+        warming.start()
+        time.sleep(0.1)
+        speaking = threading.Thread(target=lambda: self.speak({"text": "Hi.", "voice": "af_heart"}))
+        speaking.start()
+        time.sleep(0.3)
+        self.assertEqual(self.synth.calls, [])  # the request waits for the warm-up
+        gate.set()
+        speaking.join(timeout=5)
+        warming.join(timeout=5)
+        self.assertEqual(len(self.synth.calls), 1)
+
+    def test_a_failed_warm_up_is_logged_and_harmless(self) -> None:
+        self.start()
+
+        def broken() -> None:
+            raise RuntimeError("no GPU after all")
+
+        with self.assertLogs("voisynk.server", level="WARNING") as logs:
+            self.server.service.warm_up(broken)
+        self.assertIn("warm-up failed: no GPU after all", logs.output[0])
+        self.assertEqual(self.speak({"text": "Hi.", "voice": "af_heart"})[0], 200)
+
+
+class DeviceTest(unittest.TestCase):
+    def test_uses_the_requested_device(self) -> None:
+        self.assertEqual(kokoro_engine.pick_device("cpu"), "cpu")
+
+    def test_picks_an_available_device_by_itself(self) -> None:
+        self.assertIn(kokoro_engine.pick_device(), kokoro_engine.DEVICES)
+
 
 if __name__ == "__main__":
     unittest.main()

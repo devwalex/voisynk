@@ -2,6 +2,7 @@
 
 Usage (from adapters/speech/kokoro):
     uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]
+                     [--device auto|cpu|mps|cuda] [--no-warm-up] [--log-level debug|info|warning]
 
 Endpoints (127.0.0.1 only):
     GET  /api/voices              -> ["af_heart", ...]
@@ -13,6 +14,7 @@ Errors are JSON: {"error": "..."}.
 import argparse
 import hashlib
 import json
+import logging
 import os
 import re
 import signal
@@ -36,6 +38,8 @@ AUDIO_PATH = re.compile(r"/api/audio/([0-9a-f]{64})\.wav")
 RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 
 Synthesize = Callable[[str, str, Path], list[dict]]
+
+log = logging.getLogger("voisynk.server")
 
 
 def default_cache_dir() -> Path:
@@ -121,13 +125,17 @@ class SpeechService:
         if voice not in self.voices:
             raise RequestError(400, f"Unknown voice {voice!r}. Available: {', '.join(self.voices)}.")
 
+        started = time.perf_counter()
+        label = f"speech {voice} · {len(text):,} chars"
         key = self.key(text, voice)
         cached = self._cached(key)
         if cached is not None:
+            log.info("%s · hit · %.0f ms", label, (time.perf_counter() - started) * 1000)
             return cached
         with self.lock:
             cached = self._cached(key)  # another request may have made it while we waited
             if cached is not None:
+                log.info("%s · hit after waiting · %.1fs", label, time.perf_counter() - started)
                 return cached
             tmp_wav = self._temp(f".{key}.", ".wav.tmp")
             try:
@@ -145,7 +153,16 @@ class SpeechService:
             }
             # The JSON goes last: an entry counts as cached only once both files exist.
             self._write_atomically(self.cache_dir / f"{key}.json", json.dumps(result).encode())
+            log.info("%s · miss · %.1fs · %d words", label, time.perf_counter() - started, len(words))
             return result
+
+    def warm_up(self, warm: Callable[[], None]) -> None:
+        """Run `warm` (e.g. load the model) under the synthesis lock, so requests wait for it instead of racing it."""
+        with self.lock:
+            try:
+                warm()
+            except Exception as err:  # a failed warm-up only costs speed: the first request loads the model instead
+                log.warning("warm-up failed: %s", err)
 
     def _temp(self, prefix: str, suffix: str) -> Path:
         """A new, uniquely named file in the cache directory (unique even across engine processes)."""
@@ -183,6 +200,10 @@ class SpeechService:
 
 class Handler(BaseHTTPRequestHandler):
     server: "EngineServer"
+
+    def log_message(self, format: str, *args: object) -> None:
+        # Every request line (voices, audio ranges, …) at debug; the useful summaries are logged at info.
+        log.debug("%s %s", self.address_string(), format % args)
 
     def setup(self) -> None:
         # A socket timeout, so a client that stalls mid-request can't hold a handler (and idle exit) forever.
@@ -222,12 +243,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise RequestError(400, "Body is not valid JSON.") from err
                 self.send_json(200, self.server.service.speak(body))
             except RequestError as err:
+                (log.error if err.status >= 500 else log.warning)("speech request failed: %s %s", err.status, err)
                 self.send_json(err.status, {"error": str(err)})
             except TimeoutError:  # the client stalled mid-request: drop it quietly
                 self.close_connection = True
             except (BrokenPipeError, ConnectionResetError):  # the client left (e.g. a page reload); the result is cached
                 self.close_connection = True
             except Exception as err:  # never leave the client without an answer
+                log.exception("speech request failed")
                 self.send_json(500, {"error": f"Speech engine error: {err}"})
 
     def send_json(self, status: int, body: object) -> None:
@@ -303,7 +326,7 @@ class EngineServer(ThreadingHTTPServer):
             with self._activity:
                 idle = self._active == 0 and time.monotonic() - self._last_activity >= limit
             if idle:
-                print(f"Idle for {limit:g}s; exiting.", file=sys.stderr, flush=True)
+                log.info("idle for %gs; exiting", limit)
                 self.shutdown()
                 return
 
@@ -336,14 +359,24 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--idle-exit", type=positive_minutes, metavar="MINUTES", help="exit after this many idle minutes")
     parser.add_argument("--cache-dir", type=Path, default=None)
+    parser.add_argument("--device", choices=("auto", *kokoro_engine.DEVICES), default="auto",
+                        help="where the model runs (default: the Apple GPU or an NVIDIA GPU if there is one, else the CPU)")
+    parser.add_argument("--no-warm-up", action="store_true", help="load the model on the first request instead of at start")
+    parser.add_argument("--log-level", choices=("debug", "info", "warning"), default="info")
     args = parser.parse_args()
+    logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
 
     cache_dir = args.cache_dir or default_cache_dir()
-    service = SpeechService(cache_dir, read_voices(HERE / "voices.txt"), kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
+    device = kokoro_engine.pick_device(None if args.device == "auto" else args.device)
+    kokoro_engine.configure(device)
+    voices = read_voices(HERE / "voices.txt")
+    service = SpeechService(cache_dir, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle)
     port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
-    print(f"Voisynk speech engine on http://127.0.0.1:{port} (cache: {cache_dir})", flush=True)
+    log.info("engine on http://127.0.0.1:%d · device %s · cache %s", port, device, cache_dir)
+    if not args.no_warm_up:
+        threading.Thread(target=service.warm_up, args=(lambda: kokoro_engine.warm_up(voices),), daemon=True).start()
     # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:

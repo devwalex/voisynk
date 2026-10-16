@@ -130,6 +130,9 @@ function togglePlay(): void {
 /** A readable message for anything thrown. */
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
+/** Milliseconds as "1.2s", for the console timing line. */
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+
 /** Unload the Reader and clear the text: nothing old stays playable or on screen. */
 function clearText(): void {
   reader.unload();
@@ -174,15 +177,18 @@ async function open(choice: Choice, voice: string, keepPlace: boolean): Promise<
   const sameText = keepPlace && opened?.source === choice.source && opened.format === choice.format;
   if (!sameText) clearText(); // new text: nothing old stays playable while this one is generated
   showStatus("Generating speech…");
+  const started = performance.now();
   try {
     const { timeline, audio: source } = await prepareSpeech(engine, choice.source, { voice, format: choice.format });
     if (id !== requestId) return; // a newer choice was made; let it win
+    const ready = performance.now();
     render(timeline.words, timeline.speakable.source);
     spokenBox.textContent = timeline.speakable.speakable;
     opened = choice;
     showStatus("Loading audio…");
     await (sameText ? reader.replace(timeline, source) : reader.load(timeline, source));
     if (id === requestId) showStatus(null);
+    console.log(`speech ready in ${seconds(ready - started)} · audio loaded in ${seconds(performance.now() - ready)} (${voice})`);
   } catch (err) {
     if (id === requestId) fail(message(err));
   }
