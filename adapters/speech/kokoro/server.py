@@ -212,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
                 if content_type != "application/json":
                     raise RequestError(415, "Send the body as application/json.")
                 length = self.headers.get("Content-Length") or "0"
-                if not length.isdigit():
+                if not (length.isascii() and length.isdigit()):
                     raise RequestError(400, "Content-Length must be a number of bytes.")
                 if int(length) > MAX_BODY:
                     raise RequestError(413, f"Body is larger than {MAX_BODY} bytes.")
@@ -223,6 +223,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, self.server.service.speak(body))
             except RequestError as err:
                 self.send_json(err.status, {"error": str(err)})
+            except TimeoutError:  # the client stalled mid-request: drop it quietly
+                self.close_connection = True
             except Exception as err:  # never leave the client without an answer
                 self.send_json(500, {"error": f"Speech engine error: {err}"})
 
@@ -250,15 +252,18 @@ class Handler(BaseHTTPRequestHandler):
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
-        with wav.open("rb") as audio:
-            audio.seek(start)
-            remaining = end - start + 1
-            while remaining > 0:
-                chunk = audio.read(min(64 * 1024, remaining))
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
-                remaining -= len(chunk)
+        try:
+            with wav.open("rb") as audio:
+                audio.seek(start)
+                remaining = end - start + 1
+                while remaining > 0:
+                    chunk = audio.read(min(64 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):  # browsers often abort audio requests mid-way; normal
+            self.close_connection = True
 
 
 class EngineServer(ThreadingHTTPServer):

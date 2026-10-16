@@ -122,13 +122,14 @@ class ServerTest(unittest.TestCase):
 
     def test_rejects_a_bad_content_length_with_400(self) -> None:
         self.start()
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        conn.putrequest("POST", "/api/speech")
-        conn.putheader("Content-Type", "application/json")
-        conn.putheader("Content-Length", "abc")
-        conn.endheaders()
-        self.assertEqual(conn.getresponse().status, 400)
-        conn.close()
+        for length in ["abc", "\xb2"]:  # "²" is a digit to str.isdigit(), but not to int()
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            conn.putrequest("POST", "/api/speech")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", length)
+            conn.endheaders()
+            self.assertEqual(conn.getresponse().status, 400, repr(length))
+            conn.close()
 
     def test_rejects_a_body_that_is_too_large_with_413_without_reading_it(self) -> None:
         self.start()
@@ -246,10 +247,12 @@ class ServerTest(unittest.TestCase):
         self.thread.join(timeout=3)
         self.assertFalse(self.thread.is_alive())
 
-    def test_drops_a_stalled_connection_so_idle_exit_still_happens(self) -> None:
+    def test_drops_a_stalled_connection_quietly_so_idle_exit_still_happens(self) -> None:
         self.start(idle=0.3, read_timeout=0.3)
         stalled = socket.create_connection(("127.0.0.1", self.port))
         stalled.sendall(b"POST /api/speech HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+        stalled.settimeout(3)
+        self.assertEqual(stalled.recv(1024), b"")  # closed without an answer, rather than a 500
         self.thread.join(timeout=4)
         self.assertFalse(self.thread.is_alive())
         stalled.close()
