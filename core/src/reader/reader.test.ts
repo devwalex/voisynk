@@ -615,6 +615,17 @@ describe("unload", () => {
     expect(audio.calls).toEqual([]);
   });
 
+  it("lets a later load work normally", async () => {
+    const { audio, reader } = await loadedReader();
+    reader.unload();
+    const loading = reader.load(STORY, "b.wav");
+    audio.resolveLoad("b.wav");
+    await loading;
+    expect(reader.getState()).toMatchObject({ status: "stopped", timeline: STORY, currentWord: -1 });
+    reader.play();
+    expect(reader.getState().status).toBe("playing");
+  });
+
   it("does nothing after dispose", async () => {
     const { audio, reader } = await loadedReader();
     reader.dispose();
