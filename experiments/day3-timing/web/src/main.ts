@@ -127,29 +127,41 @@ function togglePlay(): void {
   else reader.play();
 }
 
-/** Unload the Reader and clear the text after something can't be read. */
-function fail(message: string): void {
+/** A readable message for anything thrown. */
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Unload the Reader and clear the text: nothing old stays playable or on screen. */
+function clearText(): void {
   reader.unload();
   opened = null;
   render([], "");
   spokenBox.textContent = "";
-  showStatus(null);
-  showError(message);
 }
 
-/** Fill the voice dropdown from the engine, once; false (with an error shown) if the engine can't be reached. */
-async function ensureVoices(): Promise<boolean> {
-  if (voiceSelect.options.length > 0) return true;
-  try {
-    const voices = await engine.voices();
-    if (voices.length === 0) throw new Error("The speech engine has no voices.");
-    const first = voices.includes(DEFAULT_VOICE) ? DEFAULT_VOICE : voices[0];
-    voiceSelect.replaceChildren(...voices.map((voice) => new Option(voiceLabel(voice), voice, false, voice === first)));
-    return true;
-  } catch (err) {
-    fail(err instanceof Error ? err.message : String(err));
-    return false;
-  }
+/** Clear everything after something can't be read, and say why. */
+function fail(error: string): void {
+  clearText();
+  showStatus(null);
+  showError(error);
+}
+
+/** The voices request in flight, shared by every choice made while it runs. */
+let voicesLoading: Promise<void> | null = null;
+
+/** Fill the voice dropdown from the engine, once; rejects if the engine can't be reached. */
+function loadVoices(): Promise<void> {
+  if (voiceSelect.options.length > 0) return Promise.resolve();
+  voicesLoading ??= engine
+    .voices()
+    .then((voices) => {
+      if (voices.length === 0) throw new Error("The speech engine has no voices.");
+      const first = voices.includes(DEFAULT_VOICE) ? DEFAULT_VOICE : voices[0];
+      voiceSelect.replaceChildren(...voices.map((voice) => new Option(voiceLabel(voice), voice, false, voice === first)));
+    })
+    .finally(() => {
+      voicesLoading = null;
+    });
+  return voicesLoading;
 }
 
 /**
@@ -160,13 +172,7 @@ async function open(choice: Choice, voice: string, keepPlace: boolean): Promise<
   const id = ++requestId;
   errorBox.hidden = true;
   const sameText = keepPlace && opened?.source === choice.source && opened.format === choice.format;
-  if (!sameText) {
-    // New text: nothing old stays playable while this one is generated.
-    reader.unload();
-    opened = null;
-    render([], "");
-    spokenBox.textContent = "";
-  }
+  if (!sameText) clearText(); // new text: nothing old stays playable while this one is generated
   showStatus("Generating speech…");
   try {
     const { timeline, audio: source } = await prepareSpeech(engine, choice.source, { voice, format: choice.format });
@@ -174,17 +180,28 @@ async function open(choice: Choice, voice: string, keepPlace: boolean): Promise<
     render(timeline.words, timeline.speakable.source);
     spokenBox.textContent = timeline.speakable.speakable;
     opened = choice;
-    showStatus(null);
+    showStatus("Loading audio…");
     await (sameText ? reader.replace(timeline, source) : reader.load(timeline, source));
+    if (id === requestId) showStatus(null);
   } catch (err) {
-    if (id === requestId) fail(err instanceof Error ? err.message : String(err));
+    if (id === requestId) fail(message(err));
   }
 }
 
-/** Read a new text from the start, in the selected voice. */
+/** Read a new text from the start, in the selected voice (once the engine's voices are known). */
 async function choose(choice: Choice): Promise<void> {
   chosen = choice;
-  if (await ensureVoices()) await open(choice, voiceSelect.value, false);
+  const id = ++requestId;
+  errorBox.hidden = true;
+  clearText();
+  if (voiceSelect.options.length === 0) showStatus("Connecting to the speech engine…");
+  try {
+    await loadVoices();
+  } catch (err) {
+    if (id === requestId) fail(message(err));
+    return;
+  }
+  if (id === requestId) await open(choice, voiceSelect.value, false);
 }
 
 /** The Reader error on screen, if any, so it can be hidden again once the Reader clears it. */
@@ -229,7 +246,14 @@ stopButton.addEventListener("click", () => reader.stop());
 const applySpeed = () => reader.setSpeed(Number(speedSelect.value));
 speedSelect.addEventListener("change", applySpeed);
 sampleSelect.addEventListener("change", () => void choose(SAMPLES[sampleSelect.value]));
-readButton.addEventListener("click", () => void choose({ source: yourText.value, format: formatSelect.value as SourceFormat }));
+readButton.addEventListener("click", () => {
+  if (!yourText.value.trim()) {
+    showError("Type or paste some text to read first.");
+    return;
+  }
+  sampleSelect.selectedIndex = -1; // so picking any sample afterwards reads it, even the one shown before
+  void choose({ source: yourText.value, format: formatSelect.value as SourceFormat });
+});
 voiceSelect.addEventListener("change", () => {
   if (chosen) void open(chosen, voiceSelect.value, true);
 });
