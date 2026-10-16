@@ -377,10 +377,13 @@ def main() -> None:
     parser.add_argument("--log-level", choices=("debug", "info", "warning"), default="info")
     args = parser.parse_args()
     logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
-    # torch and Kokoro warn about internals on every start (dropout, weight_norm, …): harmless, so only at debug.
+    # Only at debug: torch's and Kokoro's warnings about internals on every start (dropout, weight_norm, …),
+    # and the Hugging Face Hub checking the model files (a line per file, and a note about tokens).
     logging.captureWarnings(True)
     if args.log_level != "debug":
-        logging.getLogger("py.warnings").setLevel(logging.ERROR)
+        for name in ("py.warnings", "httpx"):
+            logging.getLogger(name).setLevel(logging.ERROR)
+        os.environ.setdefault("HF_HUB_VERBOSITY", "error")  # the Hub sets its logger's level from this when imported
     if args.device != "auto":
         try:
             kokoro_engine.pick_device(args.device)

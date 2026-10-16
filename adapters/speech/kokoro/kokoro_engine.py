@@ -159,7 +159,7 @@ def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
         raise SynthesisError(f"Kokoro produced audio but no word timestamps for voice {voice}.")
     took = time.perf_counter() - started
     log.info(
-        "synthesized %.1fs of audio in %.1fs (%.1fx faster than real time) · first chunk %.1fs · %s",
+        "synthesized %.1fs of audio in %.1fs (%.1fx real-time speed) · first chunk %.1fs · %s",
         offset, took, offset / took, first_chunk or 0.0, _device,
     )
     return words
