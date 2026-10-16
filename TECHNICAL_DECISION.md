@@ -820,3 +820,24 @@ Everything else can eventually plug into this foundation.
 
 ---
 
+# 20. Speech Engine (2026-10-15)
+
+Kokoro (§4) now runs as a **local Python HTTP engine** behind Core's `SpeechEngine` interface (`adapters/speech/kokoro/server.py`). Core never fetches anything itself: `prepareSpeech` calls the interface, and the engine returns word timings plus an audio URL it owns.
+
+Measured on the development Mac (CPU, `af_heart`):
+
+| Measure | Value |
+| --- | --- |
+| Cold start | about 8 s (imports 5.3 s, model load 2.7 s), paid on the first request that misses the cache |
+| Generation speed | 0.15–0.21× real time: a 105 s text takes about 16 s |
+| Memory | about 1.0 GB after the model loads; about 2.0 GB peak during a 105 s text |
+| On disk | Python environment 909 MB (torch 553 MB); model 327 MB, plus about 0.5 MB per voice |
+
+How it stays light: the model loads lazily, results are cached on disk (a repeat takes about 1 ms and never loads the model), the engine isn't needed during playback, and `--idle-exit N` frees all of it after N idle minutes.
+
+**Still to decide, in the packaging sub-project, after a short spike:** how the engine ships without a Python install.
+
+- **Frozen Python sidecar** (for example PyInstaller, started by Tauri): the same code and timings we validated, but likely 1 GB or more per platform, mostly torch.
+- **ONNX engine** (Rust in Tauri, or in the webview): much smaller, but whether it gives word timestamps, and whether its phonemizer matches misaki + espeak, is unproven.
+
+Either one plugs in behind `SpeechEngine` without changing Core, the Reader or the UI.

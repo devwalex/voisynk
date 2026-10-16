@@ -245,10 +245,37 @@ Spec: `docs/superpowers/specs/2026-10-12-voices-design.md`.
 - The voice choice isn't remembered across reloads.
 - `out/` holds about 150 MB of audio.
 
+## 7f. Live speech
+
+Spec: `docs/superpowers/specs/2026-10-15-speech-engine-design.md`.
+
+**How it works:** the page no longer needs pre-generated audio. Samples and pasted text (Text or Markdown) go through Core's `prepareSpeech` to the local engine (`cd adapters/speech/kokoro && uv run server.py`), and Vite forwards `/api` to it. Results are cached on disk, so a repeat is instant.
+
+The page calls `reader.unload()` before generating speech for a new text and after any failure, so old audio can never play behind an error or while new speech is generated.
+
+**Results:**
+- **Timings match the reference exactly.** All 7 samples with `af_heart`, and `long` with each of the other 5 voices: every word's text, start and end equals the pre-generated `out/` JSON (12 of 12, zero difference).
+- **The audio is not bit-identical, and can't be.** Kokoro adds random noise when synthesizing, so the same sentence generated twice differs by about 10% RMS, while the length and every word timing stay identical. Comparisons should use timings and length, not samples.
+- **Speed:** whole-text generation runs at 0.15–0.21× real time once the model is loaded (about 16 s for the 105 s `complex` sample). A cache hit takes about 1 ms.
+
+**Pitfall found:** misaki resets espeak's data path when Kokoro is imported, so the macOS workaround must run after `import kokoro`, or espeak exits the whole process. `kokoro_engine.py` imports Kokoro first.
+
+**Dependency:** spaCy's `en_core_web_sm` is now a pinned dependency of the engine. Before, misaki pip-installed it on first use, which needed the network at run time.
+
+**Known gaps:**
+- The wait grows with length (about 15% of the audio duration); there's no streaming or first-chunk playback yet.
+- The engine process dies if espeak hits a fatal error.
+- The cache has no size limit.
+- A superseded request can't be cancelled: a long synthesis keeps the engine busy even after the page has moved on.
+- Requests queue: the engine synthesizes one at a time, so choosing a long text and then a short one makes the short one wait (the long one is cached for later).
+- The page has no request timeout: a hung engine leaves "Generating speech…" up until another choice.
+- Building the timeline grows faster than linearly on very large texts (about 15 s for 200,000 words). That's small next to synthesis time today, but worth fixing before chunked synthesis.
+
 ## 8. Changes to TECHNICAL_DECISION.md
 
 - **§4 (TTS engine decision):** choose **Kokoro** as the first engine. It provides native word timings, so the MVP doesn't need an aligner.
 - **§7 (Alignment engine):** keep the boundary, but defer building any aligner.
 - **New, under Text Processing:** a **speakable-text layer** with source-range mapping is required for technical text (code, file names, URLs, symbols). Built and validated in §7a. It should move into `core/text/` with the next Core work.
   - **Done (2026-10-13):** the speakable layer and sentences now live in `core/src/text/`, and word mapping, lookup and seeking in `core/src/timing/`, as the `@voisynk/core` package. The page uses Core's `buildTimeline` facade. The speakable output for all 7 inputs is byte-identical, and the word ranges for all 42 sample × voice files are identical.
-- **§10–§12 (reading state, playback controls, events):** built as Core's Reader (`core/src/reader/`, 2026-10-14). The page drives all playback through it, via an `<audio>` adapter (`web/src/htmlAudio.ts`). One change from §12: UIs observe **state snapshots** (`getState`/`subscribe`) instead of named events such as `wordChanged`. A word change is a new snapshot whose `currentWord` differs. Known gap: the Reader has no unload command, so after a sample fails to load, the previous audio stays loaded (stopped) behind the error. Play, Space and ←/→ then still play that hidden sample, and the page's error stays on screen.
+- **§10–§12 (reading state, playback controls, events):** built as Core's Reader (`core/src/reader/`, 2026-10-14). The page drives all playback through it, via an `<audio>` adapter (`web/src/htmlAudio.ts`). One change from §12: UIs observe **state snapshots** (`getState`/`subscribe`) instead of named events such as `wordChanged`. A word change is a new snapshot whose `currentWord` differs. Known gap: the Reader has no unload command, so after a sample fails to load, the previous audio stays loaded (stopped) behind the error. Play, Space and ←/→ then still play that hidden sample, and the page's error stays on screen. **Closed (2026-10-16):** the page now calls `reader.unload()` before each new text and after any failure (§7f).
+- **Speech engine (2026-10-15):** Kokoro runs as a local Python HTTP engine behind Core's `SpeechEngine`, with lazy loading, a disk cache and an optional idle exit. See TECHNICAL_DECISION.md §20 for the numbers, and for the packaging decision (frozen Python sidecar or ONNX) that is still open.
