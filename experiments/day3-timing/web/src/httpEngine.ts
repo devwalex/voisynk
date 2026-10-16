@@ -2,7 +2,7 @@ import type { Speech, SpeechEngine } from "@voisynk/core";
 
 /**
  * A SpeechEngine backed by the local speech server (adapters/speech/kokoro/server.py) at `base`.
- * `base` must be a same-origin path ending in /api: the server answers with /api/audio/... URLs.
+ * `base` must be exactly "/api" on the page's own origin: the server answers with root-relative /api/audio/... URLs.
  * Moves to interfaces/ with the desktop app.
  */
 export function createHttpEngine(base = "/api"): SpeechEngine {

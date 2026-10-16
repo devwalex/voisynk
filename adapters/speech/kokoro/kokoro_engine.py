@@ -11,8 +11,10 @@ from importlib.metadata import version
 from pathlib import Path
 
 SAMPLE_RATE = 24_000
-# Part of every cache key. Bump the suffix when the output for the same input would change.
-ENGINE_VERSION = f"kokoro-{version('kokoro')}/1"
+REPO_ID = "hexgrad/Kokoro-82M"
+# Part of every cache key: Kokoro and its phonemizer (misaki) both shape the timings.
+# Bump the suffix when the output for the same input would change.
+ENGINE_VERSION = f"kokoro-{version('kokoro')}+misaki-{version('misaki')}/1"
 
 
 class SynthesisError(Exception):
@@ -40,24 +42,31 @@ def _fix_espeak_data_path() -> None:
 
 
 _pipelines: dict = {}
+_model = None
 _espeak_fixed = False
 
 
 def _pipeline_for(voice: str):
     """One Kokoro pipeline per language (the voice's first letter), created on first use.
 
+    All pipelines share one model: the weights are the same for every language, and a second copy
+    would cost another load and about 330 MB more memory.
     Not thread-safe on its own: the server only calls synthesize() under its synthesis lock.
     """
-    global _espeak_fixed
+    global _espeak_fixed, _model
     # Import Kokoro before the espeak fix: importing it (via misaki) resets the espeak data path.
-    from kokoro import KPipeline
+    import torch
+    from kokoro import KModel, KPipeline
 
     if not _espeak_fixed:
         _fix_espeak_data_path()
         _espeak_fixed = True
     lang = voice[0]
     if lang not in _pipelines:
-        _pipelines[lang] = KPipeline(lang_code=lang)
+        if _model is None:
+            device = "cuda" if torch.cuda.is_available() else "cpu"  # what KPipeline would choose itself
+            _model = KModel(repo_id=REPO_ID).to(device).eval()
+        _pipelines[lang] = KPipeline(lang_code=lang, repo_id=REPO_ID, model=_model)
     return _pipelines[lang]
 
 

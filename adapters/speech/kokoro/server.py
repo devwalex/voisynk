@@ -225,6 +225,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(err.status, {"error": str(err)})
             except TimeoutError:  # the client stalled mid-request: drop it quietly
                 self.close_connection = True
+            except (BrokenPipeError, ConnectionResetError):  # the client left (e.g. a page reload); the result is cached
+                self.close_connection = True
             except Exception as err:  # never leave the client without an answer
                 self.send_json(500, {"error": f"Speech engine error: {err}"})
 
@@ -248,6 +250,9 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         self.send_header("Content-Type", "audio/wav")
+        # Keys are content hashes, so a URL's audio never changes: let the browser keep what it has
+        # (it then needn't ask the engine again to replay or seek).
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Content-Length", str(end - start + 1))
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
@@ -337,7 +342,8 @@ def main() -> None:
     service = SpeechService(cache_dir, read_voices(HERE / "voices.txt"), kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle)
-    print(f"Voisynk speech engine on http://127.0.0.1:{args.port} (cache: {cache_dir})", flush=True)
+    port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
+    print(f"Voisynk speech engine on http://127.0.0.1:{port} (cache: {cache_dir})", flush=True)
     # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:

@@ -202,6 +202,7 @@ class ServerTest(unittest.TestCase):
         status, headers, data = self.request("GET", body["audio"])
         self.assertEqual((status, data), (200, WAV))
         self.assertEqual(headers["Accept-Ranges"], "bytes")
+        self.assertIn("immutable", headers["Cache-Control"])  # content-addressed: safe to keep forever
         for path in ["/api/audio/" + "0" * 64 + ".wav", "/api/audio/../server.py", "/api/audio/" + "A" * 64 + ".wav", "/api/nope"]:
             self.assertEqual(self.request("GET", path)[0], 404, path)
         self.assertEqual(self.request("POST", "/api/nope", b"{}")[0], 404)
