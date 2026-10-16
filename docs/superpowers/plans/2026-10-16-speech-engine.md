@@ -83,7 +83,7 @@ Expected: `42`, then `7`. All later paths are relative to the worktree root.
 **Files:**
 - Create: `core/src/speech/types.ts`, `core/src/speech/prepare.ts`
 - Test: `core/src/speech/prepare.test.ts`
-- Modify: `core/src/index.ts`
+- Modify: `core/src/index.ts`, and the `SpeechTiming` doc comment in `core/src/timing/types.ts`
 
 - [ ] **Step 1: Create the types**
 
@@ -93,7 +93,7 @@ Expected: `42`, then `7`. All later paths are relative to the worktree root.
 import type { AudioSource } from "../reader/types";
 import type { SpeechTiming } from "../timing/types";
 
-/** What to say and in which voice. `text` is speakable text (see toSpeakable). */
+/** What to say and in which voice. `text` is speakable text (see toSpeakable), already trimmed. */
 export interface SpeechRequest {
   text: string;
   voice: string;
@@ -108,9 +108,15 @@ export interface Speech {
 
 /** Turns speakable text into timed speech. Implemented per engine, e.g. over HTTP for Kokoro. */
 export interface SpeechEngine {
-  /** Voice ids this engine can use, in display order. */
+  /** Voice ids this engine can use, in display order. Ids are opaque and stable. Rejects when the engine can't be reached. */
   voices(): Promise<string[]>;
-  /** Rejects with an Error carrying a readable message. */
+  /**
+   * Speak `request.text` exactly as given (no trimming or other normalising), in `request.voice`.
+   * Resolves with `timing.text` equal to `request.text`, and words in speaking order with ascending
+   * `start`, in seconds from the start of `audio`. The audio stays loadable at least while a Reader
+   * holds it. Rejects with an Error whose message a user can read: for a voice not in voices(), an
+   * unreachable engine, or a failed synthesis.
+   */
   synthesize(request: SpeechRequest): Promise<Speech>;
 }
 ```
@@ -136,7 +142,7 @@ function fakeEngine(override?: (request: SpeechRequest) => Speech) {
         .split(/\s+/)
         .filter(Boolean)
         .map((text, i) => ({ text, start: i, end: i + 0.5 }));
-      return { timing: { text: request.text.trim(), words }, audio: `/api/audio/${requests.length}.wav` };
+      return { timing: { text: request.text, words }, audio: `/api/audio/${requests.length}.wav` };
     },
   };
   return { engine, requests };
@@ -147,6 +153,13 @@ describe("prepareSpeech", () => {
     const { engine, requests } = fakeEngine();
     await prepareSpeech(engine, "Open users.json now.", { voice: "bf_emma" });
     expect(requests).toEqual([{ text: "Open users dot json now.", voice: "bf_emma" }]);
+  });
+
+  it("sends the speakable text trimmed, and still places words in the untrimmed source", async () => {
+    const { engine, requests } = fakeEngine();
+    const { timeline } = await prepareSpeech(engine, "  Hello there.  ", { voice: "af_heart" });
+    expect(requests[0].text).toBe("Hello there.");
+    expect(timeline.words[0].source).toEqual({ start: 2, end: 7 });
   });
 
   it("applies the Markdown format", async () => {
@@ -174,19 +187,25 @@ describe("prepareSpeech", () => {
   it("rejects text with nothing to read, without calling the engine", async () => {
     const { engine, requests } = fakeEngine();
     await expect(prepareSpeech(engine, "  \n ", { voice: "af_heart" })).rejects.toThrow("Nothing to read.");
+    // Not blank as a source, but nothing is left to say once it's speakable.
+    await expect(prepareSpeech(engine, "<!-- note -->\n\n---", { voice: "af_heart", format: "markdown" })).rejects.toThrow(
+      "Nothing to read.",
+    );
+    // No letter or digit: only punctuation, or an invisible character.
+    await expect(prepareSpeech(engine, "... —", { voice: "af_heart" })).rejects.toThrow("Nothing to read.");
+    await expect(prepareSpeech(engine, "\u200b", { voice: "af_heart" })).rejects.toThrow("Nothing to read.");
     expect(requests).toEqual([]);
   });
 
-  it("passes an engine failure through", async () => {
+  it("passes an engine failure through unchanged", async () => {
+    const failure = new Error("Speech engine not reachable at /api.");
     const engine: SpeechEngine = {
       voices: async () => [],
       synthesize: async () => {
-        throw new Error("Speech engine not reachable at /api.");
+        throw failure;
       },
     };
-    await expect(prepareSpeech(engine, "Hello.", { voice: "af_heart" })).rejects.toThrow(
-      "Speech engine not reachable at /api.",
-    );
+    await expect(prepareSpeech(engine, "Hello.", { voice: "af_heart" })).rejects.toBe(failure);
   });
 
   it("rejects timing for different text", async () => {
@@ -228,10 +247,13 @@ export interface PreparedSpeech {
   audio: AudioSource;
 }
 
+/** Speakable text worth sending to an engine: it has at least one letter or digit. */
+const SAYABLE = /[\p{L}\p{N}]/u;
+
 /**
  * Rewrite `source` into speakable text, synthesize it, and place the timings: ready for
- * reader.load or reader.replace. Rejects with "Nothing to read." for blank text, and passes
- * engine errors and timing mismatches through.
+ * reader.load or reader.replace. Rejects with "Nothing to read." when the speakable text has no
+ * letter or digit, and passes engine errors and timing mismatches through unchanged.
  */
 export async function prepareSpeech(
   engine: SpeechEngine,
@@ -239,13 +261,28 @@ export async function prepareSpeech(
   options: PrepareOptions,
 ): Promise<PreparedSpeech> {
   const speakable = toSpeakable(source, { format: options.format });
-  if (!speakable.speakable.trim()) throw new Error("Nothing to read.");
-  const speech = await engine.synthesize({ text: speakable.speakable, voice: options.voice });
+  if (!SAYABLE.test(speakable.speakable)) throw new Error("Nothing to read.");
+  // Trim here, so engines in any language never have to agree with JavaScript on what whitespace is.
+  const speech = await engine.synthesize({ text: speakable.speakable.trim(), voice: options.voice });
   return { timeline: buildTimeline(speakable, speech.timing), audio: speech.audio };
 }
 ```
 
-- [ ] **Step 5: Export it**
+- [ ] **Step 5: Note the trimming rule on `SpeechTiming`**
+
+In `core/src/timing/types.ts`, replace:
+
+```ts
+/** What Core needs from any speech engine: the exact text it spoke and the timed words. */
+```
+
+with:
+
+```ts
+/** What Core needs from any speech engine: the exact text it spoke (buildTimeline tolerates surrounding whitespace) and the timed words. */
+```
+
+- [ ] **Step 6: Export it**
 
 Append to the end of `core/src/index.ts`:
 
@@ -257,7 +294,7 @@ export type { PrepareOptions, PreparedSpeech } from "./speech/prepare";
 export { prepareSpeech } from "./speech/prepare";
 ```
 
-- [ ] **Step 6: Run everything**
+- [ ] **Step 7: Run everything**
 
 ```bash
 npx vitest run --root core src/speech
@@ -265,12 +302,12 @@ npm test
 npm run typecheck
 ```
 
-Expected: `Tests  6 passed (6)` for the file, then Core `256 passed (256)` and the experiment `2 passed (2)`. The typecheck exits 0. Core's no-DOM source typecheck covers `speech/`.
+Expected: `Tests  7 passed (7)` for the file, then Core `257 passed (257)` and the experiment `2 passed (2)`. The typecheck exits 0. Core's no-DOM source typecheck covers `speech/`.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 8: Commit**
 
 ```bash
-git add core/src/speech core/src/index.ts
+git add core/src/speech core/src/index.ts core/src/timing/types.ts
 git commit -m "feat(core): SpeechEngine interface and prepareSpeech"
 ```
 
@@ -485,7 +522,7 @@ npm test
 npm run typecheck
 ```
 
-Expected: `Tests  67 passed (67)` for the reader folder, then Core `264 passed (264)` and the experiment `2 passed (2)`. The typecheck exits 0.
+Expected: `Tests  67 passed (67)` for the reader folder, then Core `265 passed (265)` and the experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 6: Commit**
 
@@ -732,9 +769,9 @@ class ServerTest(unittest.TestCase):
         status, data = self.request("GET", "/api/voices")
         self.assertEqual((status, json.loads(data)), (200, VOICES))
 
-    def test_speaks_trimmed_text_and_returns_words_and_an_audio_url(self) -> None:
+    def test_speaks_the_text_exactly_as_sent_and_returns_words_and_an_audio_url(self) -> None:
         self.start()
-        status, body = self.speak({"text": "  Hello there.\n", "voice": "bf_emma"})
+        status, body = self.speak({"text": "Hello there.", "voice": "bf_emma"})
         self.assertEqual(status, 200)
         self.assertEqual(body["text"], "Hello there.")
         self.assertEqual(body["voice"], "bf_emma")
@@ -751,6 +788,12 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(status, 400, body)
             self.assertIn("error", json.loads(data))
         self.assertEqual(self.synth.calls, [])
+
+    def test_does_not_trim_or_otherwise_change_the_text(self) -> None:
+        self.start()
+        _, body = self.speak({"text": " Hi.\x1c", "voice": "af_heart"})
+        self.assertEqual(body["text"], " Hi.\x1c")  # Python's strip() would drop both ends
+        self.assertEqual(self.synth.calls, [(" Hi.\x1c", "af_heart")])
 
     def test_rejects_an_unknown_voice(self) -> None:
         self.start()
@@ -826,7 +869,7 @@ Usage (from adapters/speech/kokoro):
 
 Endpoints (127.0.0.1 only):
     GET  /api/voices              -> ["af_heart", ...]
-    POST /api/speech {text, voice} -> {text, voice, sampleRate, audio, words}
+    POST /api/speech {text, voice} -> {text, voice, sampleRate, audio, words}  (text spoken exactly as sent)
     GET  /api/audio/<key>.wav     -> the cached WAV
 Errors are JSON: {"error": "..."}.
 """
@@ -901,8 +944,8 @@ class SpeechService:
         text, voice = body.get("text"), body.get("voice")
         if not isinstance(text, str) or not isinstance(voice, str):
             raise RequestError(400, "text and voice must both be strings.")
-        text = text.strip()
-        if not text:
+        # Speak the text exactly as sent: clients trim it, and the reply's text must match the request.
+        if not text.strip():
             raise RequestError(400, "text is empty.")
         if len(text) > MAX_TEXT:
             raise RequestError(413, f"text is longer than {MAX_TEXT} characters.")
@@ -1072,7 +1115,7 @@ cd adapters/speech/kokoro && uv run --offline python -m unittest 2>&1 | tail -3;
 npm test
 ```
 
-Expected: `Ran 10 tests` then `OK`. The server prints one line per request to stderr while tests run, which is normal. Core stays at `264`, and the experiment at `2`.
+Expected: `Ran 11 tests` then `OK`. The server prints one line per request to stderr while tests run, which is normal. Core stays at `265`, and the experiment at `2`.
 
 - [ ] **Step 7: Commit**
 
@@ -1181,7 +1224,7 @@ git add experiments/day3-timing/web/vite.config.ts experiments/day3-timing/web/s
 git commit -m "feat(day3): HTTP speech engine client and /api dev proxy"
 ```
 
-Expected: the typecheck exits 0, Core `264`, experiment `2`.
+Expected: the typecheck exits 0, Core `265`, experiment `2`.
 
 ---
 
@@ -1512,7 +1555,7 @@ cd ../../..
 
 Expected:
 - `no pre-generated loading left`.
-- Core `264`, experiment `2`, and the typecheck exits 0.
+- Core `265`, experiment `2`, and the typecheck exits 0.
 - The build prints at most a `[PLUGIN_TIMINGS]` notice, and then three `bundled:` lines: the sample text, the client's message and `prepareSpeech`'s message.
 
 - [ ] **Step 5: Commit**
@@ -1589,6 +1632,8 @@ Spec: `docs/superpowers/specs/2026-10-15-speech-engine-design.md`.
 - The wait grows with length (about 15% of the audio duration); there's no streaming or first-chunk playback yet.
 - The engine process dies if espeak hits a fatal error.
 - The cache has no size limit.
+- A superseded request can't be cancelled: a long synthesis keeps the engine busy even after the page has moved on.
+- Building the timeline grows faster than linearly on very large texts (about 15 s for 200,000 words). That's small next to synthesis time today, but worth fixing before chunked synthesis.
 
 ## 8. Changes to TECHNICAL_DECISION.md
 ```
@@ -1709,13 +1754,13 @@ jobs += [("long", voice) for voice in ["af_bella", "af_nicole", "am_michael", "b
 passed = 0
 for name, voice in jobs:
     reference = json.loads((OUT / f"{name}.{voice}.json").read_text())
-    body, seconds = speak((OUT / "speakable" / f"{name}.txt").read_text(), voice)
+    body, seconds = speak((OUT / "speakable" / f"{name}.txt").read_text().strip(), voice)  # trimmed, like prepareSpeech
     words_ok = body["words"] == reference["words"] and body["text"] == reference["text"]
     length_ok = frames(body["audio"]) == sf.info(OUT / reference["audio"]).frames
     passed += words_ok and length_ok
     print(f"{name}.{voice}: {seconds:5.1f}s words {'same' if words_ok else 'DIFFERENT'}, length {'same' if length_ok else 'DIFFERENT'}")
 print(f"{passed}/{len(jobs)} match the reference")
-_, seconds = speak((OUT / "speakable" / "long.txt").read_text(), "af_heart")
+_, seconds = speak((OUT / "speakable" / "long.txt").read_text().strip(), "af_heart")
 print(f"repeat (cache hit): {seconds * 1000:.0f} ms")
 ```
 

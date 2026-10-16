@@ -108,10 +108,10 @@ export function prepareSpeech(engine: SpeechEngine, source: string, options: Pre
 ### How `prepareSpeech` works
 
 1. `speakable = toSpeakable(source, { format })`.
-2. If `speakable.speakable.trim()` is empty, reject with `Error("Nothing to read.")` without calling the engine.
-3. `speech = await engine.synthesize({ text: speakable.speakable, voice })`.
+2. If the speakable text has no letter or digit (`/[\p{L}\p{N}]/u`), reject with `Error("Nothing to read.")` without calling the engine. That covers blank text, punctuation only, and Markdown that leaves nothing to say.
+3. `speech = await engine.synthesize({ text: speakable.speakable.trim(), voice })`. Core trims, so engines in other languages never have to agree with JavaScript on what whitespace is; engines speak the text exactly as given.
 4. Return `{ timeline: buildTimeline(speakable, speech.timing), audio: speech.audio }`.
-   - The engine may trim the text; `buildTimeline` already allows that.
+   - The engine returns the text exactly as sent; `buildTimeline` also tolerates surrounding whitespace.
    - A text mismatch rejects with `buildTimeline`'s error.
 5. Engine errors propagate unchanged.
 
@@ -140,7 +140,7 @@ export function prepareSpeech(engine: SpeechEngine, source: string, options: Pre
 | Endpoint | Response |
 | --- | --- |
 | `GET /api/voices` | `200 ["af_heart", …]`: the ids in `voices.txt`, in file order |
-| `POST /api/speech` with JSON `{text, voice}` | `200 {text, voice, sampleRate, audio: "/api/audio/<key>.wav", words: [{text, start, end}]}`. `text` is what was synthesized (the trimmed input). `words` has the same shape and rounding as `generate.py`. |
+| `POST /api/speech` with JSON `{text, voice}` | `200 {text, voice, sampleRate, audio: "/api/audio/<key>.wav", words: [{text, start, end}]}`. `text` is spoken and returned exactly as sent (no trimming). `words` has the same shape and rounding as `generate.py`. |
 | `GET /api/audio/<key>.wav` | `200` with the WAV (`audio/wav`), or `404` |
 
 ### Errors
@@ -149,7 +149,7 @@ The body is JSON: `{error: "<message>"}`.
 
 | Case | Status |
 | --- | --- |
-| A body that isn't JSON, a missing or non-string `text` or `voice`, or `text` empty after trimming | `400` |
+| A body that isn't JSON, a missing or non-string `text` or `voice`, or `text` that is only whitespace | `400` |
 | `text` over 100,000 characters | `413` |
 | A `voice` not in `voices.txt` | `400` |
 | Kokoro raises, produces no audio, or produces no word timestamps | `500` |
@@ -272,3 +272,4 @@ With `--idle-exit N`, a background timer shuts the server down N minutes after t
 - Voices beyond `voices.txt`, and non-English voices.
 - Remembering the last text or voice.
 - A Reader "generating" status.
+- Cancelling a synthesis that a newer choice has superseded (the page ignores its result; the engine still finishes it).
