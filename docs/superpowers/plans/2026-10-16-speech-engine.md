@@ -716,8 +716,10 @@ from importlib.metadata import version
 from pathlib import Path
 
 SAMPLE_RATE = 24_000
-# Part of every cache key. Bump the suffix when the output for the same input would change.
-ENGINE_VERSION = f"kokoro-{version('kokoro')}/1"
+REPO_ID = "hexgrad/Kokoro-82M"
+# Part of every cache key: Kokoro and its phonemizer (misaki) both shape the timings.
+# Bump the suffix when the output for the same input would change.
+ENGINE_VERSION = f"kokoro-{version('kokoro')}+misaki-{version('misaki')}/1"
 
 
 class SynthesisError(Exception):
@@ -745,24 +747,31 @@ def _fix_espeak_data_path() -> None:
 
 
 _pipelines: dict = {}
+_model = None
 _espeak_fixed = False
 
 
 def _pipeline_for(voice: str):
     """One Kokoro pipeline per language (the voice's first letter), created on first use.
 
+    All pipelines share one model: the weights are the same for every language, and a second copy
+    would cost another load and about 330 MB more memory.
     Not thread-safe on its own: the server only calls synthesize() under its synthesis lock.
     """
-    global _espeak_fixed
+    global _espeak_fixed, _model
     # Import Kokoro before the espeak fix: importing it (via misaki) resets the espeak data path.
-    from kokoro import KPipeline
+    import torch
+    from kokoro import KModel, KPipeline
 
     if not _espeak_fixed:
         _fix_espeak_data_path()
         _espeak_fixed = True
     lang = voice[0]
     if lang not in _pipelines:
-        _pipelines[lang] = KPipeline(lang_code=lang)
+        if _model is None:
+            device = "cuda" if torch.cuda.is_available() else "cpu"  # what KPipeline would choose itself
+            _model = KModel(repo_id=REPO_ID).to(device).eval()
+        _pipelines[lang] = KPipeline(lang_code=lang, repo_id=REPO_ID, model=_model)
     return _pipelines[lang]
 
 
@@ -1023,6 +1032,7 @@ class ServerTest(unittest.TestCase):
         status, headers, data = self.request("GET", body["audio"])
         self.assertEqual((status, data), (200, WAV))
         self.assertEqual(headers["Accept-Ranges"], "bytes")
+        self.assertIn("immutable", headers["Cache-Control"])  # content-addressed: safe to keep forever
         for path in ["/api/audio/" + "0" * 64 + ".wav", "/api/audio/../server.py", "/api/audio/" + "A" * 64 + ".wav", "/api/nope"]:
             self.assertEqual(self.request("GET", path)[0], 404, path)
         self.assertEqual(self.request("POST", "/api/nope", b"{}")[0], 404)
@@ -1321,6 +1331,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(err.status, {"error": str(err)})
             except TimeoutError:  # the client stalled mid-request: drop it quietly
                 self.close_connection = True
+            except (BrokenPipeError, ConnectionResetError):  # the client left (e.g. a page reload); the result is cached
+                self.close_connection = True
             except Exception as err:  # never leave the client without an answer
                 self.send_json(500, {"error": f"Speech engine error: {err}"})
 
@@ -1344,6 +1356,9 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         self.send_header("Content-Type", "audio/wav")
+        # Keys are content hashes, so a URL's audio never changes: let the browser keep what it has
+        # (it then needn't ask the engine again to replay or seek).
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         self.send_header("Content-Length", str(end - start + 1))
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
@@ -1433,7 +1448,8 @@ def main() -> None:
     service = SpeechService(cache_dir, read_voices(HERE / "voices.txt"), kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle)
-    print(f"Voisynk speech engine on http://127.0.0.1:{args.port} (cache: {cache_dir})", flush=True)
+    port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
+    print(f"Voisynk speech engine on http://127.0.0.1:{port} (cache: {cache_dir})", flush=True)
     # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
@@ -1510,7 +1526,7 @@ import type { Speech, SpeechEngine } from "@voisynk/core";
 
 /**
  * A SpeechEngine backed by the local speech server (adapters/speech/kokoro/server.py) at `base`.
- * `base` must be a same-origin path ending in /api: the server answers with /api/audio/... URLs.
+ * `base` must be exactly "/api" on the page's own origin: the server answers with root-relative /api/audio/... URLs.
  * Moves to interfaces/ with the desktop app.
  */
 export function createHttpEngine(base = "/api"): SpeechEngine {
@@ -1959,10 +1975,10 @@ Measured on the development Mac (CPU, `af_heart`):
 | --- | --- |
 | Cold start | about 8 s (imports 5.3 s, model load 2.7 s), paid on the first request that misses the cache |
 | Generation speed | 0.15–0.21× real time: a 105 s text takes about 16 s |
-| Memory | about 1.0 GB after the model loads; about 2.0 GB peak during a 105 s text |
+| Memory | about 1.0 GB after the model loads (one model, shared by US and UK voices); about 2.0 GB peak during a 105 s text |
 | On disk | Python environment 909 MB (torch 553 MB); model 327 MB, plus about 0.5 MB per voice |
 
-How it stays light: the model loads lazily, results are cached on disk (a repeat takes about 1 ms and never loads the model), the engine isn't needed during playback, and `--idle-exit N` frees all of it after N idle minutes.
+How it stays light: the model loads lazily, results are cached on disk (a repeat takes about 1 ms and never loads the model), and `--idle-exit N` frees all of it after N idle minutes. During playback the engine only serves the finished audio file; its responses can be cached forever (the URLs are content hashes), so the browser rarely needs to ask again.
 
 **Still to decide, in the packaging sub-project, after a short spike:** how the engine ships without a Python install.
 
@@ -1970,6 +1986,14 @@ How it stays light: the model loads lazily, results are cached on disk (a repeat
 - **ONNX engine** (Rust in Tauri, or in the webview): much smaller, but whether it gives word timestamps, and whether its phonemizer matches misaki + espeak, is unproven.
 
 Either one plugs in behind `SpeechEngine` without changing Core, the Reader or the UI.
+
+Notes for that sub-project, from reviewing this one:
+
+- **The webview's origin won't be the engine's.** Audio URLs are root-relative (`/api/audio/…`), the server sends no CORS headers, and it answers the browser's CORS preflight with 501. Tauri needs a proxy or custom protocol, or a CORS allowlist plus absolute audio URLs; plan it together with a `Host` allowlist against DNS rebinding. Cached JSON stores the audio URL, so a URL change needs per-response URLs or a cache-version bump.
+- **Windows:** the macOS espeak workaround builds a folder of symlinks, which fails on Windows without Developer Mode, so it should run on macOS only. Windows has no SIGTERM, so exit handlers won't run there.
+- **Linux:** torch pulls about 43 `nvidia-*` CUDA packages; a frozen sidecar needs the CPU-only torch index.
+- **Long texts:** the 100,000-character limit means about 20 minutes of synthesis holding the one-at-a-time lock, with no cancellation. A lower limit may be wiser until segmented synthesis exists.
+- Leftover temporary files from a killed engine (`.*.tmp` in the cache, `espeak-data-*` in the temp folder) are worth sweeping at startup.
 ```
 
 - [ ] **Step 2: Add FINDINGS §7f and a §8 bullet**
@@ -1998,7 +2022,10 @@ The page calls `reader.unload()` before generating speech for a new text and aft
 - **The audio is not bit-identical, and can't be.** Kokoro adds random noise when synthesizing, so the same sentence generated twice differs by about 10% RMS, while the length and every word timing stay identical. Comparisons should use timings and length, not samples.
 - **Speed:** whole-text generation runs at 0.15–0.21× real time once the model is loaded (about 16 s for the 105 s `complex` sample). A cache hit takes about 1 ms.
 
-**Pitfall found:** misaki resets espeak's data path when Kokoro is imported, so the macOS workaround must run after `import kokoro`, or espeak exits the whole process. `kokoro_engine.py` imports Kokoro first.
+**Pitfalls found:**
+- misaki resets espeak's data path when Kokoro is imported, so the macOS workaround must run after `import kokoro`, or espeak exits the whole process. `kokoro_engine.py` imports Kokoro first.
+- Each Kokoro `KPipeline` loads its own model by default, so a UK voice after a US one cost another load and about 330 MB more memory. The engine now shares one `KModel` across languages (a UK voice adds about 19 MB), and the timings still match the reference 12 of 12.
+- Browsers need byte ranges to seek in audio, so the engine serves `Range` requests (`206`); before, Vite's static server did.
 
 **Dependency:** spaCy's `en_core_web_sm` is now a pinned dependency of the engine. Before, misaki pip-installed it on first use, which needed the network at run time.
 

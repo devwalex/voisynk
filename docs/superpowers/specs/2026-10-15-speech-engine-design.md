@@ -28,7 +28,7 @@ Read any text without generating audio ahead of time. Core gets a `SpeechEngine`
 | How generation fits playback | **Whole text, then play.** One request returns one audio file and its timings, so the Reader is unchanged. The wait is about 15% of the audio length. Segmented or streamed playback will be its own later sub-project. |
 | Transport | **A local HTTP server in Python**, long-lived so the model loads once. It listens on `127.0.0.1` only. In development, Vite forwards `/api` to it. Later it becomes the Tauri sidecar. |
 | Returning audio | **A disk cache with stable URLs.** Results are keyed by engine version, voice and text. The server owns the files, so clients never free anything, and a cache hit needs no model. |
-| Memory when idle | **The model loads lazily, on the first cache miss. The server can exit when idle** (`--idle-exit N`). The engine isn't needed during playback. |
+| Memory when idle | **The model loads lazily, on the first cache miss. The server can exit when idle** (`--idle-exit N`). During playback the engine only serves the finished audio file, with long-lived cache headers, so the browser rarely needs it again. |
 | Page scope | **Everything goes through the live engine:** the 7 samples, and a new "Your text" box (Text or Markdown). Voices come from the engine. The page no longer uses `out/`. |
 | Reader status while generating | **None in the Reader.** The page shows "Generating speech…". The Reader gets `unload()`, which closes the known gap in FINDINGS. |
 | Packaging | **Out of scope.** Shipping a frozen-Python sidecar versus an ONNX engine is decided in the packaging sub-project, after a spike. This is recorded in TECHNICAL_DECISION.md. |
@@ -48,7 +48,7 @@ adapters/speech/kokoro/   # NEW: the real engine (later the Tauri sidecar)
 ├── pyproject.toml        # the experiment's pinned dependencies, plus spaCy's en_core_web_sm (pinned) instead of pip
 ├── uv.lock
 ├── voices.txt            # the curated voice list (copied from the experiment)
-├── kokoro_engine.py      # synthesize(text, voice) → (audio, words), taken from generate.py
+├── kokoro_engine.py      # synthesize(text, voice, wav_path) → words (writes the WAV), taken from generate.py
 ├── server.py             # the HTTP server
 └── test_server.py        # stdlib unittest, with a fake synthesizer (no model)
 
@@ -69,7 +69,7 @@ experiments/day3-timing/web/
 
 ```ts
 // core/src/speech/types.ts
-/** What to say and in which voice. `text` is speakable text (see toSpeakable). */
+/** What to say and in which voice. `text` is speakable text (see toSpeakable), already trimmed. */
 export interface SpeechRequest {
   text: string;
   voice: string;
@@ -84,9 +84,15 @@ export interface Speech {
 
 /** Turns speakable text into timed speech. Implemented per engine, e.g. over HTTP for Kokoro. */
 export interface SpeechEngine {
-  /** Voice ids this engine can use, in display order. */
+  /** Voice ids this engine can use, in display order. Ids are opaque and stable. Rejects when the engine can't be reached. */
   voices(): Promise<string[]>;
-  /** Rejects with an Error carrying a readable message. */
+  /**
+   * Speak `request.text` exactly as given (no trimming or other normalising), in `request.voice`.
+   * Resolves with `timing.text` equal to `request.text`, and words in speaking order with ascending
+   * `start`, in seconds from the start of `audio`. The audio stays loadable at least while a Reader
+   * holds it. Rejects with an Error whose message a user can read: for a voice not in voices(), an
+   * unreachable engine, or a failed synthesis.
+   */
   synthesize(request: SpeechRequest): Promise<Speech>;
 }
 
@@ -141,7 +147,7 @@ export function prepareSpeech(engine: SpeechEngine, source: string, options: Pre
 | --- | --- |
 | `GET /api/voices` | `200 ["af_heart", …]`: the ids in `voices.txt`, in file order |
 | `POST /api/speech` with JSON `{text, voice}` | `200 {text, voice, sampleRate, audio: "/api/audio/<key>.wav", words: [{text, start, end}]}`. `text` is spoken and returned exactly as sent (no trimming). `words` has the same shape and rounding as `generate.py`. |
-| `GET /api/audio/<key>.wav` | `200` with the WAV (`audio/wav`), or `404`. A single byte `Range` gets `206` with `Content-Range`, or `416` when it lies outside the file; `Accept-Ranges: bytes` is always sent, and the file is streamed. Browsers need ranges to seek. |
+| `GET /api/audio/<key>.wav` | `200` with the WAV (`audio/wav`, `Cache-Control: public, max-age=31536000, immutable`, since keys are content hashes), or `404`. A single byte `Range` gets `206` with `Content-Range`, or `416` when it lies outside the file; `Accept-Ranges: bytes` is always sent, and the file is streamed. Browsers need ranges to seek. |
 
 ### Errors
 
@@ -160,7 +166,7 @@ The body is JSON: `{error: "<message>"}`.
 
 ### Cache
 
-- **Key:** `sha256(ENGINE_VERSION + "\0" + voice + "\0" + text)` in hex. `ENGINE_VERSION` is a constant in `kokoro_engine.py` that includes the Kokoro package version.
+- **Key:** `sha256(ENGINE_VERSION + "\0" + voice + "\0" + text)` in hex. `ENGINE_VERSION` is a constant in `kokoro_engine.py` that includes the Kokoro and misaki (phonemizer) package versions.
 - **Location:** `--cache-dir`, else `$XDG_CACHE_HOME/voisynk/speech`, else `~/Library/Caches/voisynk/speech` on macOS, else `~/.cache/voisynk/speech`.
 - **Files:** `<key>.json` (the response body) and `<key>.wav`. Both are written to a temporary file and renamed.
 - **Lookup:** a hit is answered from disk without loading the model.
@@ -168,7 +174,8 @@ The body is JSON: `{error: "<message>"}`.
 
 ### Model and memory
 
-- **Lazy load:** the pipeline and the espeak data-path fix run on the first cache miss.
+- **Lazy load:** the model, the pipeline and the espeak data-path fix are set up on the first cache miss.
+- **One model:** every language's pipeline (US `a`, UK `b`) shares one `KModel`. By default each pipeline would load its own 327 MB copy.
 - **One synthesis at a time:** a lock serializes them. Concurrent requests wait. Cache hits don't take the lock.
 - **Lower peak memory:** chunks are written to the WAV as they're produced, rather than collected and joined.
 
@@ -191,6 +198,8 @@ With `--idle-exit N`, a background timer shuts the server down N minutes after t
 - **Errors:**
   - A network failure, or any response whose body isn't JSON (for example the dev proxy's error page when the engine is down), rejects with `Speech engine not reachable at /api. Start it with: cd adapters/speech/kokoro && uv run server.py`.
   - Any other non-OK response rejects with the server's `error` message, or `HTTP <status>`.
+  - A 200 with the wrong shape (voices not an array of strings; speech without a string `audio`, an array `words`, or `text` equal to the request's) rejects with "The speech engine at /api gave an unexpected answer to …", rather than failing later in the Reader.
+  - `base` must be exactly "/api" on the page's own origin, because the server answers with root-relative `/api/audio/…` URLs.
 
 ## Page changes (experiment)
 
@@ -200,10 +209,10 @@ With `--idle-exit N`, a background timer shuts the server down N minutes after t
 - **Voices:** the voice dropdown is filled from `engine.voices()` at startup. It keeps `af_heart` as the default when present. If the engine is unreachable, the page shows the error, and Read and the sample dropdown retry.
 
 **Opening text** (picking a sample, or Read):
-1. Bump the fetch id.
-2. `reader.unload()`, clear the text, and show "Generating speech…".
-3. `prepareSpeech`.
-4. If still the newest choice, render it and `reader.load`.
+1. Take a new request id (`requestId`), so only the newest choice ever renders, loads or reports an error.
+2. `reader.unload()` and clear the text. The first time, wait for the voice list ("Connecting to the speech engine…"); all choices share one in-flight voices request.
+3. Show "Generating speech…" and call `prepareSpeech`.
+4. If still the newest choice, render it, show "Loading audio…", `reader.load`, then clear the status.
 
 **Changing voice:**
 - With the same source text and format as what the Reader holds (`opened`; the last choice is `chosen`), it does `prepareSpeech` in the new voice and then `reader.replace`, which keeps the place. Otherwise it opens the text as above.
@@ -280,5 +289,6 @@ With `--idle-exit N`, a background timer shuts the server down N minutes after t
 - Voices beyond `voices.txt`, and non-English voices.
 - Remembering the last text or voice.
 - A Reader "generating" status.
+- A request timeout on the page: a hung engine leaves "Generating speech…" up until another choice.
 - Cancelling a synthesis that a newer choice has superseded (the page ignores its result; the engine still finishes it).
 - DNS-rebinding protection (a `Host` allowlist). It conflicts with Vite's dev proxy, so it belongs with the sidecar in the packaging sub-project.

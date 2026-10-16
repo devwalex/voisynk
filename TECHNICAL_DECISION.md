@@ -830,10 +830,10 @@ Measured on the development Mac (CPU, `af_heart`):
 | --- | --- |
 | Cold start | about 8 s (imports 5.3 s, model load 2.7 s), paid on the first request that misses the cache |
 | Generation speed | 0.15–0.21× real time: a 105 s text takes about 16 s |
-| Memory | about 1.0 GB after the model loads; about 2.0 GB peak during a 105 s text |
+| Memory | about 1.0 GB after the model loads (one model, shared by US and UK voices); about 2.0 GB peak during a 105 s text |
 | On disk | Python environment 909 MB (torch 553 MB); model 327 MB, plus about 0.5 MB per voice |
 
-How it stays light: the model loads lazily, results are cached on disk (a repeat takes about 1 ms and never loads the model), the engine isn't needed during playback, and `--idle-exit N` frees all of it after N idle minutes.
+How it stays light: the model loads lazily, results are cached on disk (a repeat takes about 1 ms and never loads the model), and `--idle-exit N` frees all of it after N idle minutes. During playback the engine only serves the finished audio file; its responses can be cached forever (the URLs are content hashes), so the browser rarely needs to ask again.
 
 **Still to decide, in the packaging sub-project, after a short spike:** how the engine ships without a Python install.
 
@@ -841,3 +841,11 @@ How it stays light: the model loads lazily, results are cached on disk (a repeat
 - **ONNX engine** (Rust in Tauri, or in the webview): much smaller, but whether it gives word timestamps, and whether its phonemizer matches misaki + espeak, is unproven.
 
 Either one plugs in behind `SpeechEngine` without changing Core, the Reader or the UI.
+
+Notes for that sub-project, from reviewing this one:
+
+- **The webview's origin won't be the engine's.** Audio URLs are root-relative (`/api/audio/…`), the server sends no CORS headers, and it answers the browser's CORS preflight with 501. Tauri needs a proxy or custom protocol, or a CORS allowlist plus absolute audio URLs; plan it together with a `Host` allowlist against DNS rebinding. Cached JSON stores the audio URL, so a URL change needs per-response URLs or a cache-version bump.
+- **Windows:** the macOS espeak workaround builds a folder of symlinks, which fails on Windows without Developer Mode, so it should run on macOS only. Windows has no SIGTERM, so exit handlers won't run there.
+- **Linux:** torch pulls about 43 `nvidia-*` CUDA packages; a frozen sidecar needs the CPU-only torch index.
+- **Long texts:** the 100,000-character limit means about 20 minutes of synthesis holding the one-at-a-time lock, with no cancellation. A lower limit may be wiser until segmented synthesis exists.
+- Leftover temporary files from a killed engine (`.*.tmp` in the cache, `espeak-data-*` in the temp folder) are worth sweeping at startup.
