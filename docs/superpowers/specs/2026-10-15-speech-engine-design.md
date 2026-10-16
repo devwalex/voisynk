@@ -141,7 +141,7 @@ export function prepareSpeech(engine: SpeechEngine, source: string, options: Pre
 | --- | --- |
 | `GET /api/voices` | `200 ["af_heart", …]`: the ids in `voices.txt`, in file order |
 | `POST /api/speech` with JSON `{text, voice}` | `200 {text, voice, sampleRate, audio: "/api/audio/<key>.wav", words: [{text, start, end}]}`. `text` is spoken and returned exactly as sent (no trimming). `words` has the same shape and rounding as `generate.py`. |
-| `GET /api/audio/<key>.wav` | `200` with the WAV (`audio/wav`), or `404` |
+| `GET /api/audio/<key>.wav` | `200` with the WAV (`audio/wav`), or `404`. A single byte `Range` gets `206` with `Content-Range`, or `416` when it lies outside the file; `Accept-Ranges: bytes` is always sent, and the file is streamed. Browsers need ranges to seek. |
 
 ### Errors
 
@@ -149,7 +149,9 @@ The body is JSON: `{error: "<message>"}`.
 
 | Case | Status |
 | --- | --- |
-| A body that isn't JSON, a missing or non-string `text` or `voice`, or `text` that is only whitespace | `400` |
+| A body that isn't JSON, a missing or non-string `text` or `voice`, `text` that is only whitespace, text that isn't valid Unicode (a lone surrogate), or a `Content-Length` that isn't ASCII digits | `400` |
+| A POST whose `Content-Type` isn't `application/json` | `415`. Browsers send text/plain cross-site without a CORS preflight; requiring JSON forces one, which this server never allows, so other pages can't make it synthesize. |
+| A body over 2 MB (`MAX_BODY`), rejected before it's read | `413` |
 | `text` over 100,000 characters | `413` |
 | A `voice` not in `voices.txt` | `400` |
 | Kokoro raises, produces no audio, or produces no word timestamps | `500` |
@@ -169,6 +171,12 @@ The body is JSON: `{error: "<message>"}`.
 - **Lazy load:** the pipeline and the espeak data-path fix run on the first cache miss.
 - **One synthesis at a time:** a lock serializes them. Concurrent requests wait. Cache hits don't take the lock.
 - **Lower peak memory:** chunks are written to the WAV as they're produced, rather than collected and joined.
+
+### Connections
+
+- A socket read timeout (30 s by default) drops a client that stalls mid-request, without an answer, so it can't hold a handler, or idle exit, forever.
+- A browser aborting an audio download mid-stream is normal and is ignored quietly.
+- SIGTERM exits cleanly, so exit handlers run (the espeak workaround's temporary directory is removed).
 
 ### Idle exit
 
@@ -251,7 +259,7 @@ With `--idle-exit N`, a background timer shuts the server down N minutes after t
 3. **Cache:** repeating a request returns in under 100 ms and doesn't load the model. Check by starting a fresh server whose cache already holds the result.
 4. **Idle exit:** `--idle-exit 1` exits about a minute after the last request.
 5. **The user listens in Chrome:**
-   - the Reader checklist on the samples
+   - the Reader checklist on the samples, including seeking near the end of `long` (the audio now comes from the engine, which must serve byte ranges)
    - pasting text in both Text and Markdown
    - a voice switch on pasted text that keeps the place
    - opening the page with the engine stopped (a clear error; Play does nothing), then starting the engine and retrying
@@ -273,3 +281,4 @@ With `--idle-exit N`, a background timer shuts the server down N minutes after t
 - Remembering the last text or voice.
 - A Reader "generating" status.
 - Cancelling a synthesis that a newer choice has superseded (the page ignores its result; the engine still finishes it).
+- DNS-rebinding protection (a `Host` allowlist). It conflicts with Vite's dev proxy, so it belongs with the sidecar in the packaging sub-project.
