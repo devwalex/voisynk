@@ -51,7 +51,7 @@ function sentenceStartAt(piece: SpeechPiece, offset: number): number {
   piece.words.forEach((word, i) => {
     if (word.spoken && word.spoken.start <= offset) last = i;
   });
-  return piece.sentenceStarts[sentenceOf(piece, last)] ?? 0;
+  return piece.sentenceStarts[sentenceOf(piece, last)] ?? -1; // -1: a piece with no words
 }
 
 /** Sentence `sentence` of `piece`, from its first word to its last placed word; null if none is placed. */
@@ -71,25 +71,28 @@ export function createReader(audio: AudioPort): Reader {
   const listeners = new Set<(state: ReaderState) => void>();
   let document: SpeechDocument | null = null;
   let stopWatching = () => {};
+  // Where the Reader is: `piece` while playable; else heading for `target`, waiting for its piece to be made or
+  // (`landing`) for its audio to load. `held` is the piece the port still holds while waiting: it stays playable if
+  // the target never comes. So: target ⇒ !piece, landing ⇒ target, held ⇒ target && !landing.
   /** The piece whose audio the port holds, ready to play; null while empty or moving. */
   let piece: SpeechPiece | null = null;
   /** Where the Reader is going, while it waits for that piece or loads its audio. */
   let target: Target | null = null;
   /** Whether the target's audio is loading. */
   let landing = false;
-  /** The piece the port still holds while the Reader waits for an unmade target: it stays playable if that fails. */
-  let left: SpeechPiece | null = null;
+  let held: SpeechPiece | null = null;
   /** The piece last handed to `audio.preload`. */
   let preloaded: SpeechPiece | null = null;
   /** The piece and sentence index behind state.currentSentence, so ticks reuse the same object. */
   let shown: { piece: SpeechPiece; sentence: number } | null = null;
-  /** Bumped by every audio load, load, replace, unload and dispose; an audio load whose id is no longer current is stale. */
+  /** Bumped by every move (moveTo), audio load, unload and dispose; an audio load whose id is no longer current is stale. */
   let loadId = 0;
   /** Resolves the promise of the pending load or replace. */
   let finishLoad: (() => void) | null = null;
   let disposed = false;
 
   function set(changes: Partial<ReaderState>): void {
+    if (disposed) return; // getState() keeps the last snapshot
     const next = { ...state, ...changes };
     const keys = Object.keys(next) as (keyof ReaderState)[];
     if (keys.every((key) => next[key] === state[key])) return;
@@ -106,16 +109,17 @@ export function createReader(audio: AudioPort): Reader {
     resolve?.();
   }
 
-  function showWord(at: SpeechPiece, index: number): void {
+  /** Show word `index` of `at` (none for -1), with any other `changes`, in one snapshot. */
+  function showWord(at: SpeechPiece, index: number, changes: Partial<ReaderState> = {}): void {
     if (index < 0) {
       shown = null;
-      set({ currentWord: null, currentSentence: null });
+      set({ ...changes, currentWord: null, currentSentence: null });
       return;
     }
     const sentence = sentenceOf(at, index);
     const same = shown?.piece === at && shown.sentence === sentence;
     shown = { piece: at, sentence };
-    set({ currentWord: at.words[index], currentSentence: same ? state.currentSentence : sentenceRange(at, sentence) });
+    set({ ...changes, currentWord: at.words[index], currentSentence: same ? state.currentSentence : sentenceRange(at, sentence) });
   }
 
   /** Let go of the document: stop listening to it and cancel it (unless it's `keep`), and forget where we were. */
@@ -127,15 +131,15 @@ export function createReader(audio: AudioPort): Reader {
     piece = null;
     target = null;
     landing = false;
-    left = null;
+    held = null;
     preloaded = null;
     shown = null;
   }
 
   function failToEmpty(error: string): void {
     release();
+    finish(); // first: a listener may start a new load on the snapshot below, and that one isn't settled yet
     set({ status: "empty", document: null, currentWord: null, currentSentence: null, error });
-    finish();
   }
 
   function preloadNext(): void {
@@ -160,7 +164,7 @@ export function createReader(audio: AudioPort): Reader {
     const pending = finishLoad;
     landing = true;
     piece = null;
-    left = null; // loading drops whatever the port held
+    held = null; // loading drops whatever the port held
     try {
       await audio.load(next.audio);
     } catch (err) {
@@ -185,9 +189,7 @@ export function createReader(audio: AudioPort): Reader {
     } else {
       const index = to.sentence ? sentenceStartAt(next, to.offset) : firstWordFrom(next, to.offset);
       if (index >= 0) audio.seek(next.words[index].start);
-      showWord(next, index);
-      if (movedOn()) return;
-      set({ status: to.play && state.status === "playing" ? "playing" : "paused" });
+      showWord(next, index, { status: to.play && state.status === "playing" ? "playing" : "paused" });
     }
     if (movedOn()) return;
     if (to.play && !to.stopped) startPlaying();
@@ -207,8 +209,8 @@ export function createReader(audio: AudioPort): Reader {
     const error = document.error() ?? "The speech was cancelled.";
     if (target.kind === "move") {
       target = null;
-      piece = left; // still in the port: it plays and skips as before
-      left = null;
+      piece = held; // still in the port: it plays and skips as before
+      held = null;
       set({ status: "paused", error });
     } else {
       failToEmpty(error);
@@ -226,14 +228,19 @@ export function createReader(audio: AudioPort): Reader {
     target = to;
     landing = false;
     loadId++; // an audio load in progress is now stale
-    left = piece ?? left;
+    held = piece ?? held;
     piece = null;
     if (!document.pieceAt(to.offset)) {
       audio.pause(); // the "paused" event this may fire changes nothing: there's a target
       document.need(to.offset);
+      if (target !== to) return; // the document changed, and was settled, during need()
       if (to.kind === "move") {
         shown = null;
-        set({ status: to.play ? "buffering" : "paused", currentWord: null, currentSentence: null });
+        set({
+          status: to.stopped ? "stopped" : to.play ? "buffering" : "paused",
+          currentWord: null,
+          currentSentence: null,
+        });
       }
     }
     settle();
@@ -242,7 +249,8 @@ export function createReader(audio: AudioPort): Reader {
   function onEvent(event: AudioEvent): void {
     switch (event.type) {
       case "playing":
-        if (piece && !target) set({ status: "playing" });
+        if (target) audio.pause(); // e.g. a media key while waiting: nothing should play behind "buffering"
+        else if (piece) set({ status: "playing" });
         break;
       case "paused":
         if (state.status === "playing" && piece && !target) set({ status: "paused" });
@@ -260,7 +268,8 @@ export function createReader(audio: AudioPort): Reader {
         break;
       }
       case "error":
-        if (state.status === "empty") break; // nothing is loaded: the error belongs to audio that is gone
+        // Nothing loaded, or moving on: the error belongs to audio that is gone or being replaced.
+        if (state.status === "empty" || target) break;
         set({ error: event.message, status: state.status === "playing" ? "paused" : state.status });
         break;
     }
@@ -270,14 +279,18 @@ export function createReader(audio: AudioPort): Reader {
   /** Take `next` as the document and head for `to` in it. */
   function begin(next: SpeechDocument, to: Target): Promise<void> {
     finish(); // the previous load or replace is superseded
-    const done = new Promise<void>((resolve) => (finishLoad = resolve));
+    let mine = () => {};
+    const done = new Promise<void>((resolve) => {
+      mine = resolve;
+      finishLoad = resolve;
+    });
     release(next);
     document = next;
     stopWatching = next.onChange(onDocumentChange);
     shown = null;
     set({ status: "loading", document: next, currentWord: null, currentSentence: null, error: null });
     // A listener may have started something newer during that notification.
-    if (document === next && finishLoad) moveTo(to);
+    if (finishLoad === mine) moveTo(to);
     return done;
   }
 
@@ -346,7 +359,9 @@ export function createReader(audio: AudioPort): Reader {
     if (target) {
       if (target.kind === "load") return;
       target.play = false;
-      if (state.status === "buffering") set({ status: "paused" });
+      if (target.kind === "move" && (state.status === "buffering" || state.status === "playing")) {
+        set({ status: "paused" });
+      }
       return;
     }
     if (piece) audio.pause();
@@ -355,8 +370,10 @@ export function createReader(audio: AudioPort): Reader {
   function stop(): void {
     if (disposed || !document) return;
     if (target && target.kind !== "move") {
-      // During a replace: start the new speech stopped, at the beginning.
-      if (target.kind === "replace") Object.assign(target, { offset: document.textStart, play: false, stopped: true });
+      // During a replace: start the new speech stopped, at the beginning (still "loading" until it lands).
+      if (target.kind === "replace") {
+        moveTo({ ...target, offset: document.textStart, play: false, stopped: true, sentence: false });
+      }
       return;
     }
     // Set "stopped" first so the "paused" event that follows doesn't overwrite it.
@@ -374,9 +391,8 @@ export function createReader(audio: AudioPort): Reader {
   /** Jump to word `index` of the current piece; unless playing, the status becomes "paused". */
   function seekWithin(at: SpeechPiece, index: number): void {
     audio.seek(at.words[index].start);
-    showWord(at, index);
     // "stopped" means at the beginning, and leaving "ended" here makes a later play() continue from the seek.
-    set({ status: state.status === "playing" ? "playing" : "paused" });
+    showWord(at, index, { status: state.status === "playing" ? "playing" : "paused" });
   }
 
   function seekTo(offset: number): void {
@@ -426,10 +442,9 @@ export function createReader(audio: AudioPort): Reader {
     const wasEmpty = state.status === "empty";
     loadId++; // a pending audio load is now stale
     release();
-    // Set "empty" first, so the "paused" event that follows changes nothing.
+    finish(); // first: a listener may start a new load on the snapshot below
+    if (!wasEmpty) audio.pause(); // with no piece, the "paused" event this fires changes nothing
     set({ status: "empty", document: null, currentWord: null, currentSentence: null, error: null });
-    finish();
-    if (!wasEmpty) audio.pause();
   }
 
   function dispose(): void {
