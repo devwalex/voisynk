@@ -1,5 +1,6 @@
 import type { AudioSource } from "../reader/types";
-import type { SpeechTiming } from "../timing/types";
+import type { SpeakableText } from "../text/speakable/types";
+import type { SpeechTiming, TimelineWord } from "../timing/types";
 
 /** What to say and in which voice. `text` is speakable text (see toSpeakable), already trimmed. */
 export interface SpeechRequest {
@@ -26,4 +27,41 @@ export interface SpeechEngine {
    * unreachable engine, or a failed synthesis.
    */
   synthesize(request: SpeechRequest): Promise<Speech>;
+}
+
+/** One made piece of a speech document. */
+export interface SpeechPiece {
+  /** Speakable-text offsets of the text this piece speaks, [start, end). */
+  start: number;
+  end: number;
+  audio: AudioSource;
+  /** Placed on the whole speakable and source text; times in seconds from the start of this piece's audio. */
+  words: TimelineWord[];
+  /** Indices into `words` where sentences start, ascending; [0] is 0 when there are words. */
+  sentenceStarts: number[];
+}
+
+/** "making" until every piece is made ("done"), the engine fails ("failed") or `cancel()` is called ("cancelled"). */
+export type SpeechDocumentStatus = "making" | "done" | "failed" | "cancelled";
+
+/** Speech for one text in one voice, made piece by piece in the background. */
+export interface SpeechDocument {
+  readonly speakable: SpeakableText;
+  readonly voice: string;
+  /** Offsets of the text to read: the speakable text without leading and trailing whitespace. */
+  readonly textStart: number;
+  readonly textEnd: number;
+  status(): SpeechDocumentStatus;
+  /** The first failure's message, or null. */
+  error(): string | null;
+  /** Made pieces ordered by start, never overlapping. A new array after each change. */
+  pieces(): readonly SpeechPiece[];
+  /** The made piece covering speakable offset `offset`, or null. */
+  pieceAt(offset: number): SpeechPiece | null;
+  /** Make the text at `offset` next. Does nothing if it's made, once the document has stopped making, or for an offset outside the text. */
+  need(offset: number): void;
+  /** Called after each change: a piece made, or the status changed. Returns an unsubscribe function. */
+  onChange(listener: () => void): () => void;
+  /** Stop making pieces. A request in flight is left to finish; its answer is ignored. */
+  cancel(): void;
 }

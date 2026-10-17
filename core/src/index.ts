@@ -23,6 +23,16 @@ export type { AudioEvent, AudioPort, AudioSource, Reader, ReaderState, ReaderSta
 export { createReader } from "./reader/reader";
 
 // Speech: turn source text into timed speech through a SpeechEngine, ready for a Reader.
-export type { Speech, SpeechEngine, SpeechRequest } from "./speech/types";
+export type {
+  Speech,
+  SpeechDocument,
+  SpeechDocumentStatus,
+  SpeechEngine,
+  SpeechPiece,
+  SpeechRequest,
+} from "./speech/types";
+export type { DocumentOptions } from "./speech/document";
+export { createSpeechDocument } from "./speech/document";
+export { spokenOffsetOf } from "./text/speakable/map";
 export type { PrepareOptions, PreparedSpeech } from "./speech/prepare";
 export { prepareSpeech } from "./speech/prepare";
