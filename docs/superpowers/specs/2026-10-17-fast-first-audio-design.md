@@ -180,7 +180,9 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
   - **Previous sentence:** the existing rule within the piece. From a piece's first sentence (and not past the restart threshold), it goes to the previous piece's last sentence, buffering if that piece isn't made; it then lands on the start of the sentence that ends just before the current piece.
 - **Stop:** back to the beginning: the piece at `textStart`, time 0, `"stopped"`. From `"ended"`, `play()` starts again at the beginning.
 - **Speed:** applied to every piece that's loaded.
-- **A failed document:** when playback or a seek needs unmade text, the status becomes `"paused"` at that spot with the document's error in `error`. The piece the Reader was on stays loaded, so play, the sentence skips and seeks into made pieces still work.
+- **Stop during a replace:** the new speech starts stopped at the beginning: the Reader asks the new document for `textStart` (still `"loading"`), and an older landing of the old place is dropped. A stop that waits for an unmade first piece shows `"stopped"` meanwhile.
+- **Audio events while moving:** an `"error"` from audio being replaced is ignored, and a `"playing"` (e.g. a media key) while waiting is paused, so nothing plays behind `"buffering"`. `pause()` while a made piece's audio loads shows `"paused"` at once.
+- **A failed document:** when playback or a seek needs unmade text, the status becomes `"paused"` at that spot with the document's error in `error`. When the Reader was on a loaded piece, that piece stays loaded, so play and the sentence skips still work; seeks into made pieces work either way.
 - **A piece's audio fails to load:** as for any failed audio load, the status becomes `"empty"` with the error, and the document is cancelled.
 - **Superseded during a notification:** if a listener starts a newer load or replace while a piece lands, the older landing stops there: it neither plays nor settles the newer promise. If a listener only moves on (a seek, a skip), the landing still settles its own load or replace.
 
