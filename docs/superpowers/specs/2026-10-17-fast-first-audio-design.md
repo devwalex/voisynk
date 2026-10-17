@@ -33,7 +33,10 @@ A 100-character piece is about 7 s of audio: about 1–1.5 s on the CPU. Once th
 
 ```text
 core/src/
-├── text/sentences.ts       # also exports sentenceBoundaries(text) (the existing boundaries(), unchanged)
+├── search.ts               # NEW: firstNot(), the one binary search the new code shares
+├── text/sentences.ts       # exports sentenceBoundaries(text) (the existing boundaries()) and sentenceStartsAt()
+├── text/speakable/map.ts   # + spokenOffsetOf() (+ test)
+├── timing/timeline.ts      # buildTimeline() now places the whole text with placeWords()
 ├── speech/
 │   ├── pieces.ts           # NEW: cutPiece(): where the next piece ends (+ test)
 │   ├── document.ts         # NEW: createSpeechDocument(): makes pieces in the background (+ test)
@@ -43,10 +46,11 @@ core/src/
 ├── reader/
 │   ├── types.ts            # AudioPort.preload; ReaderState and Reader take a document
 │   ├── reader.ts           # plays a document piece by piece (+ test)
-│   └── fakeAudio.ts        # records preload calls
+│   ├── fakeAudio.ts        # records preload calls
+│   └── fakeDocument.ts     # NEW: a SpeechDocument for tests, whose pieces appear when the test makes them
 └── index.ts                # exports the new API, drops prepareSpeech
 experiments/day3-timing/web/src/
-├── htmlAudio.ts            # preload(): a second, primed <audio> element
+├── htmlAudio.ts            # preload(): fetches the next audio into the browser cache
 └── main.ts                 # one plain-text render, CSS highlights, caret click-to-seek, documents
 ```
 
@@ -128,9 +132,9 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
 - **Runs:**
   - Making starts a run at `textStart`.
   - Each next piece continues the current run from where its last piece ended, at the next size.
-  - When a run reaches `textEnd` or a made piece, making goes back to the earliest unmade stretch and fills it at size 400.
+  - A run skips over pieces already made and goes on after them, keeping its size. When it reaches `textEnd`, making goes back to the earliest unmade stretch and fills it at size 400. (So after a seek, making stays ahead of the listener rather than going back to fill gaps behind them.)
   - When everything is made, the status is `"done"`.
-- **`need(offset)`:** for an offset in unmade text, a new run starts at the latest sentence boundary at or before `offset`, but not before the start of that unmade stretch. It becomes the current run and starts with a 100-character piece. A request already in flight still finishes, and its piece is kept.
+- **`need(offset)`:** for an offset in unmade text, a new run starts at the latest sentence boundary at or before `offset`, but not before the start of that unmade stretch. It becomes the current run and starts with a 100-character piece. A request already in flight still finishes, and its piece is kept. If the text between the stretch's start and that boundary has nothing to say, the run starts at the stretch's start instead, so unmade text always has something to say.
 - **`cancel()`:** status `"cancelled"`. Nothing new is requested, and the in-flight answer is ignored; the engine still caches it.
 - **Failure:** the first rejected request sets status `"failed"` and `error()`, and nothing more is requested. Made pieces stay usable. Pressing Read again makes a new document, whose already-made pieces come straight from the engine's cache.
 - **Placement (`placeWords`):**
@@ -163,16 +167,16 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
 - **Position:** the made piece being played plus the audio time within it. Word lookups (`wordAt`), the restart threshold and sentence skips use the piece's `words` and `sentenceStarts`.
 - **Preloading:** while a piece plays, the Reader calls `port.preload()` with the next piece's audio as soon as that piece is made.
 - **End of a piece:**
-  - If the next piece is made, the Reader loads it and plays on. The status stays `"playing"` during the switch.
+  - If the next piece is made, the Reader loads it and plays on. The browser reports a pause just before the end, so the status reads `"paused"` briefly, then `"playing"` again.
   - If the next piece isn't made, the status becomes `"buffering"` and the Reader calls `need()` at the piece's end.
   - At the end of the last piece (`end === textEnd`), the status becomes `"ended"`.
 - **Unmade targets** (`seekTo`, a sentence skip, `replace`, or a piece's end):
-  - The status becomes `"buffering"`, `currentWord` and `currentSentence` stay on the target, and the Reader calls `document.need(target)`.
+  - The status becomes `"buffering"` if playing was wanted, else `"paused"`. `currentWord` and `currentSentence` are null until the piece arrives (the page highlights a clicked word itself), and the Reader calls `document.need(target)`.
   - When the piece arrives, the Reader loads it, seeks to the first word at or after the target, and plays if playing was wanted. Otherwise the status becomes `"paused"`.
   - `pause()` while buffering gives `"paused"` at that spot. The piece is still loaded when it arrives, so a later play starts at once.
 - **Sentence skips:**
   - **Next sentence:** the next sentence start in this piece, else the next piece's first word, which may mean buffering. It does nothing in the text's last sentence.
-  - **Previous sentence:** the existing rule within the piece. From a piece's first sentence (and not past the restart threshold), it goes to the previous piece's last sentence, buffering if that piece isn't made.
+  - **Previous sentence:** the existing rule within the piece. From a piece's first sentence (and not past the restart threshold), it goes to the previous piece's last sentence, buffering if that piece isn't made; it then lands on the start of the sentence that ends just before the current piece.
 - **Stop:** back to the beginning: the piece at `textStart`, time 0, `"stopped"`. From `"ended"`, `play()` starts again at the beginning.
 - **Speed:** applied to every piece that's loaded.
 - **A failed document:** when playback or a seek needs unmade text, the status becomes `"paused"` at that spot with the document's error in `error`. Made pieces still play and seek normally.
@@ -182,6 +186,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
 - **Rendering:** the source text is drawn once, as plain text.
   - The current word and sentence are highlighted with the CSS Custom Highlight API: `CSS.highlights` with `Range`s over the text node, at `currentWord.source` and `currentSentence.source`.
   - Nothing re-renders as pieces arrive.
+  - While the Reader buffers toward a clicked word, the page highlights that word (the run of non-spaces around the click) itself.
 - **Click-to-seek:** `document.caretPositionFromPoint` gives the source offset. Then `spokenOffsetOf` and `reader.seekTo` are called, for made and unmade text alike.
 - **Opening text:** `createSpeechDocument`, then `reader.load(document)`. "Generating speech…" shows until the Reader leaves `"loading"`. A synchronous "Nothing to read." goes through the existing failure path.
 - **Changing voice:** a new document in the new voice, passed to `reader.replace`.
@@ -191,8 +196,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
 - **Unchanged:** the controls and keyboard, the spoken-text toggle, the voices request, and the error box rules.
 
 **HTML audio adapter:**
-- `preload(source)` sets `src` and `preload = "auto"` on a second `<audio>` element.
-- `load(source)` swaps that element in when its source matches, carrying over the speed and the event wiring. Otherwise it loads as now.
+- `preload(source)` sets `src` and `preload = "auto"` on a second, hidden `Audio` element. That fetches the file into the browser cache (the engine marks audio as never changing), so the next `load(source)` on the real element is served from the cache. `load()` itself is unchanged, and no event wiring moves between elements.
 
 **Engine:** no changes. Each piece is an ordinary `/api/speech` request, logged as a `miss` or a `hit`.
 
@@ -233,8 +237,10 @@ All tests use the existing fake audio and a fake engine whose answers the test r
 ## Verification (before calling it done)
 
 1. Root `npm test` and `npm run typecheck` pass, including Core's no-DOM typecheck. The engine's Python tests still pass.
-2. **First audio** (from pressing Read to the first piece's audio loaded): with the engine on `--device cpu` and then on the default device (both warm, with the cache cleared between runs), read all 7 samples. The console's `first audio in X` is about 1.5 s or less on the CPU.
-3. **Completeness:** for each sample, no more words are unmapped than with the whole-text reference in `out/`, and the total audio length is within about 10% of that reference. Word timings are not compared exactly, because synthesizing sentence by sentence shifts them slightly.
+2. **First audio and completeness, with the real engine:** a script (`out/.verify/first_audio.mts`, run with `npx tsx`) reads all 7 samples through `createSpeechDocument` and the live engine, with the engine on `--device cpu` and then on the default device, each warm and with a fresh cache. For each sample it prints the time to the first piece and checks:
+   - **First audio:** most samples about 1 s on the CPU, and none over about 2.5 s. A first sentence that speaks long takes longer: `messy`'s 92 characters speak for 9 s.
+   - **Completeness:** no more words unmapped than with the whole-text reference in `out/`, and a total audio length within about 10% of that reference's. Word timings are not compared exactly, because synthesizing sentence by sentence shifts them slightly.
+3. **The page's console** shows `first audio in X` and `all speech in Y (N pieces)` for each text.
 4. **You listen in Chrome:**
    - first audio on a long pasted text
    - the joins
