@@ -1,3 +1,4 @@
+import { firstNot } from "../../search";
 import type { MappedWord } from "../../words";
 import type { SpeakableText } from "./types";
 
@@ -48,4 +49,16 @@ export function toSourceWords(
     return { ...word, charStart: range[0], charEnd: range[1] };
   });
   return { words: placed, noSource };
+}
+
+/**
+ * Speakable offset for a source-text offset (e.g. a click). Inside a verbatim segment, the matching
+ * offset; inside a piece, the piece's spoken start; between segments, the next segment's spoken start;
+ * after the last segment, the speakable text's length.
+ */
+export function spokenOffsetOf(st: SpeakableText, sourceOffset: number): number {
+  const segment = st.segments[firstNot(st.segments, (s) => s.sourceEnd <= sourceOffset)];
+  if (!segment) return st.speakable.length;
+  if (sourceOffset <= segment.sourceStart || segment.kind === "piece") return segment.spokenStart;
+  return segment.spokenStart + (sourceOffset - segment.sourceStart);
 }
