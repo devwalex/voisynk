@@ -65,6 +65,9 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
         const onReady = () => {
           done();
           loaded = true;
+          // Whatever was preloaded is in the cache, or not needed: let the hidden element go.
+          warm?.removeAttribute("src");
+          warm?.load();
           resolve();
         };
         const onError = () => {
@@ -81,8 +84,10 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
       });
     },
     preload(source) {
-      warm ??= new Audio();
-      warm.preload = "auto";
+      if (!warm) {
+        warm = new Audio();
+        warm.preload = "auto";
+      }
       warm.src = source;
     },
     play() {
