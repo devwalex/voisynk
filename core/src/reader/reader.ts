@@ -333,7 +333,8 @@ export function createReader(audio: AudioPort): Reader {
       if (target.kind === "load") return;
       target.play = true;
       target.stopped = false;
-      if (state.status === "paused" && target.kind === "move" && !document.pieceAt(target.offset)) {
+      const waiting = state.status === "paused" || state.status === "stopped";
+      if (waiting && target.kind === "move" && !document.pieceAt(target.offset)) {
         set({ status: "buffering" });
       }
       return;

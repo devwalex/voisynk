@@ -886,6 +886,26 @@ describe("replace", () => {
     expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: null });
   });
 
+  it("buffers when play is pressed while a stop waits for the new speech's first piece", async () => {
+    const { reader, document, audio } = await playing();
+    document.make(1);
+    audio.end();
+    audio.resolveLoad("p1.wav");
+    await flush();
+    const next = other();
+    next.make(1);
+    void reader.replace(next);
+    audio.resolveLoad("v1.wav");
+    await flush();
+    reader.stop();
+    reader.play();
+    expect(status(reader)).toBe("buffering");
+    next.make(0);
+    audio.resolveLoad("v0.wav");
+    await flush();
+    expect(status(reader)).toBe("playing");
+  });
+
   it("returns to the original place after two quick replaces", async () => {
     const { reader, audio } = await loaded();
     reader.seekTo(at("three"));
