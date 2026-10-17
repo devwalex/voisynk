@@ -151,7 +151,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
 | Before | After |
 | --- | --- |
 | `load(timeline, source)` | `load(document)`. `"loading"` until the piece at `textStart` is made and its audio loaded, then `"stopped"`. If the document fails first, it ends like a failed audio load today: `"empty"`, with the error. |
-| `replace(timeline, source)` | `replace(document)`. `"loading"` until the new speech lands. It keeps the place: the last placed word at or before the current one (`textStart` when there's no current word, or the pending target while buffering or moving). It calls `document.need()` there, then continues from the first word at or after that offset, keeping play, pause or a pending stop. The existing rules for play, pause and stop during a pending replace still apply. |
+| `replace(timeline, source)` | `replace(document)`. `"loading"` until the new speech lands. It keeps the place: the last placed word at or before the current one (its piece's start if none of those is placed; `textStart` when there's no current word; or the pending target while buffering or moving). It calls `document.need()` there, then continues from the first word at or after that offset, keeping play, pause or a pending stop. The existing rules for play, pause and stop during a pending replace still apply. |
 | `seekToWord(index)` | `seekTo(spokenOffset)`. Moves to the first word at or after the offset; unless playing, the status becomes `"paused"`. Does nothing while empty or loading, or for an offset outside the text. |
 | `currentTime()` | Removed: positions are text offsets now. |
 | `ReaderState.timeline` | `ReaderState.document` |
@@ -182,7 +182,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
 - **Speed:** applied to every piece that's loaded.
 - **A failed document:** when playback or a seek needs unmade text, the status becomes `"paused"` at that spot with the document's error in `error`. The piece the Reader was on stays loaded, so play, the sentence skips and seeks into made pieces still work.
 - **A piece's audio fails to load:** as for any failed audio load, the status becomes `"empty"` with the error, and the document is cancelled.
-- **Superseded during a notification:** if a listener starts a newer load or replace while a piece lands, the older landing stops there: it neither plays nor settles the newer promise.
+- **Superseded during a notification:** if a listener starts a newer load or replace while a piece lands, the older landing stops there: it neither plays nor settles the newer promise. If a listener only moves on (a seek, a skip), the landing still settles its own load or replace.
 
 ## Page changes (experiment)
 

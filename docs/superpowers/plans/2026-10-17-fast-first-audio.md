@@ -2269,6 +2269,39 @@ describe("a failed document", () => {
     expect(word(reader)).toBe("Two");
   });
 
+  it("doesn't fall back on a piece the port no longer holds", async () => {
+    const { reader, document, audio, calls } = await playing();
+    document.make(1);
+    reader.seekTo(at("six")); // p1's audio starts loading
+    reader.seekTo(at("Seven")); // unmade
+    document.fail("Speech engine not reachable");
+    audio.resolveLoad("p1.wav"); // stale: the port holds p1 now, not p0
+    await flush();
+    calls();
+    reader.play();
+    reader.nextSentence();
+    expect(calls()).toEqual([]);
+    expect(reader.getState()).toMatchObject({ status: "paused", error: "Speech engine not reachable" });
+  });
+
+  it("settles load() when a listener moves on during the landing", async () => {
+    const { reader, document, audio } = setup();
+    document.make(0);
+    let moved = false;
+    reader.subscribe((state) => {
+      if (!moved && state.status === "stopped") {
+        moved = true;
+        reader.seekTo(at("Seven")); // unmade
+      }
+    });
+    let settled = false;
+    void reader.load(document).then(() => (settled = true));
+    audio.resolveLoad("p0.wav");
+    await flush();
+    expect(settled).toBe(true);
+    expect(status(reader)).toBe("paused");
+  });
+
   it("still plays and skips back over made pieces after stopping at a piece's end", async () => {
     const { reader, document, audio, calls } = await playing();
     audio.advance(2.5);
@@ -2402,6 +2435,25 @@ describe("replace", () => {
     audio.resolveLoad("v0.wav");
     await flush();
     expect(calls()).not.toContain("play");
+    expect(reader.getState()).toMatchObject({ status: "loading", document: newer });
+  });
+
+  it("lets a newer load started on the word notification win too", async () => {
+    const { reader, audio } = await playing();
+    audio.advance(1.2);
+    const next = other();
+    next.make(0);
+    const newer = other("b");
+    let started = false;
+    reader.subscribe((state) => {
+      if (!started && state.document === next && state.currentWord) {
+        started = true;
+        void reader.load(newer);
+      }
+    });
+    void reader.replace(next);
+    audio.resolveLoad("v0.wav");
+    await flush();
     expect(reader.getState()).toMatchObject({ status: "loading", document: newer });
   });
 
@@ -2551,7 +2603,7 @@ describe("subscribe and dispose", () => {
 npx vitest run --root core src/reader/reader.test.ts
 ```
 
-Expected: FAIL, `Tests  62 failed | 1 passed (63)`. The old Reader takes a timeline and audio, not a document.
+Expected: FAIL, `Tests  65 failed | 1 passed (66)`. The old Reader takes a timeline and audio, not a document.
 
 - [ ] **Step 6: Replace the whole of `core/src/reader/reader.ts` with:**
 
@@ -2715,8 +2767,10 @@ export function createReader(audio: AudioPort): Reader {
   /** Load `next`'s audio and land on the target there. */
   async function land(next: SpeechPiece): Promise<void> {
     const id = ++loadId;
+    const pending = finishLoad;
     landing = true;
     piece = null;
+    left = null; // loading drops whatever the port held
     try {
       await audio.load(next.audio);
     } catch (err) {
@@ -2724,10 +2778,15 @@ export function createReader(audio: AudioPort): Reader {
       return;
     }
     if (id !== loadId || !target) return;
+    /** Whether a listener moved the Reader on during the last notification; a mere move still lets this load or replace settle. */
+    const movedOn = () => {
+      if (id === loadId) return false;
+      if (finishLoad === pending) finish();
+      return true;
+    };
     const to = target;
     target = null;
     landing = false;
-    left = null;
     piece = next;
     audio.setRate(state.speed);
     if (to.stopped) {
@@ -2737,9 +2796,10 @@ export function createReader(audio: AudioPort): Reader {
       const index = to.sentence ? sentenceStartAt(next, to.offset) : firstWordFrom(next, to.offset);
       if (index >= 0) audio.seek(next.words[index].start);
       showWord(next, index);
+      if (movedOn()) return;
       set({ status: to.play && state.status === "playing" ? "playing" : "paused" });
     }
-    if (id !== loadId) return; // a listener started something newer during those notifications
+    if (movedOn()) return;
     if (to.play && !to.stopped) startPlaying();
     finish();
     preloadNext();
@@ -3086,8 +3146,8 @@ npm run typecheck -w core
 ```
 
 Expected:
-- `Tests  74 passed (74)` for `src/reader`: 63 in `reader.test.ts`, plus `fakeAudio.test.ts`.
-- Core `319 passed (319)`.
+- `Tests  77 passed (77)` for `src/reader`: 66 in `reader.test.ts`, plus `fakeAudio.test.ts`.
+- Core `322 passed (322)`.
 - Core's typecheck exits 0.
 
 Don't run the root typecheck yet: the page still uses `prepareSpeech` and `seekToWord` until Task 5.
@@ -3516,7 +3576,7 @@ cd ../../..
 ```
 
 Expected:
-- Core `319`, the experiment `2`, and the typecheck exits 0 for every workspace.
+- Core `322`, the experiment `2`, and the typecheck exits 0 for every workspace.
 - The build prints at most a `[PLUGIN_TIMINGS]` notice, and then three `bundled:` lines.
 
 - [ ] **Step 5: Commit**
@@ -3673,7 +3733,7 @@ npm run typecheck
 (cd adapters/speech/kokoro && uv run python -m unittest 2>&1 | tail -1)
 ```
 
-Expected: Core `319`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
+Expected: Core `322`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
 
 - [ ] **Step 2: The verification script**
 
