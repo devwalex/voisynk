@@ -1,6 +1,8 @@
-import type { Timeline } from "../timing/types";
+import type { SpeechDocument } from "../speech/types";
+import type { TimelineWord } from "../timing/types";
+import type { Range } from "../words";
 
-/** Something the audio adapter can load: a URL today. Sub-project 3 may widen this. */
+/** Something the audio adapter can load: a URL today. */
 export type AudioSource = string;
 
 /** What the audio adapter reports. */
@@ -24,6 +26,8 @@ export interface AudioPort {
    * If a newer load starts first, this one must still settle, usually by rejecting (e.g. with an AbortError).
    */
   load(source: AudioSource): Promise<void>;
+  /** A hint that `source` is probably the next load(): start fetching it. The port may ignore it. */
+  preload(source: AudioSource): void;
   /** A no-op when already playing. Rejects only on real failures; interruptions (a pause or load before play settles) resolve quietly. */
   play(): Promise<void>;
   /** A no-op, with no event, when already paused. */
@@ -38,23 +42,31 @@ export interface AudioPort {
 }
 
 /**
- * - "empty": nothing loaded. "loading": audio on its way.
+ * - "empty": nothing loaded. "loading": waiting for new speech to start (after load or replace).
+ * - "buffering": playback or a seek wants text that isn't made yet; it continues when it is.
  * - "stopped": loaded and not playing, at the beginning with no current word.
  * - "playing".
- * - "paused": loaded and not playing, somewhere after the beginning (after a pause or a seek).
- * - "ended": the audio played to its end; play() starts again from the beginning.
+ * - "paused": not playing, somewhere after the beginning (after a pause or a seek).
+ * - "ended": the speech played to its end; play() starts again from the beginning.
  */
-export type ReaderStatus = "empty" | "loading" | "stopped" | "playing" | "paused" | "ended";
+export type ReaderStatus = "empty" | "loading" | "buffering" | "stopped" | "playing" | "paused" | "ended";
+
+/** A sentence's place: from its first word to its last placed word. */
+export interface SentenceRange {
+  spoken: Range;
+  /** null when none of its words is placed on the source text. */
+  source: Range | null;
+}
 
 /** An immutable snapshot of a Reader. A new snapshot is made only when a field changes. */
 export interface ReaderState {
   readonly status: ReaderStatus;
-  /** The loaded (or loading) timeline; null when empty. */
-  readonly timeline: Timeline | null;
-  /** Index into timeline.words, or -1. */
-  readonly currentWord: number;
-  /** Index into timeline.sentenceStarts of the sentence holding currentWord, or -1. */
-  readonly currentSentence: number;
+  /** The speech being read (or about to be); null when empty. */
+  readonly document: SpeechDocument | null;
+  /** The word being read, or last read; null at the beginning and while loading or buffering. */
+  readonly currentWord: TimelineWord | null;
+  /** The sentence holding currentWord, or null. */
+  readonly currentSentence: SentenceRange | null;
   /** Playback rate. Kept across load and replace. Starts at 1. */
   readonly speed: number;
   /** Message of the most recent failure, or null. */
@@ -62,10 +74,11 @@ export interface ReaderState {
 }
 
 /**
- * Plays one timeline's audio and tracks the reading position. See the Reader spec for exact behavior.
- * seekToWord and the sentence skips do nothing while the status is "empty" or "loading". During a replace,
- * play, pause and stop decide how the new speech starts; otherwise they too do nothing while loading.
- * setSpeed always applies, and the speed is kept across loads.
+ * Plays a speech document piece by piece and tracks the reading position. See the Reader and fast first
+ * audio specs for exact behavior. seekTo does nothing while "empty" or "loading", and the sentence skips
+ * also do nothing while buffering. During a replace, play, pause and stop decide how the new speech
+ * starts; otherwise they too do nothing while loading. setSpeed always applies, and the speed is kept
+ * across loads.
  */
 export interface Reader {
   getState(): ReaderState;
@@ -74,21 +87,26 @@ export interface Reader {
    * Listeners must not throw: an exception propagates to whatever caused the change.
    */
   subscribe(listener: (state: ReaderState) => void): () => void;
-  /** Current audio time in seconds (0 when empty). Not part of the state, so ticks don't spam listeners. */
-  currentTime(): number;
 
-  /** Load from the beginning, stopped. Never rejects: failures land in `error`. Resolves once the audio load settles, even if a newer load superseded it. */
-  load(timeline: Timeline, source: AudioSource): Promise<void>;
-  /** Load new speech for the same text, keeping the place and play/pause. Never rejects; resolves like `load`. */
-  replace(timeline: Timeline, source: AudioSource): Promise<void>;
+  /**
+   * Read `document` from the beginning, stopped, once its first piece is made. The Reader owns it from
+   * now on, and cancels it when another document replaces it, or on unload and dispose. Never rejects:
+   * failures land in `error`. Resolves once reading can start, or has failed, or a newer load superseded it.
+   */
+  load(document: SpeechDocument): Promise<void>;
+  /** Read new speech for the same text (e.g. another voice), keeping the place and play/pause. Never rejects; resolves like `load`. */
+  replace(document: SpeechDocument): Promise<void>;
   /** Play or resume; from "ended", start again from the beginning. A failure lands in `error`. */
   play(): void;
   /** Pause; the status becomes "paused" when the audio reports it. */
   pause(): void;
   /** Pause and rewind to the beginning. */
   stop(): void;
-  /** Jump to word `index` and highlight it; unless playing, the status becomes "paused". Does nothing for an index out of range. */
-  seekToWord(index: number): void;
+  /**
+   * Jump to the first word at or after speakable offset `spokenOffset`; unless playing, the status becomes
+   * "paused". Text not made yet is made next, while buffering. Does nothing for an offset outside the text.
+   */
+  seekTo(spokenOffset: number): void;
   /** Go back a sentence, or restart the current one when more than RESTART_THRESHOLD seconds into it. */
   previousSentence(): void;
   /** Skip to the next sentence; does nothing in the last one. */

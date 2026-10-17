@@ -60,6 +60,9 @@ export function createFakeAudio(): FakeAudio {
       time = 0;
       return new Promise<void>((resolve, reject) => pending.push({ source, resolve, reject }));
     },
+    preload(source) {
+      calls.push(`preload ${source}`);
+    },
     play() {
       calls.push("play");
       const failure = failNextPlay;

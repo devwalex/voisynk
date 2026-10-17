@@ -1,42 +1,90 @@
-import {
-  nextSentence as nextSentenceStart,
-  previousSentence as previousSentenceStart,
-  sentenceAt,
-  wordAt,
-  wordAtSpokenOffset,
-} from "../timing/timeline";
-import type { Timeline } from "../timing/types";
-import type { AudioEvent, AudioPort, AudioSource, Reader, ReaderState } from "./types";
+import type { SpeechDocument, SpeechPiece } from "../speech/types";
+import { wordAt } from "../timing/lookup";
+import { nextSentence as nextSentenceStart, previousSentence as previousSentenceStart, RESTART_THRESHOLD } from "../timing/seek";
+import type { AudioEvent, AudioPort, Reader, ReaderState, SentenceRange } from "./types";
 
 const INITIAL: ReaderState = Object.freeze({
   status: "empty",
-  timeline: null,
-  currentWord: -1,
-  currentSentence: -1,
+  document: null,
+  currentWord: null,
+  currentSentence: null,
   speed: 1,
   error: null,
 });
 
-/** Where `replace` returns to once the new speech has loaded. */
-interface ResumePoint {
-  /** Speakable offset of the word to return to, or null to start from the beginning. */
-  offset: number | null;
-  playing: boolean;
+/**
+ * Where the Reader is going: the start of new speech (after load or replace), or a place in another
+ * piece (a seek, a skip, the end of a piece). It lasts until that piece is made and its audio loaded.
+ */
+interface Target {
+  /** Speakable offset to land on. */
+  offset: number;
+  /** Play once there. */
+  play: boolean;
+  /** Land at the beginning, "stopped" (a load, or a stop). */
+  stopped: boolean;
+  /** Land on the start of the sentence holding `offset` (going back a sentence), not the word at or after it. */
+  sentence: boolean;
+  /** "load" and "replace" show "loading"; "move" shows "buffering" until the piece is made. */
+  kind: "load" | "replace" | "move";
 }
-
-type LoadResult = "loaded" | "failed" | "stale";
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message || err.name : String(err);
 }
 
+/** Index of the first word in `piece` placed at or after speakable offset `offset`, or -1. */
+function firstWordFrom(piece: SpeechPiece, offset: number): number {
+  return piece.words.findIndex((word) => word.spoken !== null && word.spoken.start >= offset);
+}
+
+/** Index into `piece.sentenceStarts` of the sentence holding word `index`. */
+function sentenceOf(piece: SpeechPiece, index: number): number {
+  let sentence = 0;
+  while (sentence + 1 < piece.sentenceStarts.length && piece.sentenceStarts[sentence + 1] <= index) sentence++;
+  return sentence;
+}
+
+/** Index of the word starting the sentence that holds speakable offset `offset` in `piece`. */
+function sentenceStartAt(piece: SpeechPiece, offset: number): number {
+  let last = 0;
+  piece.words.forEach((word, i) => {
+    if (word.spoken && word.spoken.start <= offset) last = i;
+  });
+  return piece.sentenceStarts[sentenceOf(piece, last)] ?? 0;
+}
+
+/** Sentence `sentence` of `piece`, from its first word to its last placed word; null if none is placed. */
+function sentenceRange(piece: SpeechPiece, sentence: number): SentenceRange | null {
+  const words = piece.words.slice(piece.sentenceStarts[sentence], piece.sentenceStarts[sentence + 1]);
+  const spoken = words.flatMap((w) => (w.spoken ? [w.spoken] : []));
+  const source = words.flatMap((w) => (w.source ? [w.source] : []));
+  if (spoken.length === 0) return null;
+  return {
+    spoken: { start: spoken[0].start, end: spoken[spoken.length - 1].end },
+    source: source.length === 0 ? null : { start: source[0].start, end: source[source.length - 1].end },
+  };
+}
+
 export function createReader(audio: AudioPort): Reader {
   let state = INITIAL;
   const listeners = new Set<(state: ReaderState) => void>();
-  /** Bumped by every load, replace, unload and dispose; a load whose id is no longer current is stale. */
+  let document: SpeechDocument | null = null;
+  let stopWatching = () => {};
+  /** The piece whose audio the port holds, ready to play; null while empty or moving. */
+  let piece: SpeechPiece | null = null;
+  /** Where the Reader is going, while it waits for that piece or loads its audio. */
+  let target: Target | null = null;
+  /** Whether the target's audio is loading. */
+  let landing = false;
+  /** The piece last handed to `audio.preload`. */
+  let preloaded: SpeechPiece | null = null;
+  /** The piece and sentence index behind state.currentSentence, so ticks reuse the same object. */
+  let shown: { piece: SpeechPiece; sentence: number } | null = null;
+  /** Bumped by every audio load, load, replace, unload and dispose; an audio load whose id is no longer current is stale. */
   let loadId = 0;
-  /** Set while a `replace` is loading, so a second quick replace returns to the first one's place. */
-  let pendingResume: ResumePoint | null = null;
+  /** Resolves the promise of the pending load or replace. */
+  let finishLoad: (() => void) | null = null;
   let disposed = false;
 
   function set(changes: Partial<ReaderState>): void {
@@ -50,31 +98,149 @@ export function createReader(audio: AudioPort): Reader {
     }
   }
 
-  /** The loaded timeline while its audio can be controlled; null when empty, loading or disposed. */
-  function controllable(): Timeline | null {
-    if (disposed || state.status === "empty" || state.status === "loading") return null;
-    return state.timeline;
+  function finish(): void {
+    const resolve = finishLoad;
+    finishLoad = null;
+    resolve?.();
   }
 
-  function moveTo(timeline: Timeline, word: number): void {
-    set({ currentWord: word, currentSentence: sentenceAt(timeline, word) });
+  function showWord(at: SpeechPiece, index: number): void {
+    if (index < 0) {
+      shown = null;
+      set({ currentWord: null, currentSentence: null });
+      return;
+    }
+    const sentence = sentenceOf(at, index);
+    const same = shown?.piece === at && shown.sentence === sentence;
+    shown = { piece: at, sentence };
+    set({ currentWord: at.words[index], currentSentence: same ? state.currentSentence : sentenceRange(at, sentence) });
+  }
+
+  /** Let go of the document: stop listening to it and cancel it (unless it's `keep`), and forget where we were. */
+  function release(keep: SpeechDocument | null = null): void {
+    stopWatching();
+    stopWatching = () => {};
+    if (document !== keep) document?.cancel();
+    document = null;
+    piece = null;
+    target = null;
+    landing = false;
+    preloaded = null;
+    shown = null;
+  }
+
+  function failToEmpty(error: string): void {
+    release();
+    set({ status: "empty", document: null, currentWord: null, currentSentence: null, error });
+    finish();
+  }
+
+  function preloadNext(): void {
+    const next = piece && document?.pieceAt(piece.end);
+    if (next && next !== preloaded) {
+      preloaded = next;
+      audio.preload(next.audio);
+    }
+  }
+
+  /** Play from where the port is; a failure that arrives after a newer load belongs to audio that is gone. */
+  function startPlaying(): void {
+    const id = loadId;
+    audio.play().catch((err: unknown) => {
+      if (id === loadId) set({ error: message(err) });
+    });
+  }
+
+  /** Load `next`'s audio and land on the target there. */
+  async function land(next: SpeechPiece): Promise<void> {
+    const id = ++loadId;
+    landing = true;
+    piece = null;
+    try {
+      await audio.load(next.audio);
+    } catch (err) {
+      if (id === loadId) failToEmpty(message(err));
+      return;
+    }
+    if (id !== loadId || !target) return;
+    const to = target;
+    target = null;
+    landing = false;
+    piece = next;
+    audio.setRate(state.speed);
+    if (to.stopped) {
+      shown = null;
+      set({ status: "stopped", currentWord: null, currentSentence: null });
+    } else {
+      const index = to.sentence ? sentenceStartAt(next, to.offset) : firstWordFrom(next, to.offset);
+      if (index >= 0) audio.seek(next.words[index].start);
+      showWord(next, index);
+      set({ status: to.play && state.status === "playing" ? "playing" : "paused" });
+      if (to.play) startPlaying();
+    }
+    finish();
+    preloadNext();
+  }
+
+  /** Land on the target if its piece is made; fail if it never will be. */
+  function settle(): void {
+    if (!target || landing || !document) return;
+    const found = document.pieceAt(target.offset);
+    if (found) {
+      void land(found);
+      return;
+    }
+    if (document.status() === "making") return;
+    const error = document.error() ?? "The speech was cancelled.";
+    if (target.kind === "move") {
+      target = null;
+      set({ status: "paused", error });
+    } else {
+      failToEmpty(error);
+    }
+  }
+
+  function onDocumentChange(): void {
+    if (target) settle();
+    else preloadNext();
+  }
+
+  /** Head for `to`: land at once if its piece is made, else ask for it and wait. */
+  function moveTo(to: Target): void {
+    if (!document) return;
+    target = to;
+    landing = false;
+    loadId++; // an audio load in progress is now stale
+    piece = null;
+    if (!document.pieceAt(to.offset)) {
+      audio.pause(); // the "paused" event this may fire changes nothing: there's a target
+      document.need(to.offset);
+      if (to.kind === "move") {
+        shown = null;
+        set({ status: to.play ? "buffering" : "paused", currentWord: null, currentSentence: null });
+      }
+    }
+    settle();
   }
 
   function onEvent(event: AudioEvent): void {
     switch (event.type) {
       case "playing":
-        if (controllable()) set({ status: "playing" });
+        if (piece && !target) set({ status: "playing" });
         break;
       case "paused":
-        if (state.status === "playing") set({ status: "paused" });
+        if (state.status === "playing" && piece && !target) set({ status: "paused" });
         break;
       case "ended":
-        if (controllable()) set({ status: "ended" });
+        if (!piece || target || !document) break;
+        if (piece.end >= document.textEnd) set({ status: "ended" });
+        else moveTo({ offset: piece.end, play: true, stopped: false, sentence: false, kind: "move" });
         break;
       case "tick": {
         // Only while playing: an adapter may still tick briefly after a load or pause.
-        const timeline = state.status === "playing" ? state.timeline : null;
-        if (timeline) moveTo(timeline, wordAt(timeline, audio.currentTime()));
+        if (state.status !== "playing" || !piece || target) break;
+        const index = wordAt(piece.words, audio.currentTime());
+        if (index >= 0) showWord(piece, index);
         break;
       }
       case "error":
@@ -85,125 +251,139 @@ export function createReader(audio: AudioPort): Reader {
   }
   const unsubscribe = audio.onEvent(onEvent);
 
-  async function loadAudio(timeline: Timeline, source: AudioSource): Promise<LoadResult> {
-    const id = ++loadId;
-    set({ status: "loading", timeline, currentWord: -1, currentSentence: -1, error: null });
-    if (id !== loadId) return "stale"; // a listener started something newer during that notification
-    try {
-      await audio.load(source);
-    } catch (err) {
-      if (id !== loadId) return "stale";
-      set({ status: "empty", timeline: null, error: message(err) });
-      return "failed";
-    }
-    if (id !== loadId) return "stale";
-    audio.setRate(state.speed);
-    set({ status: "stopped" });
-    // A listener may have started a newer load during that notification.
-    return id === loadId ? "loaded" : "stale";
+  /** Take `next` as the document and head for `to` in it. */
+  function begin(next: SpeechDocument, to: Target): Promise<void> {
+    finish(); // the previous load or replace is superseded
+    const done = new Promise<void>((resolve) => (finishLoad = resolve));
+    release(next);
+    document = next;
+    stopWatching = next.onChange(onDocumentChange);
+    shown = null;
+    set({ status: "loading", document: next, currentWord: null, currentSentence: null, error: null });
+    // A listener may have started something newer during that notification.
+    if (document === next && finishLoad) moveTo(to);
+    return done;
   }
 
-  /** The place to return to after `replace`: the last placed word at or before the playhead. */
-  function resumePoint(timeline: Timeline): ResumePoint {
-    const playing = state.status === "playing";
-    for (let i = wordAt(timeline, audio.currentTime()); i >= 0; i--) {
-      const { spoken } = timeline.words[i];
-      if (spoken) return { offset: spoken.start, playing };
-    }
-    return { offset: null, playing };
+  function load(next: SpeechDocument): Promise<void> {
+    if (disposed) return Promise.resolve();
+    return begin(next, { offset: next.textStart, play: false, stopped: true, sentence: false, kind: "load" });
   }
 
-  async function load(timeline: Timeline, source: AudioSource): Promise<void> {
-    if (disposed) return;
-    pendingResume = null;
-    await loadAudio(timeline, source);
-  }
-
-  async function replace(timeline: Timeline, source: AudioSource): Promise<void> {
-    if (disposed) return;
-    let resume = pendingResume;
-    if (!resume) {
-      const current = controllable();
-      // Nothing playable yet (empty, or an ordinary load in progress): there is no place to keep.
-      if (!current) return load(timeline, source);
-      resume = resumePoint(current);
-    }
-    pendingResume = resume;
-    const result = await loadAudio(timeline, source);
-    if (result === "stale") return;
-    pendingResume = null;
-    if (result === "failed") return;
-    if (resume.offset !== null) {
-      const index = wordAtSpokenOffset(timeline, resume.offset);
-      if (index >= 0) seekToWord(index);
-    }
-    if (resume.playing) play();
+  function replace(next: SpeechDocument): Promise<void> {
+    if (disposed) return Promise.resolve();
+    // A second replace before the first one landed returns to the first one's place.
+    if (target?.kind === "replace") return begin(next, { ...target });
+    // Nothing playable yet (empty, or an ordinary load in progress): there is no place to keep.
+    if (state.status === "empty" || state.status === "loading") return load(next);
+    const offset = target?.offset ?? state.currentWord?.spoken?.start ?? null;
+    const play = target ? target.play : state.status === "playing";
+    return begin(next, {
+      offset: offset ?? next.textStart,
+      play,
+      stopped: offset === null && !play,
+      sentence: target?.sentence ?? false,
+      kind: "replace",
+    });
   }
 
   function play(): void {
-    if (!controllable()) {
-      // During a replace: play once the new speech is ready.
-      if (pendingResume) pendingResume.playing = true;
-      return;
-    }
-    if (state.status === "ended") {
-      audio.seek(0);
-      set({ currentWord: -1, currentSentence: -1, error: null });
-    } else {
-      set({ error: null });
-    }
-    const id = loadId;
-    audio.play().catch((err: unknown) => {
-      // A failure that arrives after a newer load (or dispose) belongs to audio that is gone.
-      if (id === loadId) set({ error: message(err) });
-    });
-  }
-
-  function pause(): void {
-    if (controllable()) audio.pause();
-    else if (pendingResume) pendingResume.playing = false; // during a replace: start the new speech paused
-  }
-
-  function stop(): void {
-    if (!controllable()) {
-      // During a replace: start the new speech stopped, at the beginning.
-      if (pendingResume) {
-        pendingResume.offset = null;
-        pendingResume.playing = false;
+    if (disposed || !document) return;
+    if (target) {
+      if (target.kind === "load") return;
+      target.play = true;
+      target.stopped = false;
+      if (state.status === "paused" && target.kind === "move" && !document.pieceAt(target.offset)) {
+        set({ status: "buffering" });
       }
       return;
     }
-    // Set "stopped" first so the "paused" event that follows doesn't overwrite it.
-    set({ status: "stopped", currentWord: -1, currentSentence: -1 });
-    audio.pause();
-    audio.seek(0);
+    if (!piece) return;
+    set({ error: null });
+    if (state.status === "ended") {
+      if (piece.start === document.textStart) {
+        audio.seek(0);
+        showWord(piece, -1);
+        startPlaying();
+      } else {
+        moveTo({ offset: document.textStart, play: true, stopped: false, sentence: false, kind: "move" });
+      }
+      return;
+    }
+    startPlaying();
   }
 
-  function seekToWord(index: number): void {
-    const timeline = controllable();
-    const word = timeline?.words[index];
-    if (!timeline || !word) return;
-    audio.seek(word.start);
-    const at = wordAt(timeline, word.start);
-    // Unless playing, the audio is now paused at the word: "stopped" means at the beginning, and leaving
-    // "ended" here makes a later play() continue from the seek instead of starting over.
-    set({
-      status: state.status === "playing" ? "playing" : "paused",
-      currentWord: at,
-      currentSentence: sentenceAt(timeline, at),
-    });
+  function pause(): void {
+    if (disposed) return;
+    if (target) {
+      if (target.kind === "load") return;
+      target.play = false;
+      if (state.status === "buffering") set({ status: "paused" });
+      return;
+    }
+    if (piece) audio.pause();
+  }
+
+  function stop(): void {
+    if (disposed || !document) return;
+    if (target && target.kind !== "move") {
+      // During a replace: start the new speech stopped, at the beginning.
+      if (target.kind === "replace") Object.assign(target, { offset: document.textStart, play: false, stopped: true });
+      return;
+    }
+    // Set "stopped" first so the "paused" event that follows doesn't overwrite it.
+    shown = null;
+    set({ status: "stopped", currentWord: null, currentSentence: null });
+    if (piece && piece.start === document.textStart) {
+      audio.pause();
+      audio.seek(0);
+      return;
+    }
+    audio.pause();
+    moveTo({ offset: document.textStart, play: false, stopped: true, sentence: false, kind: "move" });
+  }
+
+  /** Jump to word `index` of the current piece; unless playing, the status becomes "paused". */
+  function seekWithin(at: SpeechPiece, index: number): void {
+    audio.seek(at.words[index].start);
+    showWord(at, index);
+    // "stopped" means at the beginning, and leaving "ended" here makes a later play() continue from the seek.
+    set({ status: state.status === "playing" ? "playing" : "paused" });
+  }
+
+  function seekTo(offset: number): void {
+    if (disposed || !document || state.status === "empty" || state.status === "loading") return;
+    if (offset < document.textStart || offset >= document.textEnd) return;
+    const playing = target ? target.play : state.status === "playing";
+    if (piece && !target && offset >= piece.start && offset < piece.end) {
+      const index = firstWordFrom(piece, offset);
+      if (index >= 0) return seekWithin(piece, index);
+      if (piece.end >= document.textEnd) return; // after the last word: nothing to land on
+      offset = piece.end;
+    }
+    if (document.pieceAt(offset)) set({ status: playing ? "playing" : "paused" });
+    moveTo({ offset, play: playing, stopped: false, sentence: false, kind: "move" });
   }
 
   function previousSentence(): void {
-    const timeline = controllable();
-    if (timeline) seekToWord(previousSentenceStart(timeline, audio.currentTime()));
+    if (disposed || !piece || target || !document) return;
+    const time = audio.currentTime();
+    const { words, sentenceStarts } = piece;
+    const inFirst = sentenceStarts.length < 2 || words[sentenceStarts[1]].start > time;
+    const nearStart = words.length === 0 || time - words[0].start <= RESTART_THRESHOLD;
+    if (inFirst && nearStart && piece.start > document.textStart) {
+      // Back to the last sentence of the piece before.
+      moveTo({ offset: piece.start - 1, play: state.status === "playing", stopped: false, sentence: true, kind: "move" });
+      return;
+    }
+    if (words.length > 0) seekWithin(piece, previousSentenceStart(sentenceStarts, words, time));
   }
 
   function nextSentence(): void {
-    const timeline = controllable();
-    if (!timeline) return;
-    const next = nextSentenceStart(timeline, audio.currentTime());
-    if (next !== null) seekToWord(next);
+    if (disposed || !piece || target || !document) return;
+    const next = nextSentenceStart(piece.sentenceStarts, piece.words, audio.currentTime());
+    if (next !== null) seekWithin(piece, next);
+    else if (piece.end < document.textEnd) seekTo(piece.end);
   }
 
   function setSpeed(rate: number): void {
@@ -216,10 +396,11 @@ export function createReader(audio: AudioPort): Reader {
   function unload(): void {
     if (disposed) return;
     const wasEmpty = state.status === "empty";
-    loadId++; // a pending load or replace is now stale
-    pendingResume = null;
+    loadId++; // a pending audio load is now stale
+    release();
     // Set "empty" first, so the "paused" event that follows changes nothing.
-    set({ status: "empty", timeline: null, currentWord: -1, currentSentence: -1, error: null });
+    set({ status: "empty", document: null, currentWord: null, currentSentence: null, error: null });
+    finish();
     if (!wasEmpty) audio.pause();
   }
 
@@ -227,7 +408,8 @@ export function createReader(audio: AudioPort): Reader {
     if (disposed) return;
     disposed = true;
     loadId++;
-    pendingResume = null;
+    release();
+    finish();
     unsubscribe();
     audio.pause();
     listeners.clear();
@@ -242,13 +424,12 @@ export function createReader(audio: AudioPort): Reader {
         listeners.delete(listener);
       };
     },
-    currentTime: () => (state.status === "empty" ? 0 : audio.currentTime()),
     load,
     replace,
     play,
     pause,
     stop,
-    seekToWord,
+    seekTo,
     previousSentence,
     nextSentence,
     setSpeed,
