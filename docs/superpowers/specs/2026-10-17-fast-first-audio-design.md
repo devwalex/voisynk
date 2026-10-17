@@ -151,7 +151,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
 | Before | After |
 | --- | --- |
 | `load(timeline, source)` | `load(document)`. `"loading"` until the piece at `textStart` is made and its audio loaded, then `"stopped"`. If the document fails first, it ends like a failed audio load today: `"empty"`, with the error. |
-| `replace(timeline, source)` | `replace(document)`. Calls `document.need()` at the current word's spoken start (or `textStart` when there's no current word), then continues from the first word at or after that offset, keeping play or pause. The existing rules for play, pause and stop during a pending replace still apply. |
+| `replace(timeline, source)` | `replace(document)`. `"loading"` until the new speech lands. It keeps the place: the last placed word at or before the current one (`textStart` when there's no current word, or the pending target while buffering or moving). It calls `document.need()` there, then continues from the first word at or after that offset, keeping play, pause or a pending stop. The existing rules for play, pause and stop during a pending replace still apply. |
 | `seekToWord(index)` | `seekTo(spokenOffset)`. Moves to the first word at or after the offset; unless playing, the status becomes `"paused"`. Does nothing while empty or loading, or for an offset outside the text. |
 | `currentTime()` | Removed: positions are text offsets now. |
 | `ReaderState.timeline` | `ReaderState.document` |
@@ -171,7 +171,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
   - If the next piece is made, the Reader loads it and plays on. The browser reports a pause just before the end, so the status reads `"paused"` briefly, then `"playing"` again.
   - If the next piece isn't made, the status becomes `"buffering"` and the Reader calls `need()` at the piece's end.
   - At the end of the last piece (`end === textEnd`), the status becomes `"ended"`.
-- **Unmade targets** (`seekTo`, a sentence skip, `replace`, or a piece's end):
+- **Unmade targets** (`seekTo`, a sentence skip, or a piece's end; a `replace` shows `"loading"` instead):
   - The status becomes `"buffering"` if playing was wanted, else `"paused"`. `currentWord` and `currentSentence` are null until the piece arrives (the page highlights a clicked word itself), and the Reader calls `document.need(target)`.
   - When the piece arrives, the Reader loads it, seeks to the first word at or after the target, and plays if playing was wanted. Otherwise the status becomes `"paused"`.
   - `pause()` while buffering gives `"paused"` at that spot. The piece is still loaded when it arrives, so a later play starts at once.
@@ -180,7 +180,9 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
   - **Previous sentence:** the existing rule within the piece. From a piece's first sentence (and not past the restart threshold), it goes to the previous piece's last sentence, buffering if that piece isn't made; it then lands on the start of the sentence that ends just before the current piece.
 - **Stop:** back to the beginning: the piece at `textStart`, time 0, `"stopped"`. From `"ended"`, `play()` starts again at the beginning.
 - **Speed:** applied to every piece that's loaded.
-- **A failed document:** when playback or a seek needs unmade text, the status becomes `"paused"` at that spot with the document's error in `error`. Made pieces still play and seek normally.
+- **A failed document:** when playback or a seek needs unmade text, the status becomes `"paused"` at that spot with the document's error in `error`. The piece the Reader was on stays loaded, so play, the sentence skips and seeks into made pieces still work.
+- **A piece's audio fails to load:** as for any failed audio load, the status becomes `"empty"` with the error, and the document is cancelled.
+- **Superseded during a notification:** if a listener starts a newer load or replace while a piece lands, the older landing stops there: it neither plays nor settles the newer promise.
 
 ## Page changes (experiment)
 

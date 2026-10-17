@@ -2182,6 +2182,22 @@ describe("stop and end", () => {
     expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: null });
   });
 
+  it("publishes one snapshot when play after the end also clears an error", async () => {
+    const t = setup();
+    const document = createFakeDocument(["One. Two."]);
+    document.make(0);
+    const done = t.reader.load(document);
+    t.audio.resolveLoad("p0.wav");
+    await done;
+    t.reader.play();
+    t.audio.advance(1.5);
+    t.audio.emit({ type: "error", message: "glitch" });
+    t.audio.end();
+    t.states.length = 0;
+    t.reader.play();
+    expect(t.states[0]).toMatchObject({ status: "ended", currentWord: null, error: null });
+  });
+
   it("starts over on play after the end", async () => {
     const t = setup();
     const document = createFakeDocument(["One. Two."]);
@@ -2243,14 +2259,27 @@ describe("a failed document", () => {
     expect(reader.getState()).toMatchObject({ status: "paused", error: "Speech engine not reachable" });
   });
 
-  it("still seeks within made pieces", async () => {
-    const { reader, document, audio } = await loaded();
+  it("still seeks within made pieces, without reloading the one it was on", async () => {
+    const { reader, document, calls } = await loaded();
     reader.seekTo(at("Five"));
     document.fail("Speech engine not reachable");
+    calls();
     reader.seekTo(at("Two"));
-    audio.resolveLoad("p0.wav");
-    await flush();
+    expect(calls()).toEqual(["seek 1"]);
     expect(word(reader)).toBe("Two");
+  });
+
+  it("still plays and skips back over made pieces after stopping at a piece's end", async () => {
+    const { reader, document, audio, calls } = await playing();
+    audio.advance(2.5);
+    audio.end();
+    document.fail("Speech engine not reachable");
+    calls();
+    reader.previousSentence();
+    expect(word(reader)).toBe("Two");
+    reader.play();
+    expect(calls()).toEqual(["seek 1", "play"]);
+    expect(status(reader)).toBe("playing");
   });
 });
 
@@ -2324,6 +2353,56 @@ describe("replace", () => {
     audio.resolveLoad("v1.wav");
     await flush();
     expect(reader.getState()).toMatchObject({ status: "playing", currentWord: expect.objectContaining({ text: "Five" }) });
+  });
+
+  it("keeps the place of the last placed word when the current word has no place", async () => {
+    const { reader, document, audio } = await playing();
+    document.plan[1].words[2].spoken = null; // "six." can't be placed
+    document.make(1);
+    audio.end();
+    audio.resolveLoad("p1.wav");
+    await flush();
+    audio.advance(2.2); // on "six."
+    expect(word(reader)).toBe("six.");
+    const next = other();
+    void reader.replace(next);
+    expect(next.needs).toEqual([at("Five")]);
+  });
+
+  it("stays stopped when a replace follows a stop that is still going back to the first piece", async () => {
+    const { reader, document, audio } = await playing();
+    document.make(1);
+    audio.end();
+    audio.resolveLoad("p1.wav");
+    await flush();
+    reader.stop(); // loading p0 again
+    const next = other();
+    next.make(0);
+    void reader.replace(next);
+    audio.resolveLoad("v0.wav");
+    await flush();
+    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: null });
+  });
+
+  it("lets a listener's newer load win while a piece lands: no old audio plays", async () => {
+    const { reader, audio, calls } = await playing();
+    audio.advance(1.2);
+    const next = other();
+    next.make(0);
+    const newer = other("b");
+    let started = false;
+    reader.subscribe((state) => {
+      if (!started && state.document === next && state.status === "paused") {
+        started = true;
+        void reader.load(newer);
+      }
+    });
+    void reader.replace(next);
+    calls();
+    audio.resolveLoad("v0.wav");
+    await flush();
+    expect(calls()).not.toContain("play");
+    expect(reader.getState()).toMatchObject({ status: "loading", document: newer });
   });
 
   it("returns to the original place after two quick replaces", async () => {
@@ -2472,7 +2551,7 @@ describe("subscribe and dispose", () => {
 npx vitest run --root core src/reader/reader.test.ts
 ```
 
-Expected: FAIL, `Tests  57 failed | 1 passed (58)`. The old Reader takes a timeline and audio, not a document.
+Expected: FAIL, `Tests  62 failed | 1 passed (63)`. The old Reader takes a timeline and audio, not a document.
 
 - [ ] **Step 6: Replace the whole of `core/src/reader/reader.ts` with:**
 
@@ -2556,6 +2635,8 @@ export function createReader(audio: AudioPort): Reader {
   let target: Target | null = null;
   /** Whether the target's audio is loading. */
   let landing = false;
+  /** The piece the port still holds while the Reader waits for an unmade target: it stays playable if that fails. */
+  let left: SpeechPiece | null = null;
   /** The piece last handed to `audio.preload`. */
   let preloaded: SpeechPiece | null = null;
   /** The piece and sentence index behind state.currentSentence, so ticks reuse the same object. */
@@ -2604,6 +2685,7 @@ export function createReader(audio: AudioPort): Reader {
     piece = null;
     target = null;
     landing = false;
+    left = null;
     preloaded = null;
     shown = null;
   }
@@ -2645,6 +2727,7 @@ export function createReader(audio: AudioPort): Reader {
     const to = target;
     target = null;
     landing = false;
+    left = null;
     piece = next;
     audio.setRate(state.speed);
     if (to.stopped) {
@@ -2655,8 +2738,9 @@ export function createReader(audio: AudioPort): Reader {
       if (index >= 0) audio.seek(next.words[index].start);
       showWord(next, index);
       set({ status: to.play && state.status === "playing" ? "playing" : "paused" });
-      if (to.play) startPlaying();
     }
+    if (id !== loadId) return; // a listener started something newer during those notifications
+    if (to.play && !to.stopped) startPlaying();
     finish();
     preloadNext();
   }
@@ -2673,6 +2757,8 @@ export function createReader(audio: AudioPort): Reader {
     const error = document.error() ?? "The speech was cancelled.";
     if (target.kind === "move") {
       target = null;
+      piece = left; // still in the port: it plays and skips as before
+      left = null;
       set({ status: "paused", error });
     } else {
       failToEmpty(error);
@@ -2690,6 +2776,7 @@ export function createReader(audio: AudioPort): Reader {
     target = to;
     landing = false;
     loadId++; // an audio load in progress is now stale
+    left = piece ?? left;
     piece = null;
     if (!document.pieceAt(to.offset)) {
       audio.pause(); // the "paused" event this may fire changes nothing: there's a target
@@ -2755,15 +2842,26 @@ export function createReader(audio: AudioPort): Reader {
     if (target?.kind === "replace") return begin(next, { ...target });
     // Nothing playable yet (empty, or an ordinary load in progress): there is no place to keep.
     if (state.status === "empty" || state.status === "loading") return load(next);
-    const offset = target?.offset ?? state.currentWord?.spoken?.start ?? null;
+    const offset = target ? target.offset : placeOfCurrentWord();
     const play = target ? target.play : state.status === "playing";
     return begin(next, {
       offset: offset ?? next.textStart,
       play,
-      stopped: offset === null && !play,
+      stopped: target ? target.stopped : offset === null && !play,
       sentence: target?.sentence ?? false,
       kind: "replace",
     });
+  }
+
+  /** Speakable offset of the last placed word at or before the current one (its piece's start if none), or null. */
+  function placeOfCurrentWord(): number | null {
+    const word = state.currentWord;
+    if (!piece || !word) return null;
+    for (let i = piece.words.indexOf(word); i >= 0; i--) {
+      const spoken = piece.words[i].spoken;
+      if (spoken) return spoken.start;
+    }
+    return piece.start;
   }
 
   function play(): void {
@@ -2778,15 +2876,16 @@ export function createReader(audio: AudioPort): Reader {
       return;
     }
     if (!piece) return;
+    if (state.status === "ended" && piece.start === document.textStart) {
+      audio.seek(0);
+      shown = null;
+      set({ error: null, currentWord: null, currentSentence: null });
+      startPlaying();
+      return;
+    }
     set({ error: null });
     if (state.status === "ended") {
-      if (piece.start === document.textStart) {
-        audio.seek(0);
-        showWord(piece, -1);
-        startPlaying();
-      } else {
-        moveTo({ offset: document.textStart, play: true, stopped: false, sentence: false, kind: "move" });
-      }
+      moveTo({ offset: document.textStart, play: true, stopped: false, sentence: false, kind: "move" });
       return;
     }
     startPlaying();
@@ -2987,8 +3086,8 @@ npm run typecheck -w core
 ```
 
 Expected:
-- `Tests  69 passed (69)` for `src/reader`: 58 in `reader.test.ts`, plus `fakeAudio.test.ts`.
-- Core `314 passed (314)`.
+- `Tests  74 passed (74)` for `src/reader`: 63 in `reader.test.ts`, plus `fakeAudio.test.ts`.
+- Core `319 passed (319)`.
 - Core's typecheck exits 0.
 
 Don't run the root typecheck yet: the page still uses `prepareSpeech` and `seekToWord` until Task 5.
@@ -3417,7 +3516,7 @@ cd ../../..
 ```
 
 Expected:
-- Core `314`, the experiment `2`, and the typecheck exits 0 for every workspace.
+- Core `319`, the experiment `2`, and the typecheck exits 0 for every workspace.
 - The build prints at most a `[PLUGIN_TIMINGS]` notice, and then three `bundled:` lines.
 
 - [ ] **Step 5: Commit**
@@ -3574,7 +3673,7 @@ npm run typecheck
 (cd adapters/speech/kokoro && uv run python -m unittest 2>&1 | tail -1)
 ```
 
-Expected: Core `314`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
+Expected: Core `319`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
 
 - [ ] **Step 2: The verification script**
 
