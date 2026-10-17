@@ -36,11 +36,12 @@ core/src/
 ├── search.ts               # NEW: firstNot(), the one binary search the new code shares
 ├── text/sentences.ts       # exports sentenceBoundaries(text) (the existing boundaries()) and sentenceStartsAt()
 ├── text/speakable/map.ts   # + spokenOffsetOf() (+ test)
-├── timing/timeline.ts      # buildTimeline() now places the whole text with placeWords()
+├── timing/
+│   ├── place.ts            # NEW: placeWords(): one piece's timings on the whole text (+ test)
+│   └── timeline.ts         # buildTimeline() now places the whole text with placeWords()
 ├── speech/
 │   ├── pieces.ts           # NEW: cutPiece(): where the next piece ends (+ test)
 │   ├── document.ts         # NEW: createSpeechDocument(): makes pieces in the background (+ test)
-│   ├── place.ts            # NEW: placeWords(): one piece's timings on the whole text (+ test)
 │   ├── prepare.ts          # DELETED (+ test): replaced by the document
 │   └── types.ts            # + SpeechPiece, SpeechDocument
 ├── reader/

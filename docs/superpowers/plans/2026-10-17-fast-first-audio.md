@@ -35,7 +35,7 @@
 | `core/src/search.ts` | 1 | `firstNot`: the binary search the new code shares |
 | `core/src/text/sentences.ts` | 1 | exports `sentenceBoundaries` and `sentenceStartsAt` |
 | `core/src/speech/pieces.ts` (+ test) | 1 | `cutPiece`, `FIRST_PIECE`, `MAX_PIECE`, `nextSize`, `SAYABLE` |
-| `core/src/speech/place.ts` (+ test) | 2 | `placeWords`: one piece's words on the whole text |
+| `core/src/timing/place.ts` (+ test) | 2 | `placeWords`: one piece's words on the whole text |
 | `core/src/text/speakable/map.ts` (+ test) | 2 | `spokenOffsetOf`: a source offset (a click) to a speakable offset |
 | `core/src/timing/timeline.ts` | 2 | `buildTimeline` now places the whole text with `placeWords` |
 | `core/src/speech/types.ts`, `document.ts` (+ test) | 3 | `SpeechPiece`, `SpeechDocument`, `createSpeechDocument` |
@@ -374,28 +374,37 @@ git commit -m "feat(core): cut speakable text into pieces at sentence ends"
 
 ### Task 2: Placing one piece's words on the whole text
 
+`placeWords` lives in `timing/` next to `buildTimeline`, which it now serves: `timing/` must not import from `speech/`.
+
 **Files:**
-- Create: `core/src/speech/place.ts`
-- Test: `core/src/speech/place.test.ts`, `core/src/text/speakable/map.test.ts`
+- Create: `core/src/timing/place.ts`
+- Test: `core/src/timing/place.test.ts`, `core/src/text/speakable/map.test.ts`, `core/src/timing/timeline.test.ts`
 - Modify: `core/src/text/speakable/map.ts`, `core/src/timing/timeline.ts`
 
 - [ ] **Step 1: Write the failing tests**
 
-`core/src/speech/place.test.ts`:
+`core/src/timing/place.test.ts`. Every piece placed on its own must match the whole text, at several piece sizes, and also when each piece's first word can't be placed:
 
 ```ts
 import { describe, expect, it } from "vitest";
+import { cutPiece } from "../speech/pieces";
 import { sentenceBoundaries } from "../text/sentences";
 import { toSpeakable } from "../text/speakable/build";
-import { buildTimeline } from "../timing/timeline";
-import type { SpeechTiming } from "../timing/types";
-import { cutPiece } from "./pieces";
+import type { TimedWord } from "../words";
 import { placeWords } from "./place";
+import { buildTimeline } from "./timeline";
+import type { SpeechTiming } from "./types";
 
 /** What a fake engine reports for `text`: each space-separated token as a word, half a second apart. */
 function timingOf(text: string): SpeechTiming {
   const tokens = text.trim().split(/\s+/).filter(Boolean);
   return { text: text.trim(), words: tokens.map((token, i) => ({ text: token, start: i / 2, end: i / 2 + 0.4 })) };
+}
+
+/** Like `timingOf`, with a word the text doesn't have ("um") first, so the first word can't be placed. */
+function hesitantTimingOf(text: string): SpeechTiming {
+  const timing = timingOf(text);
+  return { ...timing, words: [{ text: "um", start: 0, end: 0.1 }, ...timing.words] };
 }
 
 const SOURCE = "Run npm install first. Then open users.json, and check the `port` value!\n\nIt works? Yes. Done.";
@@ -404,60 +413,77 @@ describe("placeWords", () => {
   const st = toSpeakable(SOURCE, { format: "markdown" });
   const text = st.speakable;
   const boundaries = sentenceBoundaries(text);
-  const whole = buildTimeline(st, timingOf(text));
 
-  /** Every piece of the text, cut at `size` characters, placed on its own. */
-  function placeAll(size: number) {
-    const placed = [];
+  /**
+   * Every piece of the text, cut at `size` characters and placed on its own, next to the whole text placed
+   * by buildTimeline from the same words.
+   */
+  function placeAll(size: number, engine: (text: string) => SpeechTiming) {
+    const pieces = [];
+    const words: TimedWord[] = [];
     for (let from = 0; from < text.length; ) {
       const end = cutPiece(text, boundaries, from, text.length, size);
-      placed.push(placeWords(st, boundaries, from, end, timingOf(text.slice(from, end))));
+      const timing = engine(text.slice(from, end));
+      pieces.push(placeWords(st, boundaries, from, end, timing));
+      words.push(...timing.words);
       from = end;
     }
-    return placed;
+    return { pieces, whole: buildTimeline(st, { text: text.trim(), words }) };
   }
 
-  it("places every piece's words exactly where buildTimeline places them in the whole text", () => {
-    const pieces = placeAll(30);
-    expect(pieces.length).toBeGreaterThan(3);
-    const ranges = (words: { text: string; spoken: unknown; source: unknown }[]) =>
-      words.map(({ text, spoken, source }) => ({ text, spoken, source }));
-    expect(ranges(pieces.flatMap((p) => p.words))).toEqual(ranges(whole.words));
-  });
+  const ranges = (words: { text: string; spoken: unknown; source: unknown }[]) =>
+    words.map(({ text, spoken, source }) => ({ text, spoken, source }));
 
-  it("starts a sentence at every piece's first word, and wherever the whole text does", () => {
-    const pieces = placeAll(30);
-    const starts: number[] = [];
-    let first = 0;
-    for (const piece of pieces) {
-      expect(piece.sentenceStarts[0]).toBe(0);
-      starts.push(...piece.sentenceStarts.map((s) => s + first));
-      first += piece.words.length;
+  for (const [name, engine] of [
+    ["every word placed", timingOf],
+    ["each piece's first word unplaced", hesitantTimingOf],
+  ] as const) {
+    for (const size of [7, 13, 30, 100]) {
+      it(`places words exactly as buildTimeline does on the whole text (${name}, pieces of ${size})`, () => {
+        const { pieces, whole } = placeAll(size, engine);
+        expect(ranges(pieces.flatMap((p) => p.words))).toEqual(ranges(whole.words));
+      });
+
+      it(`starts a sentence at each piece's first word, and wherever the whole text does (${name}, pieces of ${size})`, () => {
+        const { pieces, whole } = placeAll(size, engine);
+        const starts: number[] = [];
+        const firsts: number[] = [];
+        let first = 0;
+        for (const piece of pieces) {
+          expect(piece.sentenceStarts[0]).toBe(0);
+          starts.push(...piece.sentenceStarts.map((s) => s + first));
+          firsts.push(first);
+          first += piece.words.length;
+        }
+        expect(starts).toEqual([...new Set([...whole.sentenceStarts, ...firsts])].sort((a, b) => a - b));
+      });
     }
-    const pieceFirsts = pieces.map((_, i) => pieces.slice(0, i).reduce((n, p) => n + p.words.length, 0));
-    expect(starts).toEqual([...new Set([...whole.sentenceStarts, ...pieceFirsts])].sort((a, b) => a - b));
-  });
+  }
 
   it("keeps each piece's word times relative to its own audio", () => {
-    const [first, second] = placeAll(30);
-    expect(first.words[0].start).toBe(0);
-    expect(second.words[0].start).toBe(0);
+    const { pieces } = placeAll(30, timingOf);
+    expect(pieces[0].words[0].start).toBe(0);
+    expect(pieces[1].words[0].start).toBe(0);
   });
 
-  it("consults only the segments that overlap the piece", () => {
+  it("consults only the segments and sentence boundaries around the piece", () => {
     const big = toSpeakable("See users.json now. ".repeat(500));
-    const bigBoundaries = sentenceBoundaries(big.speakable);
     let reads = 0;
-    const segments = new Proxy(big.segments, {
-      get(target, key, receiver) {
-        if (typeof key === "string" && /^\d+$/.test(key)) reads++;
-        return Reflect.get(target, key, receiver);
-      },
-    });
+    const counted = <T extends object>(items: T): T =>
+      new Proxy(items, {
+        get(target, key, receiver) {
+          if (typeof key === "string" && /^\d+$/.test(key)) reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    const bigBoundaries = sentenceBoundaries(big.speakable);
     const [start, end] = [bigBoundaries[250], bigBoundaries[252]];
-    const placed = placeWords({ ...big, segments }, bigBoundaries, start, end, timingOf(big.speakable.slice(start, end)));
-    expect(placed.words.map((w) => w.source !== null)).toEqual(placed.words.map(() => true));
-    expect(reads).toBeLessThan(100); // of about 1,500 segments
+    const timing = timingOf(big.speakable.slice(start, end));
+    const placed = placeWords({ ...big, segments: counted(big.segments) }, counted(bigBoundaries), start, end, timing);
+    expect(placed.words.every((w) => w.source !== null)).toBe(true);
+    // A handful of binary-search steps and the few items in the piece, of thousands.
+    expect(big.segments.length + bigBoundaries.length).toBeGreaterThan(1_500);
+    expect(reads).toBeLessThan(100);
   });
 
   it("throws when the speech was made from different text", () => {
@@ -512,8 +538,18 @@ describe("spokenOffsetOf", () => {
   });
 
   it("moves an offset inside a piece to the piece's spoken start", () => {
-    const piece = st.segments.find((s) => s.kind === "piece" && s.sourceStart === 9);
-    expect(spokenOffsetOf(st, 9)).toBe(piece?.spokenStart);
+    const piece = st.segments.find((s) => s.kind === "piece" && s.sourceEnd - s.sourceStart > 1);
+    expect(piece).toBeDefined();
+    if (!piece) return;
+    expect(spokenOffsetOf(st, piece.sourceStart + 1)).toBe(piece.spokenStart);
+  });
+
+  it("moves an offset at the edge of two segments to the second one, past any inserted space", () => {
+    // "users" ends where "." starts in the source, but the speakable text has a space between them.
+    const i = st.segments.findIndex((s, k) => s.spokenEnd !== st.segments[k + 1]?.spokenStart);
+    const [first, second] = [st.segments[i], st.segments[i + 1]];
+    expect(first.sourceEnd).toBe(second.sourceStart);
+    expect(spokenOffsetOf(st, first.sourceEnd)).toBe(second.spokenStart);
   });
 
   it("moves an offset between segments to the next segment", () => {
@@ -527,13 +563,35 @@ describe("spokenOffsetOf", () => {
 });
 ```
 
+In `core/src/timing/timeline.test.ts`, a guard that must keep passing once `buildTimeline` is rebuilt on `placeWords`:
+
+Replace:
+
+```ts
+    const timeline = prose("One. Two three. Four.", "One.", "Two", "three.", "Four.");
+    expect(timeline.sentenceStarts).toEqual([0, 1, 3]);
+  });
+```
+
+with:
+
+```ts
+    const timeline = prose("One. Two three. Four.", "One.", "Two", "three.", "Four.");
+    expect(timeline.sentenceStarts).toEqual([0, 1, 3]);
+  });
+
+  it("starts a sentence at the first placed word when the first word can't be placed", () => {
+    expect(prose("One. Two.", "um", "One.", "Two.").sentenceStarts).toEqual([0, 1, 2]);
+  });
+```
+
 - [ ] **Step 2: Run them to make sure they fail**
 
 ```bash
-npx vitest run --root core src/speech/place.test.ts src/text/speakable/map.test.ts
+npx vitest run --root core src/timing/place.test.ts src/text/speakable/map.test.ts src/timing/timeline.test.ts
 ```
 
-Expected: FAIL. `place.test.ts` fails to load with `Error: Cannot find module './place'`, and the 4 `spokenOffsetOf` tests fail (`spokenOffsetOf is not a function`).
+Expected: FAIL, `Tests  5 failed | 32 passed (37)`. `place.test.ts` fails to load with `Error: Cannot find module './place'`, and the 5 `spokenOffsetOf` tests fail (`spokenOffsetOf is not a function`). The new timeline test already passes.
 
 - [ ] **Step 3: Add `spokenOffsetOf`**
 
@@ -582,15 +640,15 @@ export function spokenOffsetOf(st: SpeakableText, sourceOffset: number): number 
 
 - [ ] **Step 4: Implement `placeWords`**
 
-`core/src/speech/place.ts`:
+`core/src/timing/place.ts`:
 
 ```ts
 import { firstNot } from "../search";
 import { sentenceStartsAt } from "../text/sentences";
 import { toSourceWords } from "../text/speakable/map";
 import type { Segment, SpeakableText } from "../text/speakable/types";
-import { mapWords } from "../timing/align";
-import type { SpeechTiming, TimelineWord } from "../timing/types";
+import { mapWords } from "./align";
+import type { SpeechTiming, TimelineWord } from "./types";
 import type { MappedWord, Range } from "../words";
 
 /** One piece's words, placed on the whole text. */
@@ -637,7 +695,8 @@ export function placeWords(
   );
   const local = { ...speakable, segments: overlapping(speakable.segments, start, end) };
   const placed = toSourceWords(local, spoken).words;
-  const own = boundaries.slice(firstNot(boundaries, (b) => b <= start), firstNot(boundaries, (b) => b < end));
+  // A boundary at `start` counts: when the piece's first word can't be placed, the first placed word starts a sentence.
+  const own = boundaries.slice(firstNot(boundaries, (b) => b < start), firstNot(boundaries, (b) => b < end));
   return {
     words: timing.words.map((word, i) => ({
       text: word.text,
@@ -681,7 +740,7 @@ with:
 ```ts
 import { wordAt as wordAtTime } from "./lookup";
 import { nextSentence as nextStart, previousSentence as previousStart } from "./seek";
-import { placeWords } from "../speech/place";
+import { placeWords } from "./place";
 import { sentenceBoundaries } from "../text/sentences";
 import type { SpeakableText } from "../text/speakable/types";
 import type { SpeechTiming, Timeline } from "./types";
@@ -729,20 +788,20 @@ export function buildTimeline(speakable: SpeakableText, timing: SpeechTiming): T
 - [ ] **Step 6: Run everything**
 
 ```bash
-npx vitest run --root core src/speech/place.test.ts src/text/speakable/map.test.ts
+npx vitest run --root core src/timing/place.test.ts src/text/speakable/map.test.ts
 npm test
 npm run typecheck
 ```
 
 Expected:
-- `Tests  15 passed (15)` for the two files.
-- Core `292 passed (292)`: every earlier timeline test still passes with `buildTimeline` on `placeWords`.
+- `Tests  30 passed (30)` for the two files.
+- Core `308 passed (308)`: every earlier timeline test still passes with `buildTimeline` on `placeWords`.
 - The experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add core/src/speech/place.ts core/src/speech/place.test.ts core/src/text/speakable/map.ts core/src/text/speakable/map.test.ts core/src/timing/timeline.ts
+git add core/src/timing/place.ts core/src/timing/place.test.ts core/src/text/speakable/map.ts core/src/text/speakable/map.test.ts core/src/timing/timeline.ts core/src/timing/timeline.test.ts
 git commit -m "feat(core): place a piece's words on the whole text; spokenOffsetOf"
 ```
 
@@ -1055,8 +1114,8 @@ Expected: FAIL with `Error: Cannot find module './document' imported from …/do
 import { firstNot } from "../search";
 import { sentenceBoundaries } from "../text/sentences";
 import { type SourceFormat, toSpeakable } from "../text/speakable/build";
+import { placeWords } from "../timing/place";
 import { cutPiece, FIRST_PIECE, MAX_PIECE, nextSize, SAYABLE } from "./pieces";
-import { placeWords } from "./place";
 import type { SpeechDocument, SpeechDocumentStatus, SpeechEngine, SpeechPiece } from "./types";
 
 export interface DocumentOptions {
@@ -1242,7 +1301,7 @@ npm test
 npm run typecheck
 ```
 
-Expected: `Tests  11 passed (11)` for the file, then Core `303 passed (303)` and the experiment `2 passed (2)`. The typecheck exits 0.
+Expected: `Tests  11 passed (11)` for the file, then Core `319 passed (319)` and the experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 7: Commit**
 
@@ -2840,7 +2899,7 @@ npm run typecheck -w core
 
 Expected:
 - `Tests  69 passed (69)` for `src/reader`: 58 in `reader.test.ts`, plus `fakeAudio.test.ts`.
-- Core `293 passed (293)`.
+- Core `309 passed (309)`.
 - Core's typecheck exits 0.
 
 Don't run the root typecheck yet: the page still uses `prepareSpeech` and `seekToWord` until Task 5.
@@ -3269,7 +3328,7 @@ cd ../../..
 ```
 
 Expected:
-- Core `293`, the experiment `2`, and the typecheck exits 0 for every workspace.
+- Core `309`, the experiment `2`, and the typecheck exits 0 for every workspace.
 - The build prints at most a `[PLUGIN_TIMINGS]` notice, and then three `bundled:` lines.
 
 - [ ] **Step 5: Commit**
@@ -3426,7 +3485,7 @@ npm run typecheck
 (cd adapters/speech/kokoro && uv run python -m unittest 2>&1 | tail -1)
 ```
 
-Expected: Core `293`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
+Expected: Core `309`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
 
 - [ ] **Step 2: The verification script**
 
