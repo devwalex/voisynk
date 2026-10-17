@@ -157,8 +157,10 @@ export function createReader(audio: AudioPort): Reader {
   /** Load `next`'s audio and land on the target there. */
   async function land(next: SpeechPiece): Promise<void> {
     const id = ++loadId;
+    const pending = finishLoad;
     landing = true;
     piece = null;
+    left = null; // loading drops whatever the port held
     try {
       await audio.load(next.audio);
     } catch (err) {
@@ -166,10 +168,15 @@ export function createReader(audio: AudioPort): Reader {
       return;
     }
     if (id !== loadId || !target) return;
+    /** Whether a listener moved the Reader on during the last notification; a mere move still lets this load or replace settle. */
+    const movedOn = () => {
+      if (id === loadId) return false;
+      if (finishLoad === pending) finish();
+      return true;
+    };
     const to = target;
     target = null;
     landing = false;
-    left = null;
     piece = next;
     audio.setRate(state.speed);
     if (to.stopped) {
@@ -179,9 +186,10 @@ export function createReader(audio: AudioPort): Reader {
       const index = to.sentence ? sentenceStartAt(next, to.offset) : firstWordFrom(next, to.offset);
       if (index >= 0) audio.seek(next.words[index].start);
       showWord(next, index);
+      if (movedOn()) return;
       set({ status: to.play && state.status === "playing" ? "playing" : "paused" });
     }
-    if (id !== loadId) return; // a listener started something newer during those notifications
+    if (movedOn()) return;
     if (to.play && !to.stopped) startPlaying();
     finish();
     preloadNext();

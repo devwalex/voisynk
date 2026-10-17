@@ -549,6 +549,39 @@ describe("a failed document", () => {
     expect(word(reader)).toBe("Two");
   });
 
+  it("doesn't fall back on a piece the port no longer holds", async () => {
+    const { reader, document, audio, calls } = await playing();
+    document.make(1);
+    reader.seekTo(at("six")); // p1's audio starts loading
+    reader.seekTo(at("Seven")); // unmade
+    document.fail("Speech engine not reachable");
+    audio.resolveLoad("p1.wav"); // stale: the port holds p1 now, not p0
+    await flush();
+    calls();
+    reader.play();
+    reader.nextSentence();
+    expect(calls()).toEqual([]);
+    expect(reader.getState()).toMatchObject({ status: "paused", error: "Speech engine not reachable" });
+  });
+
+  it("settles load() when a listener moves on during the landing", async () => {
+    const { reader, document, audio } = setup();
+    document.make(0);
+    let moved = false;
+    reader.subscribe((state) => {
+      if (!moved && state.status === "stopped") {
+        moved = true;
+        reader.seekTo(at("Seven")); // unmade
+      }
+    });
+    let settled = false;
+    void reader.load(document).then(() => (settled = true));
+    audio.resolveLoad("p0.wav");
+    await flush();
+    expect(settled).toBe(true);
+    expect(status(reader)).toBe("paused");
+  });
+
   it("still plays and skips back over made pieces after stopping at a piece's end", async () => {
     const { reader, document, audio, calls } = await playing();
     audio.advance(2.5);
@@ -682,6 +715,25 @@ describe("replace", () => {
     audio.resolveLoad("v0.wav");
     await flush();
     expect(calls()).not.toContain("play");
+    expect(reader.getState()).toMatchObject({ status: "loading", document: newer });
+  });
+
+  it("lets a newer load started on the word notification win too", async () => {
+    const { reader, audio } = await playing();
+    audio.advance(1.2);
+    const next = other();
+    next.make(0);
+    const newer = other("b");
+    let started = false;
+    reader.subscribe((state) => {
+      if (!started && state.document === next && state.currentWord) {
+        started = true;
+        void reader.load(newer);
+      }
+    });
+    void reader.replace(next);
+    audio.resolveLoad("v0.wav");
+    await flush();
     expect(reader.getState()).toMatchObject({ status: "loading", document: newer });
   });
 
