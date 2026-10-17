@@ -60,7 +60,10 @@ export interface SpeechDocument {
   pieceAt(offset: number): SpeechPiece | null;
   /** Make the text at `offset` next. Does nothing if it's made, once the document has stopped making, or for an offset outside the text. */
   need(offset: number): void;
-  /** Called after each change: a piece made, or the status changed. Returns an unsubscribe function. */
+  /**
+   * Called after each change: a piece made, or the status changed. Returns an unsubscribe function.
+   * A listener that throws doesn't stop the document; the error is reported as an unhandled rejection.
+   */
   onChange(listener: () => void): () => void;
   /** Stop making pieces. A request in flight is left to finish; its answer is ignored. */
   cancel(): void;

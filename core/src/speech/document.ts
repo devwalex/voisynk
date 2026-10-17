@@ -15,6 +15,8 @@ export interface DocumentOptions {
 interface Run {
   from: number;
   size: number;
+  /** Filling in gaps after the text's end was reached: every piece may be full size. */
+  fill: boolean;
 }
 
 function message(err: unknown): string {
@@ -41,13 +43,18 @@ export function createSpeechDocument(engine: SpeechEngine, source: string, optio
   let pieces: readonly SpeechPiece[] = [];
   let status: SpeechDocumentStatus = "making";
   let error: string | null = null;
-  let run: Run | null = { from: textStart, size: FIRST_PIECE };
-  /** Whether a request is in flight. */
-  let busy = false;
+  let run: Run = { from: textStart, size: FIRST_PIECE, fill: false };
+  /** The piece being requested, if any. */
+  let inFlight: { start: number; end: number } | null = null;
 
   function changed(): void {
     for (const listener of [...listeners]) {
-      if (listeners.has(listener)) listener();
+      if (!listeners.has(listener)) continue;
+      try {
+        listener();
+      } catch (err) {
+        void Promise.reject(err); // report it, without stopping the document or the other listeners
+      }
     }
   }
 
@@ -85,26 +92,26 @@ export function createSpeechDocument(engine: SpeechEngine, source: string, optio
 
   /** Request the next piece, unless one is in flight or making has stopped. */
   function pump(): void {
-    if (busy || status !== "making") return;
-    if (run) run.from = skipMade(run.from);
-    if (!run || run.from >= textEnd) {
+    if (inFlight || status !== "making") return;
+    run.from = skipMade(run.from);
+    if (run.from >= textEnd) {
       const gap = skipMade(textStart);
       if (gap >= textEnd) {
         status = "done";
         changed();
         return;
       }
-      run = { from: gap, size: MAX_PIECE }; // filling in: full-size pieces
+      run = { from: gap, size: MAX_PIECE, fill: true };
     }
     const current = run;
     const start = current.from;
     const end = cutPiece(text, boundaries, start, pieces[piecesUpTo(start)]?.start ?? textEnd, current.size);
-    busy = true;
+    inFlight = { start, end };
     void make(start, end).then(() => {
-      busy = false;
+      inFlight = null;
       if (run === current) {
         current.from = end;
-        current.size = nextSize(end - start);
+        if (!current.fill) current.size = nextSize(end - start);
       }
       pump();
     });
@@ -112,13 +119,15 @@ export function createSpeechDocument(engine: SpeechEngine, source: string, optio
 
   function need(offset: number): void {
     if (status !== "making" || offset < textStart || offset >= textEnd || pieceAt(offset)) return;
-    // The unmade stretch holding `offset` starts where the last piece before it ends.
-    const gapStart = pieces[piecesUpTo(offset) - 1]?.end ?? textStart;
+    if (inFlight && inFlight.start <= offset && offset < inFlight.end) return; // already on its way
+    // The unmade stretch holding `offset` starts where the last piece before it ends, made or in flight.
+    const madeEnd = pieces[piecesUpTo(offset) - 1]?.end ?? textStart;
+    const gapStart = inFlight && inFlight.end <= offset ? Math.max(madeEnd, inFlight.end) : madeEnd;
     let start = Math.max(gapStart, boundaries[firstNot(boundaries, (b) => b <= offset) - 1] ?? textStart);
     // Never leave a stretch with nothing to say in front of the run: it couldn't be made on its own.
     if (!SAYABLE.test(text.slice(gapStart, start))) start = gapStart;
-    if (run?.from === start) return;
-    run = { from: start, size: FIRST_PIECE };
+    if (run.from === start) return;
+    run = { from: start, size: FIRST_PIECE, fill: false };
     pump();
   }
 

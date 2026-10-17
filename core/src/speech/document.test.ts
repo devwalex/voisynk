@@ -17,11 +17,9 @@ function fakeEngine() {
     voices: async () => ["af_heart"],
     synthesize: ({ text }) => {
       asked.push(text);
+      const audio = `${asked.length}.wav`;
       return new Promise((resolve, reject) => {
-        pending.push({
-          text,
-          settle: (error) => (error ? reject(error) : resolve({ timing: timingOf(text), audio: `${asked.length}.wav` })),
-        });
+        pending.push({ text, settle: (error) => (error ? reject(error) : resolve({ timing: timingOf(text), audio })) });
       });
     },
   };
@@ -147,6 +145,7 @@ describe("createSpeechDocument", () => {
     await fake.answer();
     document.need(50);
     document.need(-1);
+    document.need(document.textEnd);
     document.need(5000);
     await fake.answer();
     expect(fake.asked.map((t) => t.length + 1)).toEqual([100, 200, 200]); // the run went on: no new 100
@@ -160,6 +159,84 @@ describe("createSpeechDocument", () => {
     expect(fake.pending.length).toBe(1); // still the first piece
     await fake.answerAll();
     expect(document.status()).toBe("done");
+  });
+
+  it("never sends text with nothing to say, even when need() lands just past the piece in flight", async () => {
+    const fake = fakeEngine();
+    const text = `${sentences(2, 49)}\n— —\n${sentences(4, 50)}`;
+    const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    document.need(text.indexOf("— —") + 6); // just after the "— —" line, while the first piece is in flight
+    await fake.answerAll();
+    expect(document.status()).toBe("done");
+    expect(fake.asked.filter((t) => !/[\p{L}\p{N}]/u.test(t))).toEqual([]);
+  });
+
+  it("does nothing for need() inside the piece in flight: the run keeps growing", async () => {
+    const fake = fakeEngine();
+    const text = sentences(40, 50);
+    const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    await fake.answer(); // [0, 100); [100, 300) in flight
+    document.need(150);
+    await fake.answer();
+    expect([text.indexOf(fake.pending[0].text), fake.pending[0].text.length + 1]).toEqual([300, 400]);
+  });
+
+  it("keeps filling gaps at full size after a short gap piece", async () => {
+    const fake = fakeEngine();
+    const text = sentences(40, 50); // 2,000 characters
+    const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    document.need(250);
+    await fake.answer(); // [0, 100)
+    await fake.answer(); // [250, 350)
+    document.need(1100);
+    await fake.answer(); // [350, 550), then the new run starts
+    await fake.answerAll();
+    const asked = fake.asked.map((t) => [text.indexOf(t), t.length + 1]);
+    expect(asked).toContainEqual([100, 150]); // a gap piece cut short by the made piece after it
+    expect(asked).toContainEqual([550, 400]); // the next gap still gets full-size pieces
+    expect(document.status()).toBe("done");
+  });
+
+  it("lets a listener call need(), cancel() or unsubscribe while it's being notified", async () => {
+    const fake = fakeEngine();
+    const text = sentences(10, 50);
+    const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    const stop = document.onChange(() => {
+      document.need(400);
+      stop();
+    });
+    const later: string[] = [];
+    document.onChange(() => later.push(document.status()));
+    await fake.answer(); // [0, 100); the listener asks for 400 while [100, 300) is next
+    expect(text.indexOf(fake.pending[0].text)).toBe(400);
+    document.onChange(() => document.cancel());
+    await fake.answer();
+    expect(document.status()).toBe("cancelled");
+    expect(fake.pending).toEqual([]);
+    expect(later.at(-1)).toBe("cancelled");
+  });
+
+  it("keeps making pieces when a listener throws, and reports the error", async () => {
+    const fake = fakeEngine();
+    const document = createSpeechDocument(fake.engine, sentences(10, 50), { voice: "af_heart" });
+    const reported: unknown[] = [];
+    const report = (reason: unknown) => reported.push(reason);
+    process.on("unhandledRejection", report);
+    try {
+      document.onChange(() => {
+        throw new Error("listener broke");
+      });
+      const seen: number[] = [];
+      document.onChange(() => seen.push(document.pieces().length));
+      await fake.answerAll();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(document.status()).toBe("done");
+      expect(seen.at(-1)).toBe(document.pieces().length);
+      expect(reported.length).toBeGreaterThan(0);
+      expect((reported[0] as Error).message).toBe("listener broke");
+    } finally {
+      process.off("unhandledRejection", report);
+    }
   });
 
   it("stops on cancel: ignores the answer in flight and asks for nothing more", async () => {
