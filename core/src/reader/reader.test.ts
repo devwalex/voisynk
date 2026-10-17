@@ -462,6 +462,22 @@ describe("stop and end", () => {
     expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: null });
   });
 
+  it("publishes one snapshot when play after the end also clears an error", async () => {
+    const t = setup();
+    const document = createFakeDocument(["One. Two."]);
+    document.make(0);
+    const done = t.reader.load(document);
+    t.audio.resolveLoad("p0.wav");
+    await done;
+    t.reader.play();
+    t.audio.advance(1.5);
+    t.audio.emit({ type: "error", message: "glitch" });
+    t.audio.end();
+    t.states.length = 0;
+    t.reader.play();
+    expect(t.states[0]).toMatchObject({ status: "ended", currentWord: null, error: null });
+  });
+
   it("starts over on play after the end", async () => {
     const t = setup();
     const document = createFakeDocument(["One. Two."]);
@@ -523,14 +539,27 @@ describe("a failed document", () => {
     expect(reader.getState()).toMatchObject({ status: "paused", error: "Speech engine not reachable" });
   });
 
-  it("still seeks within made pieces", async () => {
-    const { reader, document, audio } = await loaded();
+  it("still seeks within made pieces, without reloading the one it was on", async () => {
+    const { reader, document, calls } = await loaded();
     reader.seekTo(at("Five"));
     document.fail("Speech engine not reachable");
+    calls();
     reader.seekTo(at("Two"));
-    audio.resolveLoad("p0.wav");
-    await flush();
+    expect(calls()).toEqual(["seek 1"]);
     expect(word(reader)).toBe("Two");
+  });
+
+  it("still plays and skips back over made pieces after stopping at a piece's end", async () => {
+    const { reader, document, audio, calls } = await playing();
+    audio.advance(2.5);
+    audio.end();
+    document.fail("Speech engine not reachable");
+    calls();
+    reader.previousSentence();
+    expect(word(reader)).toBe("Two");
+    reader.play();
+    expect(calls()).toEqual(["seek 1", "play"]);
+    expect(status(reader)).toBe("playing");
   });
 });
 
@@ -604,6 +633,56 @@ describe("replace", () => {
     audio.resolveLoad("v1.wav");
     await flush();
     expect(reader.getState()).toMatchObject({ status: "playing", currentWord: expect.objectContaining({ text: "Five" }) });
+  });
+
+  it("keeps the place of the last placed word when the current word has no place", async () => {
+    const { reader, document, audio } = await playing();
+    document.plan[1].words[2].spoken = null; // "six." can't be placed
+    document.make(1);
+    audio.end();
+    audio.resolveLoad("p1.wav");
+    await flush();
+    audio.advance(2.2); // on "six."
+    expect(word(reader)).toBe("six.");
+    const next = other();
+    void reader.replace(next);
+    expect(next.needs).toEqual([at("Five")]);
+  });
+
+  it("stays stopped when a replace follows a stop that is still going back to the first piece", async () => {
+    const { reader, document, audio } = await playing();
+    document.make(1);
+    audio.end();
+    audio.resolveLoad("p1.wav");
+    await flush();
+    reader.stop(); // loading p0 again
+    const next = other();
+    next.make(0);
+    void reader.replace(next);
+    audio.resolveLoad("v0.wav");
+    await flush();
+    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: null });
+  });
+
+  it("lets a listener's newer load win while a piece lands: no old audio plays", async () => {
+    const { reader, audio, calls } = await playing();
+    audio.advance(1.2);
+    const next = other();
+    next.make(0);
+    const newer = other("b");
+    let started = false;
+    reader.subscribe((state) => {
+      if (!started && state.document === next && state.status === "paused") {
+        started = true;
+        void reader.load(newer);
+      }
+    });
+    void reader.replace(next);
+    calls();
+    audio.resolveLoad("v0.wav");
+    await flush();
+    expect(calls()).not.toContain("play");
+    expect(reader.getState()).toMatchObject({ status: "loading", document: newer });
   });
 
   it("returns to the original place after two quick replaces", async () => {

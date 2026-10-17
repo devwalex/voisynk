@@ -77,6 +77,8 @@ export function createReader(audio: AudioPort): Reader {
   let target: Target | null = null;
   /** Whether the target's audio is loading. */
   let landing = false;
+  /** The piece the port still holds while the Reader waits for an unmade target: it stays playable if that fails. */
+  let left: SpeechPiece | null = null;
   /** The piece last handed to `audio.preload`. */
   let preloaded: SpeechPiece | null = null;
   /** The piece and sentence index behind state.currentSentence, so ticks reuse the same object. */
@@ -125,6 +127,7 @@ export function createReader(audio: AudioPort): Reader {
     piece = null;
     target = null;
     landing = false;
+    left = null;
     preloaded = null;
     shown = null;
   }
@@ -166,6 +169,7 @@ export function createReader(audio: AudioPort): Reader {
     const to = target;
     target = null;
     landing = false;
+    left = null;
     piece = next;
     audio.setRate(state.speed);
     if (to.stopped) {
@@ -176,8 +180,9 @@ export function createReader(audio: AudioPort): Reader {
       if (index >= 0) audio.seek(next.words[index].start);
       showWord(next, index);
       set({ status: to.play && state.status === "playing" ? "playing" : "paused" });
-      if (to.play) startPlaying();
     }
+    if (id !== loadId) return; // a listener started something newer during those notifications
+    if (to.play && !to.stopped) startPlaying();
     finish();
     preloadNext();
   }
@@ -194,6 +199,8 @@ export function createReader(audio: AudioPort): Reader {
     const error = document.error() ?? "The speech was cancelled.";
     if (target.kind === "move") {
       target = null;
+      piece = left; // still in the port: it plays and skips as before
+      left = null;
       set({ status: "paused", error });
     } else {
       failToEmpty(error);
@@ -211,6 +218,7 @@ export function createReader(audio: AudioPort): Reader {
     target = to;
     landing = false;
     loadId++; // an audio load in progress is now stale
+    left = piece ?? left;
     piece = null;
     if (!document.pieceAt(to.offset)) {
       audio.pause(); // the "paused" event this may fire changes nothing: there's a target
@@ -276,15 +284,26 @@ export function createReader(audio: AudioPort): Reader {
     if (target?.kind === "replace") return begin(next, { ...target });
     // Nothing playable yet (empty, or an ordinary load in progress): there is no place to keep.
     if (state.status === "empty" || state.status === "loading") return load(next);
-    const offset = target?.offset ?? state.currentWord?.spoken?.start ?? null;
+    const offset = target ? target.offset : placeOfCurrentWord();
     const play = target ? target.play : state.status === "playing";
     return begin(next, {
       offset: offset ?? next.textStart,
       play,
-      stopped: offset === null && !play,
+      stopped: target ? target.stopped : offset === null && !play,
       sentence: target?.sentence ?? false,
       kind: "replace",
     });
+  }
+
+  /** Speakable offset of the last placed word at or before the current one (its piece's start if none), or null. */
+  function placeOfCurrentWord(): number | null {
+    const word = state.currentWord;
+    if (!piece || !word) return null;
+    for (let i = piece.words.indexOf(word); i >= 0; i--) {
+      const spoken = piece.words[i].spoken;
+      if (spoken) return spoken.start;
+    }
+    return piece.start;
   }
 
   function play(): void {
@@ -299,15 +318,16 @@ export function createReader(audio: AudioPort): Reader {
       return;
     }
     if (!piece) return;
+    if (state.status === "ended" && piece.start === document.textStart) {
+      audio.seek(0);
+      shown = null;
+      set({ error: null, currentWord: null, currentSentence: null });
+      startPlaying();
+      return;
+    }
     set({ error: null });
     if (state.status === "ended") {
-      if (piece.start === document.textStart) {
-        audio.seek(0);
-        showWord(piece, -1);
-        startPlaying();
-      } else {
-        moveTo({ offset: document.textStart, play: true, stopped: false, sentence: false, kind: "move" });
-      }
+      moveTo({ offset: document.textStart, play: true, stopped: false, sentence: false, kind: "move" });
       return;
     }
     startPlaying();
