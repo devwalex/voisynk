@@ -64,8 +64,18 @@ describe("spokenOffsetOf", () => {
   });
 
   it("moves an offset inside a piece to the piece's spoken start", () => {
-    const piece = st.segments.find((s) => s.kind === "piece" && s.sourceStart === 9);
-    expect(spokenOffsetOf(st, 9)).toBe(piece?.spokenStart);
+    const piece = st.segments.find((s) => s.kind === "piece" && s.sourceEnd - s.sourceStart > 1);
+    expect(piece).toBeDefined();
+    if (!piece) return;
+    expect(spokenOffsetOf(st, piece.sourceStart + 1)).toBe(piece.spokenStart);
+  });
+
+  it("moves an offset at the edge of two segments to the second one, past any inserted space", () => {
+    // "users" ends where "." starts in the source, but the speakable text has a space between them.
+    const i = st.segments.findIndex((s, k) => s.spokenEnd !== st.segments[k + 1]?.spokenStart);
+    const [first, second] = [st.segments[i], st.segments[i + 1]];
+    expect(first.sourceEnd).toBe(second.sourceStart);
+    expect(spokenOffsetOf(st, first.sourceEnd)).toBe(second.spokenStart);
   });
 
   it("moves an offset between segments to the next segment", () => {

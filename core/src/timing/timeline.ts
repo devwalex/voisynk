@@ -1,6 +1,6 @@
 import { wordAt as wordAtTime } from "./lookup";
 import { nextSentence as nextStart, previousSentence as previousStart } from "./seek";
-import { placeWords } from "../speech/place";
+import { placeWords } from "./place";
 import { sentenceBoundaries } from "../text/sentences";
 import type { SpeakableText } from "../text/speakable/types";
 import type { SpeechTiming, Timeline } from "./types";

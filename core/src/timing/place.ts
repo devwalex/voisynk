@@ -2,8 +2,8 @@ import { firstNot } from "../search";
 import { sentenceStartsAt } from "../text/sentences";
 import { toSourceWords } from "../text/speakable/map";
 import type { Segment, SpeakableText } from "../text/speakable/types";
-import { mapWords } from "../timing/align";
-import type { SpeechTiming, TimelineWord } from "../timing/types";
+import { mapWords } from "./align";
+import type { SpeechTiming, TimelineWord } from "./types";
 import type { MappedWord, Range } from "../words";
 
 /** One piece's words, placed on the whole text. */
@@ -50,7 +50,8 @@ export function placeWords(
   );
   const local = { ...speakable, segments: overlapping(speakable.segments, start, end) };
   const placed = toSourceWords(local, spoken).words;
-  const own = boundaries.slice(firstNot(boundaries, (b) => b <= start), firstNot(boundaries, (b) => b < end));
+  // A boundary at `start` counts: when the piece's first word can't be placed, the first placed word starts a sentence.
+  const own = boundaries.slice(firstNot(boundaries, (b) => b < start), firstNot(boundaries, (b) => b < end));
   return {
     words: timing.words.map((word, i) => ({
       text: word.text,
