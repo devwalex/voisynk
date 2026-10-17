@@ -3507,7 +3507,7 @@ const DEFAULT_VOICE = "af_heart";
 let requestId = 0;
 /**
  * The current word and sentence, drawn over the text node without changing it. The CSS Custom Highlight API
- * (and caretPositionFromPoint, for clicks) need Chrome 128+, Firefox 125+ or Safari 18.2+.
+ * (and caretPositionFromPoint, for clicks) need Chrome 128+, Firefox 140+ or Safari 18.2+.
  */
 const wordMark = new Highlight();
 const sentenceMark = new Highlight();
