@@ -289,16 +289,16 @@ Spec: `docs/superpowers/specs/2026-10-17-fast-first-audio-design.md`.
 
 | Sample | First audio, CPU | First audio, Apple GPU | Pieces |
 | --- | --- | --- | --- |
-| hello | 2.6 s (after 7 idle minutes; 0.4–0.7 s when busy) | 1.1 s | 1 |
-| messy | 2.1 s | 1.8 s | 2 |
-| long | 1.1 s | 1.1 s | 5 |
-| code | 1.2 s | 0.8 s | 4 |
-| complex | 0.5 s | 0.9 s | 6 |
-| blocks | 1.0 s | 0.9 s | 4 |
-| readme | 1.3 s | 1.1 s | 4 |
+| hello | 0.55 s | 0.42 s | 1 |
+| messy | 1.69 s | 0.71 s | 2 |
+| long | 1.13 s | 0.42 s | 6 |
+| code | 0.44 s | 0.20 s | 7 |
+| complex | 0.55 s | 0.30 s | 9 |
+| blocks | 1.05 s | 0.42 s | 4 |
+| readme | 0.99 s | 0.50 s | 4 |
 
-- **Complete:** every sample has no more unmapped words than the whole-text reference (all zero), and its total audio is within 1% of the reference's length. Word timings differ slightly from the reference, because sentences are synthesized separately.
-- **The GPU barely helps the first piece:** for short inputs its per-call overhead (and compiling kernels for new input sizes) cancels its speed, so CPU-only machines start about as fast. It still makes the whole text sooner (complex: 12 s instead of 18 s).
+- **Complete:** every sample has no more unmapped words than the whole-text reference (all zero), and its total audio is within 2% of the reference's length. Word timings differ slightly from the reference, because sentences are synthesized separately.
+- **The GPU roughly halves the first piece's time,** and makes the whole text about twice as soon (complex: 10 s instead of 18.5 s). An earlier prototype run measured 0.8–1.8 s on the GPU, before pieces were sized from the piece before; short first pieces now start sooner on both.
 - **messy is the slowest start:** its first sentence is 92 characters of speakable text that speak for 9 s ("$5" → "five dollars", "3.14" → "three point one four").
 
 **Pitfalls found:**

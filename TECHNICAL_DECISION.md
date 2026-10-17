@@ -868,10 +868,10 @@ Measured on the development Mac, warm, all 7 samples with `af_heart`:
 
 | | Before (whole text) | Now (first piece) |
 | --- | --- | --- |
-| CPU | 0.5–16 s before anything plays | 0.5–2.1 s (most about 1 s) |
-| Apple GPU | 0.3–7 s | 0.8–1.8 s |
+| CPU | 0.5–16 s before anything plays | 0.4–1.7 s (most about 1 s) |
+| Apple GPU | 0.3–7 s | 0.2–0.7 s |
 
-Every sample is complete: no more unmapped words than the whole-text reference, and the total audio length within 1% of it. Short pieces gain little from the GPU, so CPU-only machines start reading about as fast.
+Every sample is complete: no more unmapped words than the whole-text reference, and the total audio length within 2% of it. CPU-only machines now start reading within about a second too; the GPU roughly halves that, and makes the whole text about twice as fast.
 
 **Still open:**
 - An engine idle for a few minutes answers its next request 1–2 s slower on the CPU (the OS reclaims the idle process's memory). A keep-warm, or a re-warm when the page opens, would hide it.

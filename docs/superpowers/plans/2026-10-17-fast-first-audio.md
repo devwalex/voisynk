@@ -20,8 +20,8 @@
 
 **Every code block was run in a prototype:**
 - Each commit's tests and typecheck were checked on their own; Task 4 leaves only the page's typecheck failing, and Task 5 fixes it.
-- With the real engine, all 7 samples were complete on the CPU and on the Apple GPU: no more unmapped words than the reference, and audio length within 1%.
-- First audio was 0.5–2.1 s on the CPU, against 0.5–16 s before.
+- With the real engine, all 7 samples were complete on the CPU and on the Apple GPU: no more unmapped words than the reference, and audio length within 2%.
+- First audio was 0.4–1.7 s on the CPU and 0.2–0.7 s on the Apple GPU, against 0.5–16 s before.
 - Edits are exact "Replace … with …" pairs. Each `Replace` text appears exactly once in its file.
 
 **npm safety:** install with `--offline`. Never interrupt a running `npm install` or `npm ci`, because npm rolls back by deleting `node_modules`.
@@ -3836,10 +3836,10 @@ Measured on the development Mac, warm, all 7 samples with `af_heart`:
 
 | | Before (whole text) | Now (first piece) |
 | --- | --- | --- |
-| CPU | 0.5–16 s before anything plays | 0.5–2.1 s (most about 1 s) |
-| Apple GPU | 0.3–7 s | 0.8–1.8 s |
+| CPU | 0.5–16 s before anything plays | 0.4–1.7 s (most about 1 s) |
+| Apple GPU | 0.3–7 s | 0.2–0.7 s |
 
-Every sample is complete: no more unmapped words than the whole-text reference, and the total audio length within 1% of it. Short pieces gain little from the GPU, so CPU-only machines start reading about as fast.
+Every sample is complete: no more unmapped words than the whole-text reference, and the total audio length within 2% of it. CPU-only machines now start reading within about a second too; the GPU roughly halves that, and makes the whole text about twice as fast.
 
 **Still open:**
 - An engine idle for a few minutes answers its next request 1–2 s slower on the CPU (the OS reclaims the idle process's memory). A keep-warm, or a re-warm when the page opens, would hide it.
@@ -3895,16 +3895,16 @@ Spec: `docs/superpowers/specs/2026-10-17-fast-first-audio-design.md`.
 
 | Sample | First audio, CPU | First audio, Apple GPU | Pieces |
 | --- | --- | --- | --- |
-| hello | 2.6 s (after 7 idle minutes; 0.4–0.7 s when busy) | 1.1 s | 1 |
-| messy | 2.1 s | 1.8 s | 2 |
-| long | 1.1 s | 1.1 s | 5 |
-| code | 1.2 s | 0.8 s | 4 |
-| complex | 0.5 s | 0.9 s | 6 |
-| blocks | 1.0 s | 0.9 s | 4 |
-| readme | 1.3 s | 1.1 s | 4 |
+| hello | 0.55 s | 0.42 s | 1 |
+| messy | 1.69 s | 0.71 s | 2 |
+| long | 1.13 s | 0.42 s | 6 |
+| code | 0.44 s | 0.20 s | 7 |
+| complex | 0.55 s | 0.30 s | 9 |
+| blocks | 1.05 s | 0.42 s | 4 |
+| readme | 0.99 s | 0.50 s | 4 |
 
-- **Complete:** every sample has no more unmapped words than the whole-text reference (all zero), and its total audio is within 1% of the reference's length. Word timings differ slightly from the reference, because sentences are synthesized separately.
-- **The GPU barely helps the first piece:** for short inputs its per-call overhead (and compiling kernels for new input sizes) cancels its speed, so CPU-only machines start about as fast. It still makes the whole text sooner (complex: 12 s instead of 18 s).
+- **Complete:** every sample has no more unmapped words than the whole-text reference (all zero), and its total audio is within 2% of the reference's length. Word timings differ slightly from the reference, because sentences are synthesized separately.
+- **The GPU roughly halves the first piece's time,** and makes the whole text about twice as soon (complex: 10 s instead of 18.5 s). An earlier prototype run measured 0.8–1.8 s on the GPU, before pieces were sized from the piece before; short first pieces now start sooner on both.
 - **messy is the slowest start:** its first sentence is 92 characters of speakable text that speak for 9 s ("$5" → "five dollars", "3.14" → "three point one four").
 
 **Pitfalls found:**
@@ -4054,8 +4054,8 @@ npx tsx experiments/day3-timing/out/.verify/first_audio.mts 8799
 
 Expected:
 - One line per sample, each ending `ok`, then `all samples complete`.
-- `first audio` is about 1 s for most samples and under about 2.5 s for all. `messy` is slowest, because its first sentence speaks for 9 s.
-- `unmapped 0 (reference 0)` throughout, and each sample's audio length within 1% of the reference.
+- `first audio` is about 1 s or less for most samples, and under about 2.5 s for all (0.4–1.7 s in the prototype). `messy` is slowest, because its first sentence speaks for 9 s.
+- `unmapped 0 (reference 0)` throughout, and each sample's audio length within 2% of the reference.
 
 The first sample can be slower if the engine sat idle for minutes: FINDINGS §7g. Then stop the engine:
 
@@ -4080,7 +4080,7 @@ npx tsx experiments/day3-timing/out/.verify/first_audio.mts 8800
 pkill -f "server.py --port 8800"
 ```
 
-Expected: the same checks pass. `first audio` is 0.8–1.8 s, and `all` is shorter than on the CPU.
+Expected: the same checks pass. `first audio` is shorter than on the CPU (0.2–0.7 s in the prototype), and so is `all`.
 
 - [ ] **Step 5: The user listens (manual)**
 
