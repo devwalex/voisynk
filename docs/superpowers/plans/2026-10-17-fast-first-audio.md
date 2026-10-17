@@ -3356,7 +3356,7 @@ git commit -m "feat(core): the Reader plays a speech document piece by piece"
 
 In `experiments/day3-timing/web/src/htmlAudio.ts`:
 
-Edit 1 of 2. Replace:
+Edit 1 of 3. Replace:
 
 ```ts
   /** Settles the in-flight load, if any, when a newer load replaces it. */
@@ -3376,27 +3376,50 @@ with:
   const tick = () => {
 ```
 
-Edit 2 of 2. Replace:
+Edit 2 of 3. Replace:
 
 ```ts
-      });
-    },
-    play() {
-      return el.play().catch((err: unknown) => {
+          done();
+          loaded = true;
+          resolve();
+        };
 ```
 
 with:
 
 ```ts
+          done();
+          loaded = true;
+          // Whatever was preloaded is in the cache, or not needed: let the hidden element go.
+          warm?.removeAttribute("src");
+          warm?.load();
+          resolve();
+        };
+```
+
+Edit 3 of 3. Replace:
+
+```ts
+        el.src = source;
+      });
+    },
+    play() {
+```
+
+with:
+
+```ts
+        el.src = source;
       });
     },
     preload(source) {
-      warm ??= new Audio();
-      warm.preload = "auto";
+      if (!warm) {
+        warm = new Audio();
+        warm.preload = "auto";
+      }
       warm.src = source;
     },
     play() {
-      return el.play().catch((err: unknown) => {
 ```
 
 - [ ] **Step 2: Style the highlights**
@@ -3482,7 +3505,10 @@ const reader = createReader(createHtmlAudio(audio));
 const DEFAULT_VOICE = "af_heart";
 /** Bumped by every new choice of text, so a slow voices request can't open an older choice. */
 let requestId = 0;
-/** The current word and sentence, drawn over the text node without changing it. */
+/**
+ * The current word and sentence, drawn over the text node without changing it. The CSS Custom Highlight API
+ * (and caretPositionFromPoint, for clicks) need Chrome 128+, Firefox 125+ or Safari 18.2+.
+ */
 const wordMark = new Highlight();
 const sentenceMark = new Highlight();
 CSS.highlights.set("word", wordMark);
@@ -3534,7 +3560,8 @@ function renderText(text: string): void {
 function mark(highlight: Highlight, range: TextRange | null): void {
   highlight.clear();
   const node = textBox.firstChild;
-  if (!range || !node) return;
+  // Guarded, since this runs in a Reader listener, which must not throw: a range past the text is skipped.
+  if (!range || !(node instanceof Text) || range.end > node.length) return;
   const dom = new Range();
   dom.setStart(node, range.start);
   dom.setEnd(node, range.end);
@@ -3551,19 +3578,23 @@ function wordAround(text: string, offset: number): TextRange | null {
   return { start, end };
 }
 
-/** List the words placed so far that have no source range: they were placed only on inserted text, or not at all. */
+/** List the words placed so far that have no source range, and return how many there are. */
 function listUnmapped(speech: SpeechDocument): number {
   const unmapped = speech.pieces().flatMap((piece) => piece.words.filter((w) => !w.source));
-  unmappedList.replaceChildren(
-    ...(unmapped.length === 0 ? ["none"] : unmapped.map((w) => `"${w.text}"${w.spoken ? " (no source)" : ""}`)).map(
-      (text) => Object.assign(document.createElement("li"), { textContent: text }),
-    ),
-  );
+  // Placed in the speakable text only (e.g. a spoken symbol name), or not placed at all.
+  const lines = unmapped.map((w) => `"${w.text}" (${w.spoken ? "inserted text" : "not placed"})`);
+  const items = (lines.length > 0 ? lines : ["none"]).map((text) => {
+    const item = document.createElement("li");
+    item.textContent = text;
+    return item;
+  });
+  unmappedList.replaceChildren(...items);
   return unmapped.length;
 }
 
 function togglePlay(): void {
-  if (reader.getState().status === "playing") reader.pause();
+  const { status } = reader.getState();
+  if (status === "playing" || status === "buffering") reader.pause();
   else reader.play();
 }
 
@@ -3613,16 +3644,16 @@ function loadVoices(): Promise<void> {
   return voicesLoading;
 }
 
-/** Log when `speech` first plays and when all of it is made, and keep the unmapped list up to date. */
-function watch(speech: SpeechDocument, voice: string): void {
-  const started = performance.now();
+/** Log when `speech` first plays and when all of it is made (from `started`), and keep the unmapped list up to date. */
+function watch(speech: SpeechDocument, voice: string, started: number): void {
   const stopReader = reader.subscribe((state) => {
     if (state.document === speech && state.status === "loading") return;
     if (state.document === speech) console.log(`first audio in ${seconds(performance.now() - started)} (${voice})`);
     stopReader();
   });
   const stopSpeech = speech.onChange(() => {
-    if (reader.getState().document !== speech) return stopSpeech();
+    // Cancelled (the Reader let go of it) or no longer the Reader's: stop following it.
+    if (speech.status() === "cancelled" || reader.getState().document !== speech) return stopSpeech();
     const unmapped = listUnmapped(speech);
     if (speech.status() === "making") return;
     if (speech.status() === "done") {
@@ -3641,6 +3672,7 @@ function watch(speech: SpeechDocument, voice: string): void {
 function open(choice: Choice, voice: string, keepPlace: boolean): void {
   errorBox.hidden = true;
   const sameText = keepPlace && opened?.source === choice.source && opened.format === choice.format;
+  const started = performance.now(); // the document asks for its first piece as soon as it's made
   let speech: SpeechDocument;
   try {
     speech = createSpeechDocument(engine, choice.source, { voice, format: choice.format });
@@ -3655,7 +3687,7 @@ function open(choice: Choice, voice: string, keepPlace: boolean): void {
     opened = choice;
   }
   void (sameText ? reader.replace(speech) : reader.load(speech));
-  watch(speech, voice);
+  watch(speech, voice, started);
 }
 
 /** Read a new text from the start, in the selected voice (once the engine's voices are known). */
@@ -3683,6 +3715,7 @@ reader.subscribe((state) => {
   playButton.textContent = state.status === "playing" || state.status === "buffering" ? "Pause" : "Play";
   if (state.status === "loading") showStatus("Generating speech…");
   else if (state.status === "buffering") showStatus("Buffering…");
+  // "empty" without an error is the unload that starts a choice: keep "Connecting to the speech engine…" up.
   else if (state.status !== "empty" || state.error) showStatus(null);
   if (state.status === "empty" && state.error) clearView(); // the speech failed: nothing to read on screen
   if (state.error !== shownError) {
@@ -3697,11 +3730,16 @@ prevButton.addEventListener("click", () => reader.previousSentence());
 nextButton.addEventListener("click", () => reader.nextSentence());
 textBox.addEventListener("click", (event) => {
   if (window.getSelection()?.isCollapsed === false) return; // finishing a text selection, not a click
-  const speech = reader.getState().document;
+  const { document: speech, status: before } = reader.getState();
+  if (!speech || before === "loading") return; // nothing to seek in yet
   const caret = document.caretPositionFromPoint(event.clientX, event.clientY);
-  if (!speech || !caret || caret.offsetNode !== textBox.firstChild) return;
-  clicked = wordAround(speech.speakable.source, caret.offset);
-  reader.seekTo(spokenOffsetOf(speech.speakable, caret.offset));
+  if (!caret || caret.offsetNode !== textBox.firstChild) return;
+  const text = speech.speakable.source;
+  // A click on a letter's right half puts the caret after it, so step back off a space onto the word.
+  const at = caret.offset > 0 && !/\S/.test(text[caret.offset] ?? "") ? caret.offset - 1 : caret.offset;
+  clicked = wordAround(text, at);
+  // From the clicked word's start: seekTo lands on the first word at or after the offset.
+  reader.seekTo(spokenOffsetOf(speech.speakable, clicked?.start ?? at));
   const { status } = reader.getState();
   if (status !== "playing" && status !== "buffering") reader.play(); // clicking a word means "read from here"
 });

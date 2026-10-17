@@ -192,7 +192,8 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
   - The current word and sentence are highlighted with the CSS Custom Highlight API: `CSS.highlights` with `Range`s over the text node, at `currentWord.source` and `currentSentence.source`.
   - Nothing re-renders as pieces arrive.
   - While the Reader buffers toward a clicked word, the page highlights that word (the run of non-spaces around the click) itself.
-- **Click-to-seek:** `document.caretPositionFromPoint` gives the source offset. Then `spokenOffsetOf` and `reader.seekTo` are called, for made and unmade text alike.
+- **Click-to-seek:** `document.caretPositionFromPoint` gives the source offset; a caret just after a word (a click on its last letter's right half) steps back onto it. The seek starts at the clicked word's start (`spokenOffsetOf`, then `reader.seekTo`, which lands on the first word at or after it), for made and unmade text alike. Clicks while loading are ignored.
+- **Play/pause:** the button and Space pause while buffering too.
 - **Opening text:** `createSpeechDocument`, then `reader.load(document)`. "Generating speech…" shows until the Reader leaves `"loading"`. A synchronous "Nothing to read." goes through the existing failure path.
 - **Changing voice:** a new document in the new voice, passed to `reader.replace`.
 - **Status line:** "Buffering…" while the status is `"buffering"`.
