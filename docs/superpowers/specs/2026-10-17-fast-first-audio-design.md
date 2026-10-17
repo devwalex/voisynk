@@ -90,7 +90,7 @@ export interface SpeechDocument {
   pieceAt(offset: number): SpeechPiece | null;
   /** Make the text at `offset` next. Does nothing if it's made, or for an offset outside the text. */
   need(offset: number): void;
-  /** Called after each change: a piece made, the status changed. Returns an unsubscribe function. */
+  /** Called after each change: a piece made, the status changed. Returns an unsubscribe function. A listener that throws doesn't stop the document; its error is reported as an unhandled rejection. */
   onChange(listener: () => void): () => void;
   /** Stop making pieces. A request in flight is left to finish; its answer is ignored. */
   cancel(): void;
@@ -135,7 +135,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
   - Each next piece continues the current run from where its last piece ended, at the next size.
   - A run skips over pieces already made and goes on after them, keeping its size. When it reaches `textEnd`, making goes back to the earliest unmade stretch and fills it at size 400. (So after a seek, making stays ahead of the listener rather than going back to fill gaps behind them.)
   - When everything is made, the status is `"done"`.
-- **`need(offset)`:** for an offset in unmade text, a new run starts at the latest sentence boundary at or before `offset`, but not before the start of that unmade stretch. It becomes the current run and starts with a piece of at most `FIRST_PIECE`. A request already in flight still finishes, and its piece is kept. If the text between the stretch's start and that boundary has nothing to say, the run starts at the stretch's start instead, so unmade text always has something to say.
+- **`need(offset)`:** for an offset in unmade text, a new run starts at the latest sentence boundary at or before `offset`, but not before the start of that unmade stretch. It becomes the current run and starts with a piece of at most `FIRST_PIECE`. A request already in flight still finishes, and its piece is kept; an offset inside it needs nothing more. The stretch starts after the last piece before `offset`, made or in flight. If the text between the stretch's start and that boundary has nothing to say, the run starts at the stretch's start instead, so unmade text always has something to say.
 - **`cancel()`:** status `"cancelled"`. Nothing new is requested, and the in-flight answer is ignored; the engine still caches it.
 - **Failure:** the first rejected request sets status `"failed"` and `error()`, and nothing more is requested. Made pieces stay usable. Pressing Read again makes a new document, whose already-made pieces come straight from the engine's cache.
 - **Placement (`placeWords`):**
@@ -216,7 +216,10 @@ All tests use the existing fake audio and a fake engine whose answers the test r
   - only overlapping segments are consulted
 - **`document.test.ts`:**
   - requests go one at a time, in order, with the right text and sizes
-  - `need()` starts a new run and its piece comes next; the in-flight piece is kept
+  - `need()` starts a new run and its piece comes next; the in-flight piece is kept, and `need()` inside it changes nothing
+  - no request ever has nothing to say, even when `need()` lands just past the piece in flight
+  - gap filling stays at full size after a short gap piece
+  - listeners may call `need()`, `cancel()` or unsubscribe during a notification, and a throwing listener doesn't stop the document
   - gaps are filled after a run ends, and the status ends `"done"`
   - `cancel()` ignores a late answer and requests nothing more
   - a failure stops the document and keeps made pieces
