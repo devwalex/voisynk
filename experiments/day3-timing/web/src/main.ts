@@ -1,4 +1,11 @@
-import { createReader, prepareSpeech, type SourceFormat, type TimelineWord } from "@voisynk/core";
+import {
+  createReader,
+  createSpeechDocument,
+  type Range as TextRange,
+  type SourceFormat,
+  type SpeechDocument,
+  spokenOffsetOf,
+} from "@voisynk/core";
 import { createHtmlAudio } from "./htmlAudio";
 import { createHttpEngine } from "./httpEngine";
 import { voiceLabel } from "./voices";
@@ -25,14 +32,19 @@ const statusLine = el<HTMLParagraphElement>("status");
 
 /** Speaks text through the local engine (adapters/speech/kokoro/server.py, via Vite's /api proxy). */
 const engine = createHttpEngine();
-/** Plays the audio and tracks the reading position; the page only prepares speech, renders and forwards input. */
+/** Plays the speech and tracks the reading position; the page only starts speech, renders and forwards input. */
 const reader = createReader(createHtmlAudio(audio));
 /** Voice to select first, when the engine has it. */
 const DEFAULT_VOICE = "af_heart";
-let spans = new Map<number, HTMLSpanElement>();
-let current = -1;
-/** Bumped by every new choice of text or voice, so slow speech can't load over a newer choice. */
+/** Bumped by every new choice of text, so a slow voices request can't open an older choice. */
 let requestId = 0;
+/** The current word and sentence, drawn over the text node without changing it. */
+const wordMark = new Highlight();
+const sentenceMark = new Highlight();
+CSS.highlights.set("word", wordMark);
+CSS.highlights.set("sentence", sentenceMark);
+/** The word last clicked, highlighted while the Reader buffers toward it. */
+let clicked: TextRange | null = null;
 
 /** Something to read: its source text and how to read it. */
 interface Choice {
@@ -66,60 +78,44 @@ function showStatus(message: string | null): void {
   statusLine.hidden = message === null;
 }
 
-/** Render the source text with one span per distinct source range, and list unmapped words. */
-function render(words: readonly TimelineWord[], text: string): void {
-  textBox.replaceChildren();
-  unmappedList.replaceChildren();
-  spans = new Map();
-  current = -1;
-
-  let pos = 0;
-  let last: { end: number; span: HTMLSpanElement } | null = null;
-  words.forEach(({ source }, i) => {
-    if (!source) return;
-    if (last && source.start < last.end) {
-      // Same source range as the previous word, e.g. spoken "N", "P", "M" all → "npm".
-      if (source.end > last.end) {
-        last.span.textContent += text.slice(last.end, source.end);
-        last.end = source.end;
-        pos = source.end;
-      }
-      spans.set(i, last.span);
-      return;
-    }
-    textBox.append(text.slice(pos, source.start));
-    const span = document.createElement("span");
-    span.textContent = text.slice(source.start, source.end);
-    span.dataset.word = String(i); // first word of this span, for click-to-seek
-    textBox.append(span);
-    spans.set(i, span);
-    last = { end: source.end, span };
-    pos = source.end;
-  });
-  textBox.append(text.slice(pos));
-
-  // A word with a spoken range but no source range was placed only on inserted text.
-  const unmapped = words.flatMap((w) => (w.source ? [] : [{ ...w, noSource: w.spoken !== null }]));
-  for (const w of unmapped) {
-    const item = document.createElement("li");
-    const reason = w.noSource ? " (no source)" : "";
-    item.textContent = `"${w.text}" @ ${w.start.toFixed(2)}–${w.end.toFixed(2)}s${reason}`;
-    unmappedList.append(item);
-  }
-  if (unmapped.length === 0) {
-    const item = document.createElement("li");
-    item.textContent = "none";
-    unmappedList.append(item);
-  }
-  console.log(`${words.length} timed words, ${unmapped.length} unmapped`);
-  if (unmapped.length) console.table(unmapped);
+/** Show `text` as one plain text node: highlights and clicks address it by offset, so it never re-renders. */
+function renderText(text: string): void {
+  textBox.textContent = text;
+  clicked = null;
+  mark(wordMark, null);
+  mark(sentenceMark, null);
 }
 
-function highlight(index: number): void {
-  if (index === current) return;
-  spans.get(current)?.classList.remove("active");
-  spans.get(index)?.classList.add("active");
-  current = index;
+/** Highlight source range `range` of the text (or nothing). */
+function mark(highlight: Highlight, range: TextRange | null): void {
+  highlight.clear();
+  const node = textBox.firstChild;
+  if (!range || !node) return;
+  const dom = new Range();
+  dom.setStart(node, range.start);
+  dom.setEnd(node, range.end);
+  highlight.add(dom);
+}
+
+/** The word (a run of non-spaces) around source offset `offset`, or null on a space. */
+function wordAround(text: string, offset: number): TextRange | null {
+  if (!/\S/.test(text[offset] ?? "")) return null;
+  let start = offset;
+  let end = offset;
+  while (start > 0 && /\S/.test(text[start - 1])) start--;
+  while (end < text.length && /\S/.test(text[end])) end++;
+  return { start, end };
+}
+
+/** List the words placed so far that have no source range: they were placed only on inserted text, or not at all. */
+function listUnmapped(speech: SpeechDocument): number {
+  const unmapped = speech.pieces().flatMap((piece) => piece.words.filter((w) => !w.source));
+  unmappedList.replaceChildren(
+    ...(unmapped.length === 0 ? ["none"] : unmapped.map((w) => `"${w.text}"${w.spoken ? " (no source)" : ""}`)).map(
+      (text) => Object.assign(document.createElement("li"), { textContent: text }),
+    ),
+  );
+  return unmapped.length;
 }
 
 function togglePlay(): void {
@@ -133,12 +129,18 @@ const message = (err: unknown) => (err instanceof Error ? err.message : String(e
 /** Milliseconds as "1.2s", for the console timing line. */
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
+/** Clear the text from the screen. */
+function clearView(): void {
+  opened = null;
+  renderText("");
+  spokenBox.textContent = "";
+  unmappedList.replaceChildren();
+}
+
 /** Unload the Reader and clear the text: nothing old stays playable or on screen. */
 function clearText(): void {
   reader.unload();
-  opened = null;
-  render([], "");
-  spokenBox.textContent = "";
+  clearView();
 }
 
 /** Clear everything after something can't be read, and say why. */
@@ -167,32 +169,49 @@ function loadVoices(): Promise<void> {
   return voicesLoading;
 }
 
+/** Log when `speech` first plays and when all of it is made, and keep the unmapped list up to date. */
+function watch(speech: SpeechDocument, voice: string): void {
+  const started = performance.now();
+  const stopReader = reader.subscribe((state) => {
+    if (state.document === speech && state.status === "loading") return;
+    if (state.document === speech) console.log(`first audio in ${seconds(performance.now() - started)} (${voice})`);
+    stopReader();
+  });
+  const stopSpeech = speech.onChange(() => {
+    if (reader.getState().document !== speech) return stopSpeech();
+    const unmapped = listUnmapped(speech);
+    if (speech.status() === "making") return;
+    if (speech.status() === "done") {
+      const words = speech.pieces().reduce((n, piece) => n + piece.words.length, 0);
+      console.log(`all speech in ${seconds(performance.now() - started)} (${speech.pieces().length} pieces)`);
+      console.log(`${words} timed words, ${unmapped} unmapped`);
+    }
+    stopSpeech();
+  });
+}
+
 /**
- * Speak `choice` in `voice` and hand it to the Reader: `replace` (keeping the place) when the
+ * Start speaking `choice` in `voice` and hand it to the Reader: `replace` (keeping the place) when the
  * Reader already holds this same text and `keepPlace` is set, otherwise `load` from the start.
  */
-async function open(choice: Choice, voice: string, keepPlace: boolean): Promise<void> {
-  const id = ++requestId;
+function open(choice: Choice, voice: string, keepPlace: boolean): void {
   errorBox.hidden = true;
   const sameText = keepPlace && opened?.source === choice.source && opened.format === choice.format;
-  if (!sameText) clearText(); // new text: nothing old stays playable while this one is generated
-  showStatus("Generating speech…");
-  const started = performance.now();
+  let speech: SpeechDocument;
   try {
-    const { timeline, audio: source } = await prepareSpeech(engine, choice.source, { voice, format: choice.format });
-    if (id !== requestId) return; // a newer choice was made; let it win
-    const ready = performance.now();
-    render(timeline.words, timeline.speakable.source);
-    spokenBox.textContent = timeline.speakable.speakable;
-    opened = choice;
-    showStatus("Loading audio…");
-    await (sameText ? reader.replace(timeline, source) : reader.load(timeline, source));
-    if (id !== requestId) return; // a newer choice took over while the audio loaded
-    showStatus(null);
-    console.log(`speech ready in ${seconds(ready - started)} · audio loaded in ${seconds(performance.now() - ready)} (${voice})`);
+    speech = createSpeechDocument(engine, choice.source, { voice, format: choice.format });
   } catch (err) {
-    if (id === requestId) fail(message(err));
+    fail(message(err)); // "Nothing to read."
+    return;
   }
+  if (!sameText) {
+    clearText();
+    renderText(speech.speakable.source);
+    spokenBox.textContent = speech.speakable.speakable;
+    opened = choice;
+  }
+  void (sameText ? reader.replace(speech) : reader.load(speech));
+  watch(speech, voice);
 }
 
 /** Read a new text from the start, in the selected voice (once the engine's voices are known). */
@@ -208,14 +227,20 @@ async function choose(choice: Choice): Promise<void> {
     if (id === requestId) fail(message(err));
     return;
   }
-  if (id === requestId) await open(choice, voiceSelect.value, false);
+  if (id === requestId) open(choice, voiceSelect.value, false);
 }
 
 /** The Reader error on screen, if any, so it can be hidden again once the Reader clears it. */
 let shownError: string | null = null;
 reader.subscribe((state) => {
-  highlight(state.currentWord);
-  playButton.textContent = state.status === "playing" ? "Pause" : "Play";
+  if (state.currentWord) clicked = null;
+  mark(wordMark, state.currentWord?.source ?? (state.status === "buffering" ? clicked : null));
+  mark(sentenceMark, state.currentSentence?.source ?? null);
+  playButton.textContent = state.status === "playing" || state.status === "buffering" ? "Pause" : "Play";
+  if (state.status === "loading") showStatus("Generating speech…");
+  else if (state.status === "buffering") showStatus("Buffering…");
+  else if (state.status !== "empty" || state.error) showStatus(null);
+  if (state.status === "empty" && state.error) clearView(); // the speech failed: nothing to read on screen
   if (state.error !== shownError) {
     if (state.error) showError(state.error);
     else if (errorBox.textContent === shownError) errorBox.hidden = true; // unless a page error replaced it
@@ -227,11 +252,14 @@ playButton.addEventListener("click", togglePlay);
 prevButton.addEventListener("click", () => reader.previousSentence());
 nextButton.addEventListener("click", () => reader.nextSentence());
 textBox.addEventListener("click", (event) => {
-  const span = (event.target as HTMLElement).closest<HTMLSpanElement>("span[data-word]");
-  if (!span) return;
   if (window.getSelection()?.isCollapsed === false) return; // finishing a text selection, not a click
-  reader.seekToWord(Number(span.dataset.word));
-  if (reader.getState().status !== "playing") reader.play(); // clicking a word means "read from here"
+  const speech = reader.getState().document;
+  const caret = document.caretPositionFromPoint(event.clientX, event.clientY);
+  if (!speech || !caret || caret.offsetNode !== textBox.firstChild) return;
+  clicked = wordAround(speech.speakable.source, caret.offset);
+  reader.seekTo(spokenOffsetOf(speech.speakable, caret.offset));
+  const { status } = reader.getState();
+  if (status !== "playing" && status !== "buffering") reader.play(); // clicking a word means "read from here"
 });
 document.addEventListener("keydown", (event) => {
   const target = event.target as HTMLElement;
@@ -262,7 +290,7 @@ readButton.addEventListener("click", () => {
   void choose({ source: yourText.value, format: formatSelect.value as SourceFormat });
 });
 voiceSelect.addEventListener("change", () => {
-  if (chosen) void open(chosen, voiceSelect.value, true);
+  if (chosen) open(chosen, voiceSelect.value, true);
 });
 const applyShowSpoken = () => {
   spokenBox.hidden = !showSpoken.checked;
