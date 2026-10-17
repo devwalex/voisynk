@@ -5,7 +5,7 @@
 **Goal:** Start reading about a second after pressing Read, on any machine, by speaking the text in pieces: Core cuts it at sentence ends, makes the pieces in the background, and the Reader plays them back to back.
 
 **Architecture:**
-- **Core, text side:** `cutPiece` decides where each piece ends (at most 100, 200, then 400 characters per run). `placeWords` places one piece's timings on the whole text, consulting only that piece's segments.
+- **Core, text side:** `cutPiece` decides where each piece ends: a run's first piece is at most 100 characters, and each next one at most twice the piece before, up to 400. `placeWords` places one piece's timings on the whole text, consulting only that piece's segments.
 - **Core, speech side:** `createSpeechDocument` makes pieces one request at a time through the unchanged `SpeechEngine`, with `need()` to jump the queue and `cancel()`.
 - **Core, Reader:** it plays a document piece by piece. Positions are text offsets (`seekTo`), it gains a `"buffering"` status, and it asks its `AudioPort` to `preload` the next piece.
 - **Page:** it renders the text once, highlights with the CSS Custom Highlight API, and finds clicks with `caretPositionFromPoint`.
@@ -34,7 +34,7 @@
 | --- | --- | --- |
 | `core/src/search.ts` | 1 | `firstNot`: the binary search the new code shares |
 | `core/src/text/sentences.ts` | 1 | exports `sentenceBoundaries` and `sentenceStartsAt` |
-| `core/src/speech/pieces.ts` (+ test) | 1 | `cutPiece`, `PIECE_SIZES`, `pieceSize`, `SAYABLE` |
+| `core/src/speech/pieces.ts` (+ test) | 1 | `cutPiece`, `FIRST_PIECE`, `MAX_PIECE`, `nextSize`, `SAYABLE` |
 | `core/src/speech/place.ts` (+ test) | 2 | `placeWords`: one piece's words on the whole text |
 | `core/src/text/speakable/map.ts` (+ test) | 2 | `spokenOffsetOf`: a source offset (a click) to a speakable offset |
 | `core/src/timing/timeline.ts` | 2 | `buildTimeline` now places the whole text with `placeWords` |
@@ -174,14 +174,17 @@ export function firstNot<T>(items: readonly T[], before: (item: T) => boolean): 
 ```ts
 import { describe, expect, it } from "vitest";
 import { sentenceBoundaries } from "../text/sentences";
-import { cutPiece, PIECE_SIZES, pieceSize } from "./pieces";
+import { cutPiece, FIRST_PIECE, MAX_PIECE, nextSize } from "./pieces";
+
+/** A run's size rule: FIRST_PIECE, then nextSize of the piece before. */
+const runSize = (previous: string | null) => (previous === null ? FIRST_PIECE : nextSize(previous.length));
 
 /** The pieces a whole text is cut into, run from the start, as strings. */
-function cutAll(text: string, sizes: (step: number) => number = pieceSize): string[] {
+function cutAll(text: string, size: (previous: string | null) => number = runSize): string[] {
   const boundaries = sentenceBoundaries(text);
   const pieces: string[] = [];
-  for (let from = 0, step = 0; from < text.length; step++) {
-    const end = cutPiece(text, boundaries, from, text.length, sizes(step));
+  for (let from = 0; from < text.length; ) {
+    const end = cutPiece(text, boundaries, from, text.length, size(pieces.at(-1) ?? null));
     pieces.push(text.slice(from, end));
     from = end;
   }
@@ -194,10 +197,10 @@ function sentences(n: number, length: number): string {
   return one.repeat(n);
 }
 
-describe("pieceSize", () => {
-  it("is 100, then 200, then 400 for every later piece", () => {
-    expect(PIECE_SIZES).toEqual([100, 200, 400]);
-    expect([0, 1, 2, 3, 10].map(pieceSize)).toEqual([100, 200, 400, 400, 400]);
+describe("piece sizes", () => {
+  it("start at 100 and allow twice the previous piece, between 100 and 400", () => {
+    expect([FIRST_PIECE, MAX_PIECE]).toEqual([100, 400]);
+    expect([4, 60, 150, 300].map(nextSize)).toEqual([100, 120, 300, 400]);
   });
 });
 
@@ -215,9 +218,15 @@ describe("cutPiece", () => {
     expect(cutAll("Short. And done.", () => 100)).toEqual(["Short. And done."]);
   });
 
+  it("grows from the piece before: after a short heading, a long sentence is cut within 100, then within twice that", () => {
+    const pieces = cutAll(`Hi.\n${"word ".repeat(80)}end.`);
+    expect(pieces.map((p) => p.length)).toEqual([4, 99, 195, 110]); // 195: the last space within 2 × 99
+  });
+
   it("cuts a long sentence after its last clause that fits", () => {
     const text = "This first part is long, and this second part is long too; then it ends. Next.";
-    expect(cutAll(text, () => 62)).toEqual([
+    // A cut at the last space that fits would come later, after "then".
+    expect(cutAll(text, () => 66)).toEqual([
       "This first part is long, and this second part is long too;",
       " then it ends. Next.",
     ]);
@@ -225,6 +234,13 @@ describe("cutPiece", () => {
 
   it("cuts a long sentence with no clause at the last space that fits", () => {
     expect(cutAll("aaa bbb ccc ddd eee.", () => 10)).toEqual(["aaa bbb", " ccc ddd", " eee."]);
+  });
+
+  it("cuts after a dash, but never inside a number or at a no-break space", () => {
+    const dash = "one part — and another part going on. End.";
+    expect(dash.slice(0, cutPiece(dash, sentenceBoundaries(dash), 0, dash.length, 12))).toBe("one part —");
+    expect(cutAll("Pay 3,000 now.", () => 8)).toEqual(["Pay", " 3,000", " now."]);
+    expect(cutAll("aaaa 10\u00A0km bbbb.", () => 9)).toEqual(["aaaa", " 10\u00A0km", " bbbb."]);
   });
 
   it("takes a whole sentence that has no clause or space", () => {
@@ -243,6 +259,8 @@ describe("cutPiece", () => {
     const text = "One. Two. Three. Four.";
     const end = cutPiece(text, sentenceBoundaries(text), 0, 9, 400);
     expect(text.slice(0, end)).toBe("One. Two.");
+    const huge = `${"x".repeat(20)}. Next.`;
+    expect(cutPiece(huge, sentenceBoundaries(huge), 0, 10, 5)).toBe(10);
   });
 
   it("starts anywhere, e.g. after a made piece", () => {
@@ -269,22 +287,27 @@ Expected: FAIL with `Error: Cannot find module './pieces' imported from …/piec
 import { firstNot } from "../search";
 
 /**
- * Most characters in each piece of a run, then the last size for every later piece. The first piece
- * is short so reading starts fast (about 7 s of audio: 1–1.5 s of CPU); each later one is at most
- * twice the previous, so making the next piece stays ahead of playing this one. The cap bounds how
- * long a new text or voice can wait behind a piece the engine has already started.
+ * Piece sizes, in characters of speakable text. A run starts with a piece of at most FIRST_PIECE (about
+ * 7 s of audio: 1–1.5 s of CPU), so reading starts fast. MAX_PIECE bounds how long a new text or voice
+ * can wait behind a piece the engine has already started.
  */
-export const PIECE_SIZES: readonly number[] = [100, 200, 400];
+export const FIRST_PIECE = 100;
+export const MAX_PIECE = 400;
 
-/** The size limit for piece number `step` (0-based) of a run. */
-export function pieceSize(step: number): number {
-  return PIECE_SIZES[Math.min(step, PIECE_SIZES.length - 1)];
+/**
+ * The size limit for the piece after one of `length` characters: twice as long at most, so making it
+ * stays ahead of playing that one; at least FIRST_PIECE, so a short heading isn't followed by tiny pieces.
+ */
+export function nextSize(length: number): number {
+  return Math.min(MAX_PIECE, Math.max(FIRST_PIECE, 2 * length));
 }
 
 /** Text worth sending to an engine has a letter or digit. */
 export const SAYABLE = /[\p{L}\p{N}]/u;
 
 const CLAUSE_END = new Set([",", ";", ":", "—"]);
+/** Whitespace a piece may be cut at: not a no-break space, which keeps "10 km" together. */
+const BREAK = /[^\S\u00A0\u202F]/;
 
 /** Index of the first boundary greater than `offset` (boundaries.length if none). */
 function firstAfter(boundaries: readonly number[], offset: number): number {
@@ -304,10 +327,10 @@ function cutOnce(text: string, boundaries: readonly number[], from: number, to: 
   if (fits >= after) return boundaries[fits];
   // One sentence longer than the limit: cut after a clause, else at a space, else take the whole sentence.
   for (let i = limit - 1; i > from; i--) {
-    if (CLAUSE_END.has(text[i]) && /\s/.test(text[i + 1] ?? "")) return i + 1;
+    if (CLAUSE_END.has(text[i]) && BREAK.test(text[i + 1])) return i + 1;
   }
   for (let i = limit; i > from; i--) {
-    if (/\s/.test(text[i])) return i;
+    if (BREAK.test(text[i])) return i;
   }
   return Math.min(boundaries[after] ?? to, to);
 }
@@ -320,7 +343,11 @@ function cutOnce(text: string, boundaries: readonly number[], from: number, to: 
  */
 export function cutPiece(text: string, boundaries: readonly number[], from: number, to: number, size: number): number {
   let end = cutOnce(text, boundaries, from, to, size);
-  while (end < to && !SAYABLE.test(text.slice(from, end))) end = cutOnce(text, boundaries, end, to, size);
+  // Only the newest stretch can hold the first thing to say: the text before it had none.
+  for (let checked = from; end < to && !SAYABLE.test(text.slice(checked, end)); ) {
+    checked = end;
+    end = cutOnce(text, boundaries, end, to, size);
+  }
   if (!SAYABLE.test(text.slice(end, to))) end = to;
   return end;
 }
@@ -334,7 +361,7 @@ npm test
 npm run typecheck
 ```
 
-Expected: `Tests  11 passed (11)` for the file, then Core `281 passed (281)` and the experiment `2 passed (2)`. The typecheck exits 0.
+Expected: `Tests  13 passed (13)` for the file, then Core `283 passed (283)` and the experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 7: Commit**
 
@@ -709,7 +736,7 @@ npm run typecheck
 
 Expected:
 - `Tests  15 passed (15)` for the two files.
-- Core `290 passed (290)`: every earlier timeline test still passes with `buildTimeline` on `placeWords`.
+- Core `292 passed (292)`: every earlier timeline test still passes with `buildTimeline` on `placeWords`.
 - The experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 7: Commit**
@@ -1028,7 +1055,7 @@ Expected: FAIL with `Error: Cannot find module './document' imported from …/do
 import { firstNot } from "../search";
 import { sentenceBoundaries } from "../text/sentences";
 import { type SourceFormat, toSpeakable } from "../text/speakable/build";
-import { cutPiece, PIECE_SIZES, pieceSize, SAYABLE } from "./pieces";
+import { cutPiece, FIRST_PIECE, MAX_PIECE, nextSize, SAYABLE } from "./pieces";
 import { placeWords } from "./place";
 import type { SpeechDocument, SpeechDocumentStatus, SpeechEngine, SpeechPiece } from "./types";
 
@@ -1038,10 +1065,10 @@ export interface DocumentOptions {
   format?: SourceFormat;
 }
 
-/** A run of pieces: where its next piece starts, and how many it has made (which sets the next size). */
+/** A run of pieces: where its next piece starts, and that piece's size limit. */
 interface Run {
   from: number;
-  step: number;
+  size: number;
 }
 
 function message(err: unknown): string {
@@ -1053,7 +1080,7 @@ function message(err: unknown): string {
  * request at a time. Throws Error("Nothing to read.") when the speakable text has no letter or digit,
  * without calling the engine.
  *
- * A run starts with a short piece, and each next piece is larger (see PIECE_SIZES). A run skips over
+ * A run starts with a short piece, and each next one may be twice as long (see nextSize). A run skips over
  * pieces already made and goes on after them; at the end of the text, making goes back to the earliest
  * unmade text. `need()` starts a new run at the sentence holding an offset.
  */
@@ -1068,7 +1095,7 @@ export function createSpeechDocument(engine: SpeechEngine, source: string, optio
   let pieces: readonly SpeechPiece[] = [];
   let status: SpeechDocumentStatus = "making";
   let error: string | null = null;
-  let run: Run | null = { from: textStart, step: 0 };
+  let run: Run | null = { from: textStart, size: FIRST_PIECE };
   /** Whether a request is in flight. */
   let busy = false;
 
@@ -1121,17 +1148,17 @@ export function createSpeechDocument(engine: SpeechEngine, source: string, optio
         changed();
         return;
       }
-      run = { from: gap, step: PIECE_SIZES.length - 1 }; // filling in: full-size pieces
+      run = { from: gap, size: MAX_PIECE }; // filling in: full-size pieces
     }
     const current = run;
     const start = current.from;
-    const end = cutPiece(text, boundaries, start, pieces[piecesUpTo(start)]?.start ?? textEnd, pieceSize(current.step));
+    const end = cutPiece(text, boundaries, start, pieces[piecesUpTo(start)]?.start ?? textEnd, current.size);
     busy = true;
     void make(start, end).then(() => {
       busy = false;
       if (run === current) {
         current.from = end;
-        current.step++;
+        current.size = nextSize(end - start);
       }
       pump();
     });
@@ -1145,7 +1172,7 @@ export function createSpeechDocument(engine: SpeechEngine, source: string, optio
     // Never leave a stretch with nothing to say in front of the run: it couldn't be made on its own.
     if (!SAYABLE.test(text.slice(gapStart, start))) start = gapStart;
     if (run?.from === start) return;
-    run = { from: start, step: 0 };
+    run = { from: start, size: FIRST_PIECE };
     pump();
   }
 
@@ -1215,7 +1242,7 @@ npm test
 npm run typecheck
 ```
 
-Expected: `Tests  11 passed (11)` for the file, then Core `301 passed (301)` and the experiment `2 passed (2)`. The typecheck exits 0.
+Expected: `Tests  11 passed (11)` for the file, then Core `303 passed (303)` and the experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 7: Commit**
 
@@ -2813,7 +2840,7 @@ npm run typecheck -w core
 
 Expected:
 - `Tests  69 passed (69)` for `src/reader`: 58 in `reader.test.ts`, plus `fakeAudio.test.ts`.
-- Core `291 passed (291)`.
+- Core `293 passed (293)`.
 - Core's typecheck exits 0.
 
 Don't run the root typecheck yet: the page still uses `prepareSpeech` and `seekToWord` until Task 5.
@@ -3242,7 +3269,7 @@ cd ../../..
 ```
 
 Expected:
-- Core `291`, the experiment `2`, and the typecheck exits 0 for every workspace.
+- Core `293`, the experiment `2`, and the typecheck exits 0 for every workspace.
 - The build prints at most a `[PLUGIN_TIMINGS]` notice, and then three `bundled:` lines.
 
 - [ ] **Step 5: Commit**
@@ -3271,7 +3298,7 @@ Append to the end of `TECHNICAL_DECISION.md`:
 
 Whole-text synthesis made the listener wait about 15% of the audio length on the CPU (8–20 s for a long pasted text). Now Core reads a text **in pieces**: `createSpeechDocument` cuts the speakable text at sentence ends, makes the pieces in the background through the unchanged `SpeechEngine`, one request at a time, and the Reader plays them back to back.
 
-- **Sizes:** a run of pieces starts small and doubles: at most 100, 200, then 400 characters. The first piece is about 7 s of audio, so it's ready in about a second even on the CPU, and each next piece is made faster than the one before it plays (up to about 2.4× speed on the CPU). A seek into unmade text starts a new run there.
+- **Sizes:** a run's first piece is at most 100 characters, and each next one at most twice as long as the piece before (at least 100, at most 400). The first piece is about 7 s of audio, so it's ready in about a second even on the CPU, and each next piece is made faster than the one before it plays (up to about 2.4× speed on the CPU; a piece after a very short one, such as a heading, can buffer briefly). A seek into unmade text starts a new run there.
 - **Why in Core, not in the engine:** any engine (Kokoro today, maybe ONNX later) gets it for free; each piece is an ordinary cached request, so rereads and voice switches reuse pieces; and cancelling is just not asking for the rest.
 - **Joins:** each piece is its own WAV, preloaded through the browser cache, with a short gap at sentence ends. Inaudible joins (MediaSource with Opus or AAC) stay possible behind the same interfaces if listening says they're needed.
 
@@ -3332,7 +3359,7 @@ with:
 
 Spec: `docs/superpowers/specs/2026-10-17-fast-first-audio-design.md`.
 
-**How it works:** Core cuts the speakable text into pieces at sentence ends (at most 100, 200, then 400 characters per run) and makes them in the background through the unchanged engine, one request at a time. The Reader starts as soon as the first piece is made, plays the pieces back to back, and shows "buffering" when it reaches text that isn't made yet. A click on unmade text makes that sentence next.
+**How it works:** Core cuts the speakable text into pieces at sentence ends (a run starts at 100 characters at most, and each next piece may be twice the one before, up to 400) and makes them in the background through the unchanged engine, one request at a time. The Reader starts as soon as the first piece is made, plays the pieces back to back, and shows "buffering" when it reaches text that isn't made yet. A click on unmade text makes that sentence next.
 
 **Results** (warm engine, fresh cache, all 7 samples with `af_heart`):
 
@@ -3399,7 +3426,7 @@ npm run typecheck
 (cd adapters/speech/kokoro && uv run python -m unittest 2>&1 | tail -1)
 ```
 
-Expected: Core `291`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
+Expected: Core `293`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
 
 - [ ] **Step 2: The verification script**
 

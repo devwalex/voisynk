@@ -118,12 +118,12 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
 `cutPiece(text, boundaries, from, to, size)` returns where a piece starting at `from` ends, never past `to`:
 
 1. **Whole sentences:** the last sentence boundary `b` with `from < b <= min(from + size, to)`, so the piece holds as many whole sentences as fit.
-2. **One long sentence:** if no boundary fits, the piece is cut inside the first sentence. The cut goes after the last `,` `;` `:` or `—` followed by whitespace in `(from, from + size]`. Failing that, it goes at the last whitespace in that window. Failing that (one huge token), the piece is the whole sentence.
+2. **One long sentence:** if no boundary fits, the piece is cut inside the first sentence. The cut goes after the last `,` `;` `:` or `—` followed by whitespace in `(from, from + size]`. Failing that, it goes at the last whitespace in that window. A no-break space is never a cut, so "10 km" stays together. Failing that (one huge token), the piece is the whole sentence.
 3. **Nothing to say:** a piece whose text has no letter or digit keeps extending by the same rules until it does. If what remains after the piece up to `to` has no letter or digit, the piece takes it too.
 
 `to` is the end of the text or the start of the next made piece, so a piece never overlaps one already made. Sentence boundaries are computed once per document with `sentenceBoundaries`.
 
-**Sizes:** a run's pieces are at most `PIECE_SIZES = [100, 200, 400]` characters, then 400 for every later piece.
+**Sizes:** a run's first piece is at most `FIRST_PIECE` (100) characters. Each next piece is at most `nextSize(length)`: twice the actual length of the piece before, at least 100 and at most `MAX_PIECE` (400). Sizing by the actual length matters because a piece can be much shorter than its limit, for example a heading before a long sentence. A limit based only on the step would follow it with a piece several times longer, and playback would stall. (After a very short piece, the floor of 100 can still buffer briefly.)
 - **The cap:** the engine finishes a request it has started even when the page moves on. 400 characters is at most about 5 s on the CPU, which bounds how long a new text or voice can wait behind an old piece.
 
 ### Making pieces (the document)
@@ -134,7 +134,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
   - Each next piece continues the current run from where its last piece ended, at the next size.
   - A run skips over pieces already made and goes on after them, keeping its size. When it reaches `textEnd`, making goes back to the earliest unmade stretch and fills it at size 400. (So after a seek, making stays ahead of the listener rather than going back to fill gaps behind them.)
   - When everything is made, the status is `"done"`.
-- **`need(offset)`:** for an offset in unmade text, a new run starts at the latest sentence boundary at or before `offset`, but not before the start of that unmade stretch. It becomes the current run and starts with a 100-character piece. A request already in flight still finishes, and its piece is kept. If the text between the stretch's start and that boundary has nothing to say, the run starts at the stretch's start instead, so unmade text always has something to say.
+- **`need(offset)`:** for an offset in unmade text, a new run starts at the latest sentence boundary at or before `offset`, but not before the start of that unmade stretch. It becomes the current run and starts with a piece of at most `FIRST_PIECE`. A request already in flight still finishes, and its piece is kept. If the text between the stretch's start and that boundary has nothing to say, the run starts at the stretch's start instead, so unmade text always has something to say.
 - **`cancel()`:** status `"cancelled"`. Nothing new is requested, and the in-flight answer is ignored; the engine still caches it.
 - **Failure:** the first rejected request sets status `"failed"` and `error()`, and nothing more is requested. Made pieces stay usable. Pressing Read again makes a new document, whose already-made pieces come straight from the engine's cache.
 - **Placement (`placeWords`):**
@@ -206,7 +206,7 @@ All tests use the existing fake audio and a fake engine whose answers the test r
 
 - **`pieces.test.ts`:**
   - whole sentences up to the size
-  - the 100, 200, 400 and 400 sizes across a run
+  - `nextSize`, and sizes across a run growing from each piece's actual length, including after a short heading
   - cuts at a comma, at a space, and none for a huge token
   - text with nothing to say joining its neighbour, including at the end
   - never past `to`
