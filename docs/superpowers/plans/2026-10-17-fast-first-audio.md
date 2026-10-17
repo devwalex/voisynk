@@ -2606,6 +2606,26 @@ describe("replace", () => {
     expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: null });
   });
 
+  it("buffers when play is pressed while a stop waits for the new speech's first piece", async () => {
+    const { reader, document, audio } = await playing();
+    document.make(1);
+    audio.end();
+    audio.resolveLoad("p1.wav");
+    await flush();
+    const next = other();
+    next.make(1);
+    void reader.replace(next);
+    audio.resolveLoad("v1.wav");
+    await flush();
+    reader.stop();
+    reader.play();
+    expect(status(reader)).toBe("buffering");
+    next.make(0);
+    audio.resolveLoad("v0.wav");
+    await flush();
+    expect(status(reader)).toBe("playing");
+  });
+
   it("returns to the original place after two quick replaces", async () => {
     const { reader, audio } = await loaded();
     reader.seekTo(at("three"));
@@ -2752,7 +2772,7 @@ describe("subscribe and dispose", () => {
 npx vitest run --root core src/reader/reader.test.ts
 ```
 
-Expected: FAIL, `Tests  75 failed | 1 passed (76)`. The old Reader takes a timeline and audio, not a document.
+Expected: FAIL, `Tests  76 failed | 1 passed (77)`. The old Reader takes a timeline and audio, not a document.
 
 - [ ] **Step 6: Replace the whole of `core/src/reader/reader.ts` with:**
 
@@ -3092,7 +3112,8 @@ export function createReader(audio: AudioPort): Reader {
       if (target.kind === "load") return;
       target.play = true;
       target.stopped = false;
-      if (state.status === "paused" && target.kind === "move" && !document.pieceAt(target.offset)) {
+      const waiting = state.status === "paused" || state.status === "stopped";
+      if (waiting && target.kind === "move" && !document.pieceAt(target.offset)) {
         set({ status: "buffering" });
       }
       return;
@@ -3310,8 +3331,8 @@ npm run typecheck -w core
 ```
 
 Expected:
-- `Tests  87 passed (87)` for `src/reader`: 76 in `reader.test.ts`, plus `fakeAudio.test.ts`.
-- Core `332 passed (332)`.
+- `Tests  88 passed (88)` for `src/reader`: 77 in `reader.test.ts`, plus `fakeAudio.test.ts`.
+- Core `333 passed (333)`.
 - Core's typecheck exits 0.
 
 Don't run the root typecheck yet: the page still uses `prepareSpeech` and `seekToWord` until Task 5.
@@ -3740,7 +3761,7 @@ cd ../../..
 ```
 
 Expected:
-- Core `332`, the experiment `2`, and the typecheck exits 0 for every workspace.
+- Core `333`, the experiment `2`, and the typecheck exits 0 for every workspace.
 - The build prints at most a `[PLUGIN_TIMINGS]` notice, and then three `bundled:` lines.
 
 - [ ] **Step 5: Commit**
@@ -3897,7 +3918,7 @@ npm run typecheck
 (cd adapters/speech/kokoro && uv run python -m unittest 2>&1 | tail -1)
 ```
 
-Expected: Core `332`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
+Expected: Core `333`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
 
 - [ ] **Step 2: The verification script**
 
