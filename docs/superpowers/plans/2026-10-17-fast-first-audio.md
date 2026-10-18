@@ -44,7 +44,7 @@
 | `core/src/speech/prepare.ts` (+ test) | 4 | Deleted: the document replaces it |
 | `experiments/day3-timing/web/src/htmlAudio.ts` | 5 | `preload()` fetches the next audio into the browser cache |
 | `experiments/day3-timing/web/index.html`, `src/main.ts` | 5 | one plain-text render, CSS highlights, caret clicks, documents |
-| `TECHNICAL_DECISION.md`, `FINDINGS.md` | 6 | §21 and §7g |
+| `TECHNICAL_DECISION.md`, `FINDINGS.md`, `README.md` | 6 | §21, §7g, and Core's description |
 
 ---
 
@@ -928,8 +928,11 @@ function fakeEngine() {
     asked,
     /** Requests not answered yet. */
     pending,
+    /** Let the document start: it asks for its first piece once the current task is done. */
+    started: flush,
     /** Answer the oldest pending request, then let the document react. */
     async answer(error?: Error): Promise<void> {
+      await flush();
       const request = pending.shift();
       if (!request) throw new Error("no pending request");
       request.settle(error);
@@ -937,6 +940,7 @@ function fakeEngine() {
     },
     /** Answer requests until none is pending. */
     async answerAll(): Promise<void> {
+      await flush();
       while (pending.length > 0) await this.answer();
     },
   };
@@ -969,6 +973,8 @@ describe("createSpeechDocument", () => {
   it("asks for one piece at a time, in order, each run growing 100, 200, then 400 characters", async () => {
     const fake = fakeEngine();
     const document = createSpeechDocument(fake.engine, sentences(40, 50), { voice: "af_heart" });
+    expect(fake.pending.length).toBe(0); // it starts once the current task is done
+    await fake.started();
     expect(fake.pending.length).toBe(1);
     await fake.answer();
     expect(fake.pending.length).toBe(1);
@@ -1014,6 +1020,7 @@ describe("createSpeechDocument", () => {
     const fake = fakeEngine();
     const text = sentences(20, 50); // 1,000 characters
     const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    await fake.started();
     document.need(500); // before anything is made: the first piece is already in flight
     await fake.answer(); // [0, 100)
     await fake.answer(); // [500, 600)
@@ -1053,6 +1060,7 @@ describe("createSpeechDocument", () => {
     const fake = fakeEngine();
     const text = "One two. — — Three four. Five six.";
     const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    await fake.started();
     document.need(text.indexOf("Three"));
     expect(fake.pending.length).toBe(1); // still the first piece
     await fake.answerAll();
@@ -1064,6 +1072,37 @@ describe("createSpeechDocument", () => {
     const text = `${sentences(2, 49)}\n— —\n${sentences(4, 50)}`;
     const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
     document.need(text.indexOf("— —") + 6); // just after the "— —" line, while the first piece is in flight
+    await fake.answerAll();
+    expect(document.status()).toBe("done");
+    expect(fake.asked.filter((t) => !/[\p{L}\p{N}]/u.test(t))).toEqual([]);
+  });
+
+  it("starts where a need() made straight after creating it says", async () => {
+    const fake = fakeEngine();
+    const text = sentences(40, 50);
+    const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    document.need(1525); // e.g. reader.replace() keeping the place in a new voice
+    await fake.started();
+    expect([text.indexOf(fake.pending[0].text), fake.pending[0].text.length + 1]).toEqual([1500, 100]);
+  });
+
+  it("asks for nothing when cancelled before it starts", async () => {
+    const fake = fakeEngine();
+    const document = createSpeechDocument(fake.engine, sentences(10, 50), { voice: "af_heart" });
+    document.cancel();
+    await fake.started();
+    expect(fake.asked).toEqual([]);
+  });
+
+  it("never starts a run on a stretch with nothing to say before a made piece", async () => {
+    const fake = fakeEngine();
+    const text = `${sentences(2, 49)}Mid sentence here.\n---\n${sentences(4, 50)}`;
+    const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    await fake.started(); // [0, 98) in flight
+    document.need(text.indexOf("S000", 120)); // the second block is made on its own
+    await fake.answer();
+    await fake.answer();
+    document.need(text.indexOf("---") + 1); // inside the "---" line, right before that made piece
     await fake.answerAll();
     expect(document.status()).toBe("done");
     expect(fake.asked.filter((t) => !/[\p{L}\p{N}]/u.test(t))).toEqual([]);
@@ -1083,6 +1122,7 @@ describe("createSpeechDocument", () => {
     const fake = fakeEngine();
     const text = sentences(40, 50); // 2,000 characters
     const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    await fake.started();
     document.need(250);
     await fake.answer(); // [0, 100)
     await fake.answer(); // [250, 350)
@@ -1140,6 +1180,7 @@ describe("createSpeechDocument", () => {
   it("stops on cancel: ignores the answer in flight and asks for nothing more", async () => {
     const fake = fakeEngine();
     const document = createSpeechDocument(fake.engine, sentences(10, 50), { voice: "af_heart" });
+    await fake.started();
     const changes = count(document);
     document.cancel();
     expect(document.status()).toBe("cancelled");
@@ -1217,8 +1258,8 @@ function message(err: unknown): string {
 }
 
 /**
- * Rewrite `source` into speakable text and start making its speech at once, piece by piece, one
- * request at a time. Throws Error("Nothing to read.") when the speakable text has no letter or digit,
+ * Rewrite `source` into speakable text and start making its speech, piece by piece, one request at a
+ * time, as soon as the current task is done. Throws Error("Nothing to read.") when the speakable text has no letter or digit,
  * without calling the engine.
  *
  * A run starts with a short piece, and each next one may be twice as long (see nextSize). A run skips over
@@ -1317,14 +1358,18 @@ export function createSpeechDocument(engine: SpeechEngine, source: string, optio
     const madeEnd = pieces[piecesUpTo(offset) - 1]?.end ?? textStart;
     const gapStart = inFlight && inFlight.end <= offset ? Math.max(madeEnd, inFlight.end) : madeEnd;
     let start = Math.max(gapStart, boundaries[firstNot(boundaries, (b) => b <= offset) - 1] ?? textStart);
-    // Never leave a stretch with nothing to say in front of the run: it couldn't be made on its own.
-    if (!SAYABLE.test(text.slice(gapStart, start))) start = gapStart;
+    // The run's own stretch ends at the next piece after `offset`, made or in flight.
+    const nextMade = pieces[piecesUpTo(offset)]?.start ?? textEnd;
+    const stretchEnd = inFlight && inFlight.start > offset ? Math.min(nextMade, inFlight.start) : nextMade;
+    // Never leave text with nothing to say on either side of the run's start: it couldn't be made on its own.
+    if (!SAYABLE.test(text.slice(gapStart, start)) || !SAYABLE.test(text.slice(start, stretchEnd))) start = gapStart;
     if (run.from === start) return;
     run = { from: start, size: FIRST_PIECE, fill: false };
     pump();
   }
 
-  pump();
+  // Start right after this task, so a need() made straight away (e.g. by reader.replace) decides where.
+  void Promise.resolve().then(pump);
   return {
     speakable,
     voice: options.voice,
@@ -1390,7 +1435,7 @@ npm test
 npm run typecheck
 ```
 
-Expected: `Tests  16 passed (16)` for the file, then Core `324 passed (324)` and the experiment `2 passed (2)`. The typecheck exits 0.
+Expected: `Tests  19 passed (19)` for the file, then Core `327 passed (327)` and the experiment `2 passed (2)`. The typecheck exits 0.
 
 - [ ] **Step 7: Commit**
 
@@ -1834,6 +1879,18 @@ describe("load", () => {
     document.make(2);
     expect(calls()).toEqual([]); // p2 comes after p1, not after the piece being read
     expect(status(reader)).toBe("stopped");
+  });
+
+  it("preloads the next piece again after moving away and back", async () => {
+    const { reader, document, audio, calls } = await loaded();
+    document.make(1);
+    reader.seekTo(at("Five"));
+    audio.resolveLoad("p1.wav");
+    await flush();
+    reader.seekTo(at("Two"));
+    audio.resolveLoad("p0.wav");
+    await flush();
+    expect(calls().filter((c) => c === "preload p1.wav").length).toBe(2);
   });
 
   it("preloads at once when the next piece is made before the first one loads", async () => {
@@ -2772,7 +2829,7 @@ describe("subscribe and dispose", () => {
 npx vitest run --root core src/reader/reader.test.ts
 ```
 
-Expected: FAIL, `Tests  76 failed | 1 passed (77)`. The old Reader takes a timeline and audio, not a document.
+Expected: FAIL, `Tests  77 failed | 1 passed (78)`. The old Reader takes a timeline and audio, not a document.
 
 - [ ] **Step 6: Replace the whole of `core/src/reader/reader.ts` with:**
 
@@ -2944,6 +3001,7 @@ export function createReader(audio: AudioPort): Reader {
     landing = true;
     piece = null;
     held = null; // loading drops whatever the port held
+    preloaded = null; // and a port may let its preload go once a load is ready
     try {
       await audio.load(next.audio);
     } catch (err) {
@@ -3331,8 +3389,8 @@ npm run typecheck -w core
 ```
 
 Expected:
-- `Tests  88 passed (88)` for `src/reader`: 77 in `reader.test.ts`, plus `fakeAudio.test.ts`.
-- Core `333 passed (333)`.
+- `Tests  89 passed (89)` for `src/reader`: 78 in `reader.test.ts`, plus `fakeAudio.test.ts`.
+- Core `337 passed (337)`.
 - Core's typecheck exits 0.
 
 Don't run the root typecheck yet: the page still uses `prepareSpeech` and `seekToWord` until Task 5.
@@ -3799,7 +3857,7 @@ cd ../../..
 ```
 
 Expected:
-- Core `333`, the experiment `2`, and the typecheck exits 0 for every workspace.
+- Core `337`, the experiment `2`, and the typecheck exits 0 for every workspace.
 - The build prints at most a `[PLUGIN_TIMINGS]` notice, and then three `bundled:` lines.
 
 - [ ] **Step 5: Commit**
@@ -3814,7 +3872,7 @@ git commit -m "feat(day3): the page reads in pieces, with highlights and caret c
 ### Task 6: Docs
 
 **Files:**
-- Modify: `TECHNICAL_DECISION.md`, `experiments/day3-timing/FINDINGS.md`
+- Modify: `TECHNICAL_DECISION.md`, `experiments/day3-timing/FINDINGS.md`, `README.md`, and two comments in `core/src/timing/types.ts`
 
 - [ ] **Step 1: The decision note**
 
@@ -3841,6 +3899,8 @@ Measured on the development Mac, warm, all 7 samples with `af_heart`:
 
 Every sample is complete: no more unmapped words than the whole-text reference, and the total audio length within 2% of it. CPU-only machines now start reading within about a second too; the GPU roughly halves that, and makes the whole text about twice as fast.
 
+**Closed from §20:** long texts no longer hold the engine for minutes: each request is one piece of at most 400 characters, so a new text or voice waits for one piece at most.
+
 **Still open:**
 - An engine idle for a few minutes answers its next request 1–2 s slower on the CPU (the OS reclaims the idle process's memory). A keep-warm, or a re-warm when the page opens, would hide it.
 - A piece in flight can't be cancelled inside the engine: a new text or voice can wait behind it for up to about 5 s on the CPU (the 400-character cap bounds it).
@@ -3850,27 +3910,14 @@ Every sample is complete: no more unmapped words than the whole-text reference, 
 
 In `experiments/day3-timing/FINDINGS.md`:
 
-Edit 1 of 3. Replace:
+Edit 1 of 2. Replace:
 
 ```markdown
 **Known gaps:**
 - The wait grows with length (about 15% of the audio duration on the CPU, 6–11% on the Apple GPU); there's no streaming or first-chunk playback yet. That's the next sub-project, designed CPU-first.
 - The engine process dies if espeak hits a fatal error.
 - The cache has no size limit.
-```
-
-with:
-
-```markdown
-**Known gaps:**
-- The wait grows with length (about 15% of the audio duration on the CPU, 6–11% on the Apple GPU); there's no streaming or first-chunk playback yet. That's the next sub-project, designed CPU-first. **Closed (2026-10-17):** the page now reads in pieces, so reading starts after the first piece (§7g).
-- The engine process dies if espeak hits a fatal error.
-- The cache has no size limit.
-```
-
-Edit 2 of 3. Replace:
-
-```markdown
+- A superseded request can't be cancelled: a long synthesis keeps the engine busy even after the page has moved on.
 - Requests queue: the engine synthesizes one at a time, so choosing a long text and then a short one makes the short one wait (the long one is cached for later).
 - The page has no request timeout: a hung engine leaves "Generating speech…" up until another choice.
 - Building the timeline grows faster than linearly on very large texts (about 15 s for 200,000 words). That's small next to synthesis time today, but worth fixing before chunked synthesis.
@@ -3881,7 +3928,12 @@ Edit 2 of 3. Replace:
 with:
 
 ```markdown
-- Requests queue: the engine synthesizes one at a time, so choosing a long text and then a short one makes the short one wait (the long one is cached for later).
+**Known gaps:**
+- The wait grows with length (about 15% of the audio duration on the CPU, 6–11% on the Apple GPU); there's no streaming or first-chunk playback yet. That's the next sub-project, designed CPU-first. **Closed (2026-10-17):** the page now reads in pieces, so reading starts after the first piece (§7g).
+- The engine process dies if espeak hits a fatal error.
+- The cache has no size limit.
+- A superseded request can't be cancelled: a long synthesis keeps the engine busy even after the page has moved on. **Partly closed (2026-10-17):** a request is now one piece, so a superseded text costs at most the piece in flight (about 5 s on the CPU) (§7g).
+- Requests queue: the engine synthesizes one at a time, so choosing a long text and then a short one makes the short one wait (the long one is cached for later). **Partly closed (2026-10-17):** the wait is now one piece at most (§7g).
 - The page has no request timeout: a hung engine leaves "Generating speech…" up until another choice.
 - Building the timeline grows faster than linearly on very large texts (about 15 s for 200,000 words). That's small next to synthesis time today, but worth fixing before chunked synthesis. **Closed (2026-10-17):** placement now consults only each piece's own segments, so its cost grows with the piece (§7g).
 
@@ -3904,7 +3956,7 @@ Spec: `docs/superpowers/specs/2026-10-17-fast-first-audio-design.md`.
 | readme | 0.99 s | 0.50 s | 4 |
 
 - **Complete:** every sample has no more unmapped words than the whole-text reference (all zero), and its total audio is within 2% of the reference's length. Word timings differ slightly from the reference, because sentences are synthesized separately.
-- **The GPU roughly halves the first piece's time,** and makes the whole text about twice as soon (complex: 10 s instead of 18.5 s). An earlier prototype run measured 0.8–1.8 s on the GPU, before pieces were sized from the piece before; short first pieces now start sooner on both.
+- **The GPU roughly halves the first piece's time,** and makes the whole text about twice as soon (complex: 10 s instead of 18.5 s). An earlier prototype run measured 0.8–1.8 s on the GPU; the first piece is the same size in both, so that difference was most likely the engine's warm-up or idle state.
 - **messy is the slowest start:** its first sentence is 92 characters of speakable text that speak for 9 s ("$5" → "five dollars", "3.14" → "three point one four").
 
 **Pitfalls found:**
@@ -3918,7 +3970,7 @@ Spec: `docs/superpowers/specs/2026-10-17-fast-first-audio-design.md`.
 ## 8. Changes to TECHNICAL_DECISION.md
 ```
 
-Edit 3 of 3. Replace:
+Edit 2 of 2. Replace:
 
 ```markdown
   - **Done (2026-10-13):** the speakable layer and sentences now live in `core/src/text/`, and word mapping, lookup and seeking in `core/src/timing/`, as the `@voisynk/core` package. The page uses Core's `buildTimeline` facade. The speakable output for all 7 inputs is byte-identical, and the word ranges for all 42 sample × voice files are identical.
@@ -3935,10 +3987,77 @@ with:
 - **Speech engine (2026-10-15):** Kokoro runs as a local Python HTTP engine behind Core's `SpeechEngine`, with lazy loading, a disk cache and an optional idle exit. See TECHNICAL_DECISION.md §20 for the numbers, and for the packaging decision (frozen Python sidecar or ONNX) that is still open.
 ```
 
-- [ ] **Step 3: Commit**
+- [ ] **Step 3: The README and two stale comments**
+
+In `README.md`:
+
+Replace:
+
+```markdown
+| Folder | What it is |
+| --- | --- |
+| `core/` | `@voisynk/core`: speakable text, sentences and word timing with a `Timeline` API, and a `Reader` for playback state that drives audio through an `AudioPort`. TypeScript, no DOM or Node. |
+| `adapters/speech/kokoro/` | The Kokoro speech engine: a local Python HTTP server behind Core's `SpeechEngine`. |
+| `experiments/day3-timing/` | The Day 3 experiment: Kokoro speech generation (`speech/`) and a test page (`web/`) that uses Core. See its [FINDINGS.md](experiments/day3-timing/FINDINGS.md). |
+```
+
+with:
+
+```markdown
+| Folder | What it is |
+| --- | --- |
+| `core/` | `@voisynk/core`: speakable text, sentences and word timing; speech documents made piece by piece through a `SpeechEngine`; and a `Reader` that plays them, driving audio through an `AudioPort`. TypeScript, no DOM or Node. |
+| `adapters/speech/kokoro/` | The Kokoro speech engine: a local Python HTTP server behind Core's `SpeechEngine`. |
+| `experiments/day3-timing/` | The Day 3 experiment: Kokoro speech generation (`speech/`) and a test page (`web/`) that uses Core. See its [FINDINGS.md](experiments/day3-timing/FINDINGS.md). |
+```
+
+In `core/src/timing/types.ts`:
+
+Edit 1 of 2. Replace:
+
+```ts
+import type { Range, TimedWord } from "../words";
+
+/** What Core needs from any speech engine: the exact text it spoke (buildTimeline tolerates surrounding whitespace) and the timed words. */
+export interface SpeechTiming {
+  text: string;
+```
+
+with:
+
+```ts
+import type { Range, TimedWord } from "../words";
+
+/** What Core needs from any speech engine: the exact text it spoke (placement tolerates surrounding whitespace) and the timed words. */
+export interface SpeechTiming {
+  text: string;
+```
+
+Edit 2 of 2. Replace:
+
+```ts
+}
+
+/** Everything needed to follow one piece of speech through its text. */
+export interface Timeline {
+  speakable: SpeakableText;
+```
+
+with:
+
+```ts
+}
+
+/** Everything needed to follow one whole-text speech through its text (buildTimeline). Speech documents use SpeechPiece instead. */
+export interface Timeline {
+  speakable: SpeakableText;
+```
+
+- [ ] **Step 4: Commit**
 
 ```bash
-git add TECHNICAL_DECISION.md experiments/day3-timing/FINDINGS.md
+npm run typecheck
+git add TECHNICAL_DECISION.md experiments/day3-timing/FINDINGS.md README.md core/src/timing/types.ts
 git commit -m "docs: reading in pieces: decision note and findings"
 ```
 
@@ -3956,7 +4075,7 @@ npm run typecheck
 (cd adapters/speech/kokoro && uv run python -m unittest 2>&1 | tail -1)
 ```
 
-Expected: Core `333`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
+Expected: Core `337`, the experiment `2`, the typecheck exits 0, and the engine's `OK` (32 tests). The first `uv run` in this worktree creates its Python environment.
 
 - [ ] **Step 2: The verification script**
 

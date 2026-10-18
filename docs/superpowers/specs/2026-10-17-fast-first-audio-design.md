@@ -97,7 +97,8 @@ export interface SpeechDocument {
 }
 
 /**
- * Make the speakable text and start making pieces at once. Throws Error("Nothing to read.") when the
+ * Make the speakable text and start making pieces as soon as the current task is done, so a need() made straight away
+ * (e.g. by reader.replace, keeping the place) decides where the first run starts. Throws Error("Nothing to read.") when the
  * speakable text has no letter or digit (the existing rule), without calling the engine.
  */
 export function createSpeechDocument(
@@ -135,7 +136,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
   - Each next piece continues the current run from where its last piece ended, at the next size.
   - A run skips over pieces already made and goes on after them, keeping its size. When it reaches `textEnd`, making goes back to the earliest unmade stretch and fills it at size 400. (So after a seek, making stays ahead of the listener rather than going back to fill gaps behind them.)
   - When everything is made, the status is `"done"`.
-- **`need(offset)`:** for an offset in unmade text, a new run starts at the latest sentence boundary at or before `offset`, but not before the start of that unmade stretch. It becomes the current run and starts with a piece of at most `FIRST_PIECE`. A request already in flight still finishes, and its piece is kept; an offset inside it needs nothing more. The stretch starts after the last piece before `offset`, made or in flight. If the text between the stretch's start and that boundary has nothing to say, the run starts at the stretch's start instead, so unmade text always has something to say.
+- **`need(offset)`:** for an offset in unmade text, a new run starts at the latest sentence boundary at or before `offset`, but not before the start of that unmade stretch. It becomes the current run and starts with a piece of at most `FIRST_PIECE`. A request already in flight still finishes, and its piece is kept; an offset inside it needs nothing more. The stretch starts after the last piece before `offset`, made or in flight. If the text between the stretch's start and that boundary has nothing to say, or the run's own part of the stretch has nothing to say (a `---` line right before a made piece), the run starts at the stretch's start instead, so unmade text always has something to say.
 - **`cancel()`:** status `"cancelled"`. Nothing new is requested, and the in-flight answer is ignored; the engine still caches it.
 - **Failure:** the first rejected request sets status `"failed"` and `error()`, and nothing more is requested. Made pieces stay usable. Pressing Read again makes a new document, whose already-made pieces come straight from the engine's cache.
 - **Placement (`placeWords`):**
@@ -173,7 +174,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
   - At the end of the last piece (`end === textEnd`), the status becomes `"ended"`.
 - **Unmade targets** (`seekTo`, a sentence skip, or a piece's end; a `replace` shows `"loading"` instead):
   - The status becomes `"buffering"` if playing was wanted, else `"paused"`. `currentWord` and `currentSentence` are null until the piece arrives (the page highlights a clicked word itself), and the Reader calls `document.need(target)`.
-  - When the piece arrives, the Reader loads it, seeks to the first word at or after the target, and plays if playing was wanted. Otherwise the status becomes `"paused"`.
+  - When the piece arrives, the Reader loads it, seeks to the first word at or after the target, and plays if playing was wanted (the status reads `"paused"` briefly until the audio reports playing). Otherwise the status becomes `"paused"`.
   - `pause()` while buffering gives `"paused"` at that spot. The piece is still loaded when it arrives, so a later play starts at once.
 - **Sentence skips:**
   - **Next sentence:** the next sentence start in this piece, else the next piece's first word, which may mean buffering. It does nothing in the text's last sentence.
