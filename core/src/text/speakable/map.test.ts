@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toSpeakable } from "./build";
-import { toSourceRange, toSourceWords } from "./map";
+import { spokenOffsetOf, toSourceRange, toSourceWords } from "./map";
 
 // source:    "see users.json now"
 // speakable: "see users dot json now"
@@ -54,5 +54,36 @@ describe("toSourceWords", () => {
     const result = toSourceWords(st, [word(" ", space, space + 1)]);
     expect(result.words[0].charStart).toBe(-1);
     expect(result.noSource).toEqual([0]);
+  });
+});
+
+describe("spokenOffsetOf", () => {
+  it("matches an offset inside a verbatim segment exactly", () => {
+    expect(spokenOffsetOf(st, 15)).toBe(st.speakable.indexOf("now"));
+    expect(spokenOffsetOf(st, 16)).toBe(st.speakable.indexOf("now") + 1);
+  });
+
+  it("moves an offset inside a piece to the piece's spoken start", () => {
+    const piece = st.segments.find((s) => s.kind === "piece" && s.sourceEnd - s.sourceStart > 1);
+    expect(piece).toBeDefined();
+    if (!piece) return;
+    expect(spokenOffsetOf(st, piece.sourceStart + 1)).toBe(piece.spokenStart);
+  });
+
+  it("moves an offset at the edge of two segments to the second one, past any inserted space", () => {
+    // "users" ends where "." starts in the source, but the speakable text has a space between them.
+    const i = st.segments.findIndex((s, k) => s.spokenEnd !== st.segments[k + 1]?.spokenStart);
+    const [first, second] = [st.segments[i], st.segments[i + 1]];
+    expect(first.sourceEnd).toBe(second.sourceStart);
+    expect(spokenOffsetOf(st, first.sourceEnd)).toBe(second.spokenStart);
+  });
+
+  it("moves an offset between segments to the next segment", () => {
+    const md = toSpeakable("**bold** word", { format: "markdown" });
+    expect(spokenOffsetOf(md, 0)).toBe(md.speakable.indexOf("bold"));
+  });
+
+  it("gives the speakable length after the last segment", () => {
+    expect(spokenOffsetOf(st, 100)).toBe(st.speakable.length);
   });
 });

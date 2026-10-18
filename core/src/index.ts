@@ -18,11 +18,27 @@ export {
   wordAtSpokenOffset,
 } from "./timing/timeline";
 
-// Reader: play one timeline's audio through an AudioPort and track the reading position.
-export type { AudioEvent, AudioPort, AudioSource, Reader, ReaderState, ReaderStatus } from "./reader/types";
+// Reader: play a speech document piece by piece through an AudioPort and track the reading position.
+export type {
+  AudioEvent,
+  AudioPort,
+  AudioSource,
+  Reader,
+  ReaderState,
+  ReaderStatus,
+  SentenceRange,
+} from "./reader/types";
 export { createReader } from "./reader/reader";
 
-// Speech: turn source text into timed speech through a SpeechEngine, ready for a Reader.
-export type { Speech, SpeechEngine, SpeechRequest } from "./speech/types";
-export type { PrepareOptions, PreparedSpeech } from "./speech/prepare";
-export { prepareSpeech } from "./speech/prepare";
+// Speech: turn source text into timed speech through a SpeechEngine, piece by piece, ready for a Reader.
+export type {
+  Speech,
+  SpeechDocument,
+  SpeechDocumentStatus,
+  SpeechEngine,
+  SpeechPiece,
+  SpeechRequest,
+} from "./speech/types";
+export type { DocumentOptions } from "./speech/document";
+export { createSpeechDocument } from "./speech/document";
+export { spokenOffsetOf } from "./text/speakable/map";

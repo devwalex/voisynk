@@ -17,6 +17,8 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
   let loaded = false;
   /** Settles the in-flight load, if any, when a newer load replaces it. */
   let cancelLoad: (() => void) | null = null;
+  /** Fetches the audio a preload() named, so its load() comes from the browser cache (the engine's audio never changes). */
+  let warm: HTMLAudioElement | null = null;
 
   const tick = () => {
     // Schedule first, so a listener that pauses or loads during this tick cancels the right frame.
@@ -63,6 +65,9 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
         const onReady = () => {
           done();
           loaded = true;
+          // Whatever was preloaded is in the cache, or not needed: let the hidden element go.
+          warm?.removeAttribute("src");
+          warm?.load();
           resolve();
         };
         const onError = () => {
@@ -77,6 +82,13 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
         el.addEventListener("error", onError);
         el.src = source;
       });
+    },
+    preload(source) {
+      if (!warm) {
+        warm = new Audio();
+        warm.preload = "auto";
+      }
+      warm.src = source;
     },
     play() {
       return el.play().catch((err: unknown) => {

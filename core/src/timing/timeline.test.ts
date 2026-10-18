@@ -73,6 +73,10 @@ describe("buildTimeline", () => {
     expect(timeline.sentenceStarts).toEqual([0, 1, 3]);
   });
 
+  it("starts a sentence at the first placed word when the first word can't be placed", () => {
+    expect(prose("One. Two.", "um", "One.", "Two.").sentenceStarts).toEqual([0, 1, 2]);
+  });
+
   it("keeps the speakable text it was built from", () => {
     const st = identitySpeakable("Hi.");
     expect(buildTimeline(st, { text: "Hi.", words: timed("Hi.") }).speakable).toBe(st);

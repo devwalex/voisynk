@@ -29,10 +29,10 @@ function endsWithGuard(text: string, index: number): boolean {
 }
 
 /**
- * Offsets in `text` where a sentence starts: the splitter's boundaries (except after an
- * abbreviation or a line-leading list number) and every line start.
+ * Offsets in `text` where a sentence starts, ascending: the splitter's boundaries (except after an
+ * abbreviation or a line-leading list number) and every line start. Includes 0.
  */
-function boundaries(text: string): number[] {
+export function sentenceBoundaries(text: string): number[] {
   const starts = new Set<number>();
   for (const { index } of segmenter.segment(text)) {
     if (index > 0 && endsWithGuard(text, index)) continue;
@@ -48,9 +48,18 @@ function boundaries(text: string): number[] {
  * never chosen as a sentence's first word.
  */
 export function sentenceStarts(speakable: string, words: readonly MappedWord[]): number[] {
+  return sentenceStartsAt(sentenceBoundaries(speakable), words);
+}
+
+/**
+ * Like `sentenceStarts`, with the boundaries already found (by `sentenceBoundaries`). Only the
+ * boundaries matter that fall among the words, so a piece of a longer text can pass just its own.
+ * The first word always starts a sentence.
+ */
+export function sentenceStartsAt(boundaries: readonly number[], words: readonly MappedWord[]): number[] {
   const starts: number[] = [];
   let w = 0;
-  for (const boundary of boundaries(speakable)) {
+  for (const boundary of boundaries) {
     while (w < words.length && (words[w].charStart < 0 || words[w].charStart < boundary)) w++;
     if (w === words.length) break;
     if (starts[starts.length - 1] !== w) starts.push(w);

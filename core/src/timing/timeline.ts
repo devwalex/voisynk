@@ -1,40 +1,19 @@
-import { mapWords } from "./align";
 import { wordAt as wordAtTime } from "./lookup";
 import { nextSentence as nextStart, previousSentence as previousStart } from "./seek";
-import { sentenceStarts } from "../text/sentences";
-import { toSourceWords } from "../text/speakable/map";
+import { placeWords } from "./place";
+import { sentenceBoundaries } from "../text/sentences";
 import type { SpeakableText } from "../text/speakable/types";
-import type { MappedWord, Range } from "../words";
 import type { SpeechTiming, Timeline } from "./types";
 
 export { RESTART_THRESHOLD } from "./seek";
-
-function range(word: MappedWord): Range | null {
-  return word.charStart < 0 ? null : { start: word.charStart, end: word.charEnd };
-}
 
 /**
  * Place a speech engine's timed words on the speakable text and the source text,
  * and find where sentences start. Throws if the speech was made from different text.
  */
 export function buildTimeline(speakable: SpeakableText, timing: SpeechTiming): Timeline {
-  // Engines may trim their input; trimming doesn't move word offsets.
-  if (timing.text.trim() !== speakable.speakable.trim()) {
-    throw new Error("Speech timing was generated from different text than this speakable text.");
-  }
-  const spoken = mapWords(speakable.speakable, timing.words);
-  const placed = toSourceWords(speakable, spoken).words;
-  return {
-    speakable,
-    words: timing.words.map((word, i) => ({
-      text: word.text,
-      start: word.start,
-      end: word.end,
-      spoken: range(spoken[i]),
-      source: range(placed[i]),
-    })),
-    sentenceStarts: sentenceStarts(speakable.speakable, spoken),
-  };
+  const text = speakable.speakable;
+  return { speakable, ...placeWords(speakable, sentenceBoundaries(text), 0, text.length, timing) };
 }
 
 /** Index of the word being spoken at `time` (seconds), or -1 before the first word. */

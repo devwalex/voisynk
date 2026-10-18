@@ -853,3 +853,28 @@ Notes for that sub-project, from reviewing this one:
 - **The warm-up costs memory at start:** the model (about 1 GB) loads as soon as the engine starts, not on the first request. With the app starting the engine on demand and `--idle-exit`, that's the right trade; decide when the app starts it.
 - **Long texts:** the 100,000-character limit means about 20 minutes of synthesis holding the one-at-a-time lock, with no cancellation. A lower limit may be wiser until segmented synthesis exists.
 - Leftover temporary files from a killed engine (`.*.tmp` in the cache, `espeak-data-*` in the temp folder) are worth sweeping at startup.
+
+---
+
+# 21. Reading in Pieces (2026-10-17)
+
+Whole-text synthesis made the listener wait about 15% of the audio length on the CPU (8–20 s for a long pasted text). Now Core reads a text **in pieces**: `createSpeechDocument` cuts the speakable text at sentence ends, makes the pieces in the background through the unchanged `SpeechEngine`, one request at a time, and the Reader plays them back to back.
+
+- **Sizes:** a run's first piece is at most 100 characters, and each next one at most twice as long as the piece before (at least 100, at most 400). The first piece is about 7 s of audio, so it's ready in about a second even on the CPU, and each next piece is made faster than the one before it plays (up to about 2.4× speed on the CPU; a piece after a very short one, such as a heading, can buffer briefly). A seek into unmade text starts a new run there.
+- **Why in Core, not in the engine:** any engine (Kokoro today, maybe ONNX later) gets it for free; each piece is an ordinary cached request, so rereads and voice switches reuse pieces; and cancelling is just not asking for the rest.
+- **Joins:** each piece is its own WAV, preloaded through the browser cache, with a short gap at sentence ends. Inaudible joins (MediaSource with Opus or AAC) stay possible behind the same interfaces if listening says they're needed.
+
+Measured on the development Mac, warm, all 7 samples with `af_heart`:
+
+| | Before (whole text) | Now (first piece) |
+| --- | --- | --- |
+| CPU | 0.5–16 s before anything plays | 0.4–1.7 s (most about 1 s) |
+| Apple GPU | 0.3–7 s | 0.2–0.7 s |
+
+Every sample is complete: no more unmapped words than the whole-text reference, and the total audio length within 2% of it. CPU-only machines now start reading within about a second too; the GPU roughly halves that, and makes the whole text about twice as fast.
+
+**Closed from §20:** long texts no longer hold the engine for minutes: each request is one piece of at most 400 characters, so a new text or voice waits for one piece at most.
+
+**Still open:**
+- An engine idle for a few minutes answers its next request 1–2 s slower on the CPU (the OS reclaims the idle process's memory). A keep-warm, or a re-warm when the page opens, would hide it.
+- A piece in flight can't be cancelled inside the engine: a new text or voice can wait behind it for up to about 5 s on the CPU (the 400-character cap bounds it).

@@ -271,13 +271,43 @@ The page calls `reader.unload()` before generating speech for a new text and aft
 **Dependency:** spaCy's `en_core_web_sm` is now a pinned dependency of the engine. Before, misaki pip-installed it on first use, which needed the network at run time.
 
 **Known gaps:**
-- The wait grows with length (about 15% of the audio duration on the CPU, 6–11% on the Apple GPU); there's no streaming or first-chunk playback yet. That's the next sub-project, designed CPU-first.
+- The wait grows with length (about 15% of the audio duration on the CPU, 6–11% on the Apple GPU); there's no streaming or first-chunk playback yet. That's the next sub-project, designed CPU-first. **Closed (2026-10-17):** the page now reads in pieces, so reading starts after the first piece (§7g).
 - The engine process dies if espeak hits a fatal error.
 - The cache has no size limit.
-- A superseded request can't be cancelled: a long synthesis keeps the engine busy even after the page has moved on.
-- Requests queue: the engine synthesizes one at a time, so choosing a long text and then a short one makes the short one wait (the long one is cached for later).
+- A superseded request can't be cancelled: a long synthesis keeps the engine busy even after the page has moved on. **Partly closed (2026-10-17):** a request is now one piece, so a superseded text costs at most the piece in flight (about 5 s on the CPU) (§7g).
+- Requests queue: the engine synthesizes one at a time, so choosing a long text and then a short one makes the short one wait (the long one is cached for later). **Partly closed (2026-10-17):** the wait is now one piece at most (§7g).
 - The page has no request timeout: a hung engine leaves "Generating speech…" up until another choice.
-- Building the timeline grows faster than linearly on very large texts (about 15 s for 200,000 words). That's small next to synthesis time today, but worth fixing before chunked synthesis.
+- Building the timeline grows faster than linearly on very large texts (about 15 s for 200,000 words). That's small next to synthesis time today, but worth fixing before chunked synthesis. **Closed (2026-10-17):** placement now consults only each piece's own segments, so its cost grows with the piece (§7g).
+
+## 7g. Fast first audio
+
+Spec: `docs/superpowers/specs/2026-10-17-fast-first-audio-design.md`.
+
+**How it works:** Core cuts the speakable text into pieces at sentence ends (a run starts at 100 characters at most, and each next piece may be twice the one before, up to 400) and makes them in the background through the unchanged engine, one request at a time. The Reader starts as soon as the first piece is made, plays the pieces back to back, and shows "buffering" when it reaches text that isn't made yet. A click on unmade text makes that sentence next.
+
+**Results** (warm engine, fresh cache, all 7 samples with `af_heart`):
+
+| Sample | First audio, CPU | First audio, Apple GPU | Pieces |
+| --- | --- | --- | --- |
+| hello | 0.55 s | 0.42 s | 1 |
+| messy | 1.69 s | 0.71 s | 2 |
+| long | 1.13 s | 0.42 s | 6 |
+| code | 0.44 s | 0.20 s | 7 |
+| complex | 0.55 s | 0.30 s | 9 |
+| blocks | 1.05 s | 0.42 s | 4 |
+| readme | 0.99 s | 0.50 s | 4 |
+
+- **Complete:** every sample has no more unmapped words than the whole-text reference (all zero), and its total audio is within 2% of the reference's length. Word timings differ slightly from the reference, because sentences are synthesized separately.
+- **The GPU roughly halves the first piece's time,** and makes the whole text about twice as soon (complex: 10 s instead of 18.5 s). An earlier prototype run measured 0.8–1.8 s on the GPU; the first piece is the same size in both, so that difference was most likely the engine's warm-up or idle state.
+- **messy is the slowest start:** its first sentence is 92 characters of speakable text that speak for 9 s ("$5" → "five dollars", "3.14" → "three point one four").
+
+**Pitfalls found:**
+- An engine idle for a few minutes answers its next request slower on the CPU: 1.2 s instead of 0.5 s after 4 minutes, 2.4 s after 7. The OS reclaims the idle process's memory.
+
+**Known gaps:**
+- The idle slowdown above: a keep-warm, or a re-warm when the page opens, would hide it.
+- A piece in flight can't be cancelled inside the engine, so a new text or voice can wait behind it for up to about 5 s on the CPU.
+- While buffering after a click, the page highlights the clicked word itself; the Reader has no word to report until the piece is made.
 
 ## 8. Changes to TECHNICAL_DECISION.md
 
@@ -286,4 +316,5 @@ The page calls `reader.unload()` before generating speech for a new text and aft
 - **New, under Text Processing:** a **speakable-text layer** with source-range mapping is required for technical text (code, file names, URLs, symbols). Built and validated in §7a. It should move into `core/text/` with the next Core work.
   - **Done (2026-10-13):** the speakable layer and sentences now live in `core/src/text/`, and word mapping, lookup and seeking in `core/src/timing/`, as the `@voisynk/core` package. The page uses Core's `buildTimeline` facade. The speakable output for all 7 inputs is byte-identical, and the word ranges for all 42 sample × voice files are identical.
 - **§10–§12 (reading state, playback controls, events):** built as Core's Reader (`core/src/reader/`, 2026-10-14). The page drives all playback through it, via an `<audio>` adapter (`web/src/htmlAudio.ts`). One change from §12: UIs observe **state snapshots** (`getState`/`subscribe`) instead of named events such as `wordChanged`. A word change is a new snapshot whose `currentWord` differs. Known gap: the Reader has no unload command, so after a sample fails to load, the previous audio stays loaded (stopped) behind the error. Play, Space and ←/→ then still play that hidden sample, and the page's error stays on screen. **Closed (2026-10-16):** the page now calls `reader.unload()` before each new text and after any failure (§7f).
+- **Reading in pieces (2026-10-17):** Core cuts text into pieces and the Reader starts after the first one, so first audio takes about a second instead of 8–20 s. See TECHNICAL_DECISION.md §21.
 - **Speech engine (2026-10-15):** Kokoro runs as a local Python HTTP engine behind Core's `SpeechEngine`, with lazy loading, a disk cache and an optional idle exit. See TECHNICAL_DECISION.md §20 for the numbers, and for the packaging decision (frozen Python sidecar or ONNX) that is still open.
