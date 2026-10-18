@@ -3511,8 +3511,9 @@ with:
         white-space: pre-wrap;
         cursor: pointer;
       }
+      /* The sentence is a faint grey, so the yellow word always stands out. */
       ::highlight(sentence) {
-        background-color: #fff3bf;
+        background-color: #f1f3f5;
       }
       ::highlight(word) {
         background-color: #ffe066;

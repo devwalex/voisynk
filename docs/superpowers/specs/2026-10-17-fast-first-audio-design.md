@@ -190,7 +190,7 @@ export function spokenOffsetOf(speakable: SpeakableText, sourceOffset: number): 
 ## Page changes (experiment)
 
 - **Rendering:** the source text is drawn once, as plain text.
-  - The current word and sentence are highlighted with the CSS Custom Highlight API: `CSS.highlights` with `Range`s over the text node, at `currentWord.source` and `currentSentence.source`.
+  - The current word and sentence are highlighted with the CSS Custom Highlight API: `CSS.highlights` with `Range`s over the text node, at `currentWord.source` and `currentSentence.source`. The word is yellow; the sentence is a faint grey, so the word always stands out (the old page showed the word only).
   - Nothing re-renders as pieces arrive.
   - While the Reader buffers toward a clicked word, the page highlights that word (the run of non-spaces around the click) itself.
 - **Click-to-seek:** `document.caretPositionFromPoint` gives the source offset; a caret just after a word (a click on its last letter's right half) steps back onto it. The seek starts at the clicked word's start (`spokenOffsetOf`, then `reader.seekTo`, which lands on the first word at or after it), for made and unmade text alike. Clicks while loading are ignored.
