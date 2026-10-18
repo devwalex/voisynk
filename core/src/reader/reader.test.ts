@@ -116,6 +116,18 @@ describe("load", () => {
     expect(status(reader)).toBe("stopped");
   });
 
+  it("preloads the next piece again after moving away and back", async () => {
+    const { reader, document, audio, calls } = await loaded();
+    document.make(1);
+    reader.seekTo(at("Five"));
+    audio.resolveLoad("p1.wav");
+    await flush();
+    reader.seekTo(at("Two"));
+    audio.resolveLoad("p0.wav");
+    await flush();
+    expect(calls().filter((c) => c === "preload p1.wav").length).toBe(2);
+  });
+
   it("preloads at once when the next piece is made before the first one loads", async () => {
     const { reader, document, audio, calls } = setup();
     document.make(0);

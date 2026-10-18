@@ -24,8 +24,8 @@ function message(err: unknown): string {
 }
 
 /**
- * Rewrite `source` into speakable text and start making its speech at once, piece by piece, one
- * request at a time. Throws Error("Nothing to read.") when the speakable text has no letter or digit,
+ * Rewrite `source` into speakable text and start making its speech, piece by piece, one request at a
+ * time, as soon as the current task is done. Throws Error("Nothing to read.") when the speakable text has no letter or digit,
  * without calling the engine.
  *
  * A run starts with a short piece, and each next one may be twice as long (see nextSize). A run skips over
@@ -124,14 +124,18 @@ export function createSpeechDocument(engine: SpeechEngine, source: string, optio
     const madeEnd = pieces[piecesUpTo(offset) - 1]?.end ?? textStart;
     const gapStart = inFlight && inFlight.end <= offset ? Math.max(madeEnd, inFlight.end) : madeEnd;
     let start = Math.max(gapStart, boundaries[firstNot(boundaries, (b) => b <= offset) - 1] ?? textStart);
-    // Never leave a stretch with nothing to say in front of the run: it couldn't be made on its own.
-    if (!SAYABLE.test(text.slice(gapStart, start))) start = gapStart;
+    // The run's own stretch ends at the next piece after `offset`, made or in flight.
+    const nextMade = pieces[piecesUpTo(offset)]?.start ?? textEnd;
+    const stretchEnd = inFlight && inFlight.start > offset ? Math.min(nextMade, inFlight.start) : nextMade;
+    // Never leave text with nothing to say on either side of the run's start: it couldn't be made on its own.
+    if (!SAYABLE.test(text.slice(gapStart, start)) || !SAYABLE.test(text.slice(start, stretchEnd))) start = gapStart;
     if (run.from === start) return;
     run = { from: start, size: FIRST_PIECE, fill: false };
     pump();
   }
 
-  pump();
+  // Start right after this task, so a need() made straight away (e.g. by reader.replace) decides where.
+  void Promise.resolve().then(pump);
   return {
     speakable,
     voice: options.voice,

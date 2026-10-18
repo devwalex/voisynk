@@ -30,8 +30,11 @@ function fakeEngine() {
     asked,
     /** Requests not answered yet. */
     pending,
+    /** Let the document start: it asks for its first piece once the current task is done. */
+    started: flush,
     /** Answer the oldest pending request, then let the document react. */
     async answer(error?: Error): Promise<void> {
+      await flush();
       const request = pending.shift();
       if (!request) throw new Error("no pending request");
       request.settle(error);
@@ -39,6 +42,7 @@ function fakeEngine() {
     },
     /** Answer requests until none is pending. */
     async answerAll(): Promise<void> {
+      await flush();
       while (pending.length > 0) await this.answer();
     },
   };
@@ -71,6 +75,8 @@ describe("createSpeechDocument", () => {
   it("asks for one piece at a time, in order, each run growing 100, 200, then 400 characters", async () => {
     const fake = fakeEngine();
     const document = createSpeechDocument(fake.engine, sentences(40, 50), { voice: "af_heart" });
+    expect(fake.pending.length).toBe(0); // it starts once the current task is done
+    await fake.started();
     expect(fake.pending.length).toBe(1);
     await fake.answer();
     expect(fake.pending.length).toBe(1);
@@ -116,6 +122,7 @@ describe("createSpeechDocument", () => {
     const fake = fakeEngine();
     const text = sentences(20, 50); // 1,000 characters
     const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    await fake.started();
     document.need(500); // before anything is made: the first piece is already in flight
     await fake.answer(); // [0, 100)
     await fake.answer(); // [500, 600)
@@ -155,6 +162,7 @@ describe("createSpeechDocument", () => {
     const fake = fakeEngine();
     const text = "One two. — — Three four. Five six.";
     const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    await fake.started();
     document.need(text.indexOf("Three"));
     expect(fake.pending.length).toBe(1); // still the first piece
     await fake.answerAll();
@@ -166,6 +174,37 @@ describe("createSpeechDocument", () => {
     const text = `${sentences(2, 49)}\n— —\n${sentences(4, 50)}`;
     const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
     document.need(text.indexOf("— —") + 6); // just after the "— —" line, while the first piece is in flight
+    await fake.answerAll();
+    expect(document.status()).toBe("done");
+    expect(fake.asked.filter((t) => !/[\p{L}\p{N}]/u.test(t))).toEqual([]);
+  });
+
+  it("starts where a need() made straight after creating it says", async () => {
+    const fake = fakeEngine();
+    const text = sentences(40, 50);
+    const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    document.need(1525); // e.g. reader.replace() keeping the place in a new voice
+    await fake.started();
+    expect([text.indexOf(fake.pending[0].text), fake.pending[0].text.length + 1]).toEqual([1500, 100]);
+  });
+
+  it("asks for nothing when cancelled before it starts", async () => {
+    const fake = fakeEngine();
+    const document = createSpeechDocument(fake.engine, sentences(10, 50), { voice: "af_heart" });
+    document.cancel();
+    await fake.started();
+    expect(fake.asked).toEqual([]);
+  });
+
+  it("never starts a run on a stretch with nothing to say before a made piece", async () => {
+    const fake = fakeEngine();
+    const text = `${sentences(2, 49)}Mid sentence here.\n---\n${sentences(4, 50)}`;
+    const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    await fake.started(); // [0, 98) in flight
+    document.need(text.indexOf("S000", 120)); // the second block is made on its own
+    await fake.answer();
+    await fake.answer();
+    document.need(text.indexOf("---") + 1); // inside the "---" line, right before that made piece
     await fake.answerAll();
     expect(document.status()).toBe("done");
     expect(fake.asked.filter((t) => !/[\p{L}\p{N}]/u.test(t))).toEqual([]);
@@ -185,6 +224,7 @@ describe("createSpeechDocument", () => {
     const fake = fakeEngine();
     const text = sentences(40, 50); // 2,000 characters
     const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    await fake.started();
     document.need(250);
     await fake.answer(); // [0, 100)
     await fake.answer(); // [250, 350)
@@ -242,6 +282,7 @@ describe("createSpeechDocument", () => {
   it("stops on cancel: ignores the answer in flight and asks for nothing more", async () => {
     const fake = fakeEngine();
     const document = createSpeechDocument(fake.engine, sentences(10, 50), { voice: "af_heart" });
+    await fake.started();
     const changes = count(document);
     document.cancel();
     expect(document.status()).toBe("cancelled");

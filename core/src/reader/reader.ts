@@ -165,6 +165,7 @@ export function createReader(audio: AudioPort): Reader {
     landing = true;
     piece = null;
     held = null; // loading drops whatever the port held
+    preloaded = null; // and a port may let its preload go once a load is ready
     try {
       await audio.load(next.audio);
     } catch (err) {
