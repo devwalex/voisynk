@@ -44,6 +44,7 @@ let requestId = 0;
  */
 const wordMark = new Highlight();
 const sentenceMark = new Highlight();
+wordMark.priority = 1; // painted over the sentence: overlapping highlights otherwise stack in registration order
 CSS.highlights.set("word", wordMark);
 CSS.highlights.set("sentence", sentenceMark);
 /** The word last clicked, highlighted while the Reader buffers toward it. */
