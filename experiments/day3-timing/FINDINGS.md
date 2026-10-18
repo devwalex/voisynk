@@ -274,8 +274,8 @@ The page calls `reader.unload()` before generating speech for a new text and aft
 - The wait grows with length (about 15% of the audio duration on the CPU, 6–11% on the Apple GPU); there's no streaming or first-chunk playback yet. That's the next sub-project, designed CPU-first. **Closed (2026-10-17):** the page now reads in pieces, so reading starts after the first piece (§7g).
 - The engine process dies if espeak hits a fatal error.
 - The cache has no size limit.
-- A superseded request can't be cancelled: a long synthesis keeps the engine busy even after the page has moved on.
-- Requests queue: the engine synthesizes one at a time, so choosing a long text and then a short one makes the short one wait (the long one is cached for later).
+- A superseded request can't be cancelled: a long synthesis keeps the engine busy even after the page has moved on. **Partly closed (2026-10-17):** a request is now one piece, so a superseded text costs at most the piece in flight (about 5 s on the CPU) (§7g).
+- Requests queue: the engine synthesizes one at a time, so choosing a long text and then a short one makes the short one wait (the long one is cached for later). **Partly closed (2026-10-17):** the wait is now one piece at most (§7g).
 - The page has no request timeout: a hung engine leaves "Generating speech…" up until another choice.
 - Building the timeline grows faster than linearly on very large texts (about 15 s for 200,000 words). That's small next to synthesis time today, but worth fixing before chunked synthesis. **Closed (2026-10-17):** placement now consults only each piece's own segments, so its cost grows with the piece (§7g).
 
@@ -298,7 +298,7 @@ Spec: `docs/superpowers/specs/2026-10-17-fast-first-audio-design.md`.
 | readme | 0.99 s | 0.50 s | 4 |
 
 - **Complete:** every sample has no more unmapped words than the whole-text reference (all zero), and its total audio is within 2% of the reference's length. Word timings differ slightly from the reference, because sentences are synthesized separately.
-- **The GPU roughly halves the first piece's time,** and makes the whole text about twice as soon (complex: 10 s instead of 18.5 s). An earlier prototype run measured 0.8–1.8 s on the GPU, before pieces were sized from the piece before; short first pieces now start sooner on both.
+- **The GPU roughly halves the first piece's time,** and makes the whole text about twice as soon (complex: 10 s instead of 18.5 s). An earlier prototype run measured 0.8–1.8 s on the GPU; the first piece is the same size in both, so that difference was most likely the engine's warm-up or idle state.
 - **messy is the slowest start:** its first sentence is 92 characters of speakable text that speak for 9 s ("$5" → "five dollars", "3.14" → "three point one four").
 
 **Pitfalls found:**

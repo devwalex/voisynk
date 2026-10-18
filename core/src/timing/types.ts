@@ -1,7 +1,7 @@
 import type { SpeakableText } from "../text/speakable/types";
 import type { Range, TimedWord } from "../words";
 
-/** What Core needs from any speech engine: the exact text it spoke (buildTimeline tolerates surrounding whitespace) and the timed words. */
+/** What Core needs from any speech engine: the exact text it spoke (placement tolerates surrounding whitespace) and the timed words. */
 export interface SpeechTiming {
   text: string;
   /** In speaking order, ascending by `start` (lookups binary-search on it). */
@@ -21,7 +21,7 @@ export interface TimelineWord {
   source: Range | null;
 }
 
-/** Everything needed to follow one piece of speech through its text. */
+/** Everything needed to follow one whole-text speech through its text (buildTimeline). Speech documents use SpeechPiece instead. */
 export interface Timeline {
   speakable: SpeakableText;
   /** Same order and length as the engine's words. */

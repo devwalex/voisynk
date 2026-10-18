@@ -873,6 +873,8 @@ Measured on the development Mac, warm, all 7 samples with `af_heart`:
 
 Every sample is complete: no more unmapped words than the whole-text reference, and the total audio length within 2% of it. CPU-only machines now start reading within about a second too; the GPU roughly halves that, and makes the whole text about twice as fast.
 
+**Closed from §20:** long texts no longer hold the engine for minutes: each request is one piece of at most 400 characters, so a new text or voice waits for one piece at most.
+
 **Still open:**
 - An engine idle for a few minutes answers its next request 1–2 s slower on the CPU (the OS reclaims the idle process's memory). A keep-warm, or a re-warm when the page opens, would hide it.
 - A piece in flight can't be cancelled inside the engine: a new text or voice can wait behind it for up to about 5 s on the CPU (the 400-character cap bounds it).

@@ -7,7 +7,7 @@ See [PROJECT_DEFINITION.md](PROJECT_DEFINITION.md), [ARCHICTECTURE.md](ARCHICTEC
 
 | Folder | What it is |
 | --- | --- |
-| `core/` | `@voisynk/core`: speakable text, sentences and word timing with a `Timeline` API, and a `Reader` for playback state that drives audio through an `AudioPort`. TypeScript, no DOM or Node. |
+| `core/` | `@voisynk/core`: speakable text, sentences and word timing; speech documents made piece by piece through a `SpeechEngine`; and a `Reader` that plays them, driving audio through an `AudioPort`. TypeScript, no DOM or Node. |
 | `adapters/speech/kokoro/` | The Kokoro speech engine: a local Python HTTP server behind Core's `SpeechEngine`. |
 | `experiments/day3-timing/` | The Day 3 experiment: Kokoro speech generation (`speech/`) and a test page (`web/`) that uses Core. See its [FINDINGS.md](experiments/day3-timing/FINDINGS.md). |
 | `docs/superpowers/` | Design specs and implementation plans. |
