@@ -74,6 +74,12 @@ describe("toSpeakable: words that are also built-in object names", () => {
     for (const name of Object.getOwnPropertyNames(Object.prototype)) {
       const spoken = toSpeakable(`the ${name} here`).speakable;
       expect(spoken, name).not.toMatch(/function|native code|\[object/);
+      expect(toSpeakable(`my_${name}.ts`).speakable, `my_${name}.ts`).not.toMatch(/function|native code|\[object/);
+      expect(toSpeakable(`MAX_${name.toUpperCase()}`).speakable, `MAX_${name}`).not.toMatch(/function|native code|\[object/);
+    }
+    for (const lang of ["constructor", "__proto__", "tostring"]) {
+      const spoken = toSpeakable(`\`\`\`${lang}\nx\n\`\`\``, { format: "markdown" }).speakable;
+      expect(spoken, lang).not.toMatch(/function|object|native code/i);
     }
     expect(toSpeakable("Replace the constructor here.").speakable).toBe("Replace the constructor here.");
   });
@@ -106,6 +112,32 @@ describe("toSpeakable: bullets in plain text", () => {
     const at = st.speakable.indexOf("feat");
     const segment = st.segments.find((s) => s.spokenStart <= at && at < s.spokenEnd);
     expect(segment && segment.sourceStart + (at - segment.spokenStart)).toBe(2);
+  });
+
+  it("leaves a bullet glued to the word before it alone", () => {
+    expect(spoken("Add• Merge")).toBe("Add• Merge");
+  });
+
+  it("treats non-breaking spaces like spaces around a mid-line bullet", () => {
+    expect(spoken("Add units\u00a0•\u00a0Merge")).toBe("Add units\u00a0.\u00a0Merge");
+  });
+
+  it("doesn't speak a bullet before a line break or at the end of the text", () => {
+    expect(spoken("end •")).toBe("end .");
+    expect(spoken("a •\nb")).toBe("a .\nb");
+    expect(spoken("•\nnext")).toBe("\nnext");
+  });
+
+  it("keeps a dash that follows inline Markdown instead of starting a line", () => {
+    const md = (source: string) => toSpeakable(source, { format: "markdown" }).speakable;
+    expect(md("`npm` - the package manager")).toBe("N P M - the package manager");
+    expect(md("**Note** - read this")).toBe("Note - read this");
+  });
+
+  it("leaves code lines alone: a diff's minus stays", () => {
+    const code = toSpeakable("```diff\n- old\n+ new\n```", { format: "markdown" }).speakable;
+    expect(code).toContain("- old");
+    expect(code).toContain("+ new");
   });
 });
 

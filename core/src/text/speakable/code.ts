@@ -1,6 +1,6 @@
 import type { CodeRegion } from "./blocks";
 import type { SpeakableBuilder } from "./builder";
-import { speakPart } from "./lexicon";
+import { lookup, speakPart } from "./lexicon";
 import { scanProse } from "./scan";
 
 /** Blocks with more non-blank lines than this are summarized instead of read. */
@@ -51,7 +51,7 @@ const NO_LANGUAGE = new Set(["text", "txt", "plaintext"]);
 /** Spoken name of a fence's language tag, or null when there is none. */
 export function languageName(lang: string | null): string | null {
   if (!lang || NO_LANGUAGE.has(lang) || !/[a-z]/.test(lang)) return null;
-  return LANGUAGE_NAMES[lang] ?? speakPart(lang);
+  return lookup(LANGUAGE_NAMES, lang) ?? speakPart(lang);
 }
 
 /** "1 line", "12 lines". */
@@ -86,13 +86,13 @@ function speakLine(
 ): void {
   const comment = findComment(source.slice(start, end), markers);
   if (!comment) {
-    scanProse(builder, source, start, end);
+    scanProse(builder, source, start, end, { bullets: false });
     return;
   }
   const at = start + comment.at;
-  scanProse(builder, source, start, at);
+  scanProse(builder, source, start, at, { bullets: false });
   builder.addPiece("comment:", at, at + comment.marker, at > start);
-  scanProse(builder, source, at + comment.marker, end);
+  scanProse(builder, source, at + comment.marker, end, { bullets: false });
 }
 
 /** Keep the whitespace of source[start, end) and silence everything else (a container prefix). */
