@@ -12,7 +12,7 @@ const BLANK = /[ \t\u00a0]/;
 /** What may follow a bullet: a blank, a line break, or the end of the text. */
 const AFTER_MARKER = /[ \t\u00a0\n\r]/;
 
-/** Whether only spaces or tabs come between the real start of the line and `i`. */
+/** Whether only blanks (spaces, tabs or non-breaking spaces) come between the real start of the line and `i`. */
 function atLineStart(source: string, i: number): boolean {
   let j = i - 1;
   while (j >= 0 && BLANK.test(source[j])) j--;
@@ -55,6 +55,7 @@ export function scanProse(
     // Bullets: Kokoro loses word timings after a spoken "•", and they aren't words anyway.
     if (
       bullets &&
+      // `source`, not `text`: `text` stops at the range's end, which must not count as the end of the source.
       (i + 1 >= source.length || AFTER_MARKER.test(source[i + 1])) &&
       (LINE_MARKER.test(text[i]) || INLINE_BULLET.test(text[i]))
     ) {
