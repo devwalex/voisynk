@@ -7,3 +7,6 @@ __pycache__/
 .claude/settings.local.json
 .superpowers/
 .build/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+apps/desktop/dist/
