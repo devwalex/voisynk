@@ -122,7 +122,10 @@ def _release_gpu_memory() -> None:
     if _device == "mps":
         import torch
 
-        torch.mps.empty_cache()
+        try:
+            torch.mps.empty_cache()
+        except Exception:  # housekeeping: never hide the synthesis result or its error
+            log.debug("could not empty the MPS cache", exc_info=True)
 
 
 def _has_letter_or_digit(text: str) -> bool:

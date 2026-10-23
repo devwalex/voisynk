@@ -4,6 +4,7 @@ Usage (from adapters/speech/kokoro):
     uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]
                      [--device auto|cpu|mps|cuda] [--no-warm-up] [--log-level debug|info|warning]
                      [--allow-origin ORIGIN ...] [--exit-with PID]
+                     [--keep-warm MINUTES]
 
 Endpoints (127.0.0.1 only; requests must be addressed to 127.0.0.1 or localhost, and a browser page may call
 them only from an origin given with --allow-origin):
@@ -48,7 +49,7 @@ QUOTE_LENGTH = 40
 
 def quote(text: str) -> str:
     """The start of `text` on one line, in quotes, for the log."""
-    flat = " ".join(text.split())
+    flat = " ".join("".join(c if c.isprintable() else " " for c in text).split())
     return f'"{flat[:QUOTE_LENGTH]}…"' if len(flat) > QUOTE_LENGTH else f'"{flat}"'
 
 
@@ -375,6 +376,7 @@ class EngineServer(ThreadingHTTPServer):
         read_timeout: float = READ_TIMEOUT,
         allowed_origins: frozenset[str] = frozenset(),
     ):
+        self._closed = threading.Event()  # before super().__init__, which closes the server if it can't bind
         super().__init__(address, Handler)
         self.service = service
         self.read_timeout = read_timeout
@@ -384,6 +386,10 @@ class EngineServer(ThreadingHTTPServer):
         self._activity = threading.Lock()
         if idle_exit_seconds:
             threading.Thread(target=self._exit_when_idle, args=(idle_exit_seconds,), daemon=True).start()
+
+    def server_close(self) -> None:
+        self._closed.set()  # ends the keep-warm loop at once
+        super().server_close()
 
     def busy(self) -> "_Busy":
         return _Busy(self)
@@ -402,12 +408,15 @@ class EngineServer(ThreadingHTTPServer):
 
         def loop() -> None:
             last_warm = time.monotonic()
-            while True:
-                time.sleep(min(every / 4, 5.0))
+            while not self._closed.wait(min(every / 4, 5.0)):
                 with self._activity:
                     quiet = self._active == 0 and time.monotonic() - max(self._last_activity, last_warm) >= every
                 if quiet:
-                    self.service.warm_up(warm)
+                    with self.service.lock:
+                        try:
+                            warm()
+                        except Exception as err:  # a failed keep-warm only costs speed; one line, not a traceback every time
+                            log.warning("could not keep the voice ready: %s", err)
                     last_warm = time.monotonic()
 
         threading.Thread(target=loop, daemon=True).start()
@@ -527,7 +536,11 @@ def main() -> None:
     if args.keep_warm:
         server.keep_warm(args.keep_warm * 60, lambda: kokoro_engine.keep_warm(voices[0]))
     # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    def stop(*_: object) -> None:
+        signal.signal(signal.SIGTERM, lambda *_: None)  # a second SIGTERM (pkill + uv, or --exit-with) mustn't interrupt shutdown
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
     if args.exit_with:
         exit_with(args.exit_with, lambda: os.kill(os.getpid(), signal.SIGTERM))
     try:
