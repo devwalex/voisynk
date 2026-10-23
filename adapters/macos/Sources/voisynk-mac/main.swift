@@ -48,7 +48,9 @@ func selection() throws -> SelectionResult {
     let name = app?.localizedName ?? ""
     let accessible = app.flatMap { selectedText(pid: $0.processIdentifier) }
     let bounds = accessible?.0.isEmpty == false ? accessible?.1 : nil
-    let copied = copySelection()
+    // Accessibility saw a selection, so a copy is coming: give a slow app longer to answer.
+    let wait = accessible?.0.isEmpty == false ? expectedCopyWait : unexpectedCopyWait
+    let copied = copySelection(waitingUpTo: wait)
     if !copied.isEmpty {
         return SelectionResult(text: copied, bounds: bounds, app: name, method: "copy")
     }
@@ -58,6 +60,7 @@ func selection() throws -> SelectionResult {
 /// The focused element's selected text and its bounds, through the Accessibility interface.
 func selectedText(pid: pid_t) -> (String, Bounds?)? {
     let application = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(application, 1.0)  // a hung app must not block the helper for ~6 s
     var focused: CFTypeRef?
     guard AXUIElementCopyAttributeValue(application, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
           let element = focused, CFGetTypeID(element) == AXUIElementGetTypeID()
@@ -85,12 +88,17 @@ func selectedText(pid: pid_t) -> (String, Bounds?)? {
     return (text, bounds)
 }
 
+/// How long to wait for the app's copy when Accessibility reported a selection (a copy is expected).
+let expectedCopyWait: TimeInterval = 1.5
+/// How long to wait when Accessibility saw no selection (the copy may never come).
+let unexpectedCopyWait: TimeInterval = 0.5
+/// How often to check the clipboard while waiting.
+let copyPollInterval: TimeInterval = 0.02
+
 /// Copy the selection with ⌘C and read it, then put the clipboard back exactly as it was. "" when nothing was copied.
-func copySelection() -> String {
+func copySelection(waitingUpTo wait: TimeInterval) -> String {
     let pasteboard = NSPasteboard.general
-    let saved: [[(NSPasteboard.PasteboardType, Data)]] = (pasteboard.pasteboardItems ?? []).map { item in
-        item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
-    }
+    let saved = snapshot(pasteboard)
     let before = pasteboard.changeCount
 
     let source = CGEventSource(stateID: .combinedSessionState)
@@ -100,21 +108,20 @@ func copySelection() -> String {
         event?.flags = .maskCommand
         event?.post(tap: .cghidEventTap)
     }
-    let deadline = Date().addingTimeInterval(0.5)
+    let deadline = Date().addingTimeInterval(wait)
     while pasteboard.changeCount == before, Date() < deadline {
-        Thread.sleep(forTimeInterval: 0.02)
+        Thread.sleep(forTimeInterval: copyPollInterval)
     }
     guard pasteboard.changeCount != before else { return "" }
-    let text = pasteboard.string(forType: .string) ?? ""
-
-    pasteboard.clearContents()
-    let restored = saved.map { pairs -> NSPasteboardItem in
-        let item = NSPasteboardItem()
-        for (type, data) in pairs { item.setData(data, forType: type) }
-        return item
+    // The app may clear the clipboard before it writes to it, so keep trying until the text is there.
+    var text = pasteboard.string(forType: .string)
+    while text == nil, Date() < deadline {
+        Thread.sleep(forTimeInterval: copyPollInterval)
+        text = pasteboard.string(forType: .string)
     }
-    if !restored.isEmpty { pasteboard.writeObjects(restored) }
-    return text
+
+    restore(saved, to: pasteboard)
+    return text ?? ""
 }
 
 // MARK: - capture-text
@@ -125,5 +132,9 @@ func captureText(in rect: Bounds) async throws -> CaptureResult {
         throw Failure.screenRecording
     }
     let area = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
-    return try recognizeText(in: try await SCScreenshotManager.captureImage(in: area))
+    do {
+        return try recognizeText(in: try await SCScreenshotManager.captureImage(in: area))
+    } catch let error as SCStreamError where error.code == .userDeclined {
+        throw Failure.screenRecording
+    }
 }

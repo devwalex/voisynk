@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import VoisynkMacCore
 
@@ -43,6 +44,13 @@ final class ReadingOrderTests: XCTestCase {
         XCTAssertEqual(readingOrder(boxes).text, "First paragraph.\n\nSecond paragraph.")
     }
 
+    func testKeepsASpacedDashAndStillRejoinsAHyphenatedWord() {
+        let dash = [box("this -", row: 0), box("and that", row: 1)]
+        XCTAssertEqual(readingOrder(dash).text, "this - and that")
+        let word = [box("an exam-", row: 0), box("ple of it", row: 1)]
+        XCTAssertEqual(readingOrder(word).text, "an example of it")
+    }
+
     func testIgnoresEmptyBoxes() {
         XCTAssertEqual(readingOrder([box("  ", row: 0)]).text, "")
         XCTAssertEqual(readingOrder([]).lines, 0)
@@ -72,6 +80,72 @@ final class OutputTests: XCTestCase {
         XCTAssertThrowsError(try parseRect("10,20,0,40"))
         XCTAssertThrowsError(try parseRect("10,20,30"))
         XCTAssertThrowsError(try parseRect("a,b,c,d"))
+        XCTAssertThrowsError(try parseRect("nan,0,10,5"))
+        XCTAssertThrowsError(try parseRect("0,0,inf,5"))
+    }
+}
+
+final class PasteboardTests: XCTestCase {
+    private func privatePasteboard() -> NSPasteboard {
+        NSPasteboard(name: .init("voisynk-test-\(UUID())"))
+    }
+
+    private func contents(_ pasteboard: NSPasteboard) -> [[String]] {
+        (pasteboard.pasteboardItems ?? []).map { item in
+            item.types.map { "\($0.rawValue)=\(item.data(forType: $0).map { $0.base64EncodedString() } ?? "")" }
+        }
+    }
+
+    private func fill(_ pasteboard: NSPasteboard, _ items: [[(String, String)]]) {
+        pasteboard.clearContents()
+        let made = items.map { pairs -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            for (type, value) in pairs { item.setData(Data(value.utf8), forType: .init(type)) }
+            return item
+        }
+        pasteboard.writeObjects(made)
+    }
+
+    func testRestoresSeveralItemsWithSeveralTypesExactly() {
+        let pasteboard = privatePasteboard()
+        defer { pasteboard.releaseGlobally() }
+        fill(pasteboard, [
+            [("public.utf8-plain-text", "one"), ("public.html", "<b>one</b>")],
+            [("public.utf8-plain-text", "two"), ("com.example.custom", "\u{1}\u{2}binary")],
+        ])
+        let before = contents(pasteboard)
+        let saved = snapshot(pasteboard)
+        XCTAssertEqual(saved.count, 2)
+
+        pasteboard.clearContents()
+        pasteboard.setString("copied selection", forType: .string)
+        restore(saved, to: pasteboard)
+
+        XCTAssertEqual(contents(pasteboard), before)
+        XCTAssertEqual(snapshot(pasteboard).map { $0.map { "\($0.0.rawValue)=\($0.1.base64EncodedString())" } }, before)
+    }
+
+    func testKeepsTheConcealedMarkerType() {
+        let pasteboard = privatePasteboard()
+        defer { pasteboard.releaseGlobally() }
+        fill(pasteboard, [[("public.utf8-plain-text", "secret"), ("org.nspasteboard.ConcealedType", "")]])
+        let saved = snapshot(pasteboard)
+        pasteboard.clearContents()
+        restore(saved, to: pasteboard)
+        let types = pasteboard.pasteboardItems?.first?.types.map(\.rawValue) ?? []
+        XCTAssertTrue(types.contains("org.nspasteboard.ConcealedType"))
+        XCTAssertEqual(pasteboard.string(forType: .string), "secret")
+    }
+
+    func testAnEmptyPasteboardStaysEmpty() {
+        let pasteboard = privatePasteboard()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        let saved = snapshot(pasteboard)
+        XCTAssertTrue(saved.isEmpty)
+        pasteboard.setString("something", forType: .string)
+        restore(saved, to: pasteboard)
+        XCTAssertTrue((pasteboard.pasteboardItems ?? []).isEmpty)
     }
 }
 

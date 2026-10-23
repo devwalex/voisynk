@@ -93,7 +93,7 @@ public func json<T: Encodable>(_ value: T) -> String {
 public func parseRect(_ value: String) throws -> Bounds {
     let parts = value.split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) }
     guard parts.count == 4, let x = parts[0], let y = parts[1], let width = parts[2], let height = parts[3],
-          width > 0, height > 0
+          width > 0, height > 0, [x, y, width, height].allSatisfy(\.isFinite)
     else {
         throw Failure("--rect must be x,y,width,height in points, with a width and height above 0.")
     }

@@ -53,7 +53,7 @@ public func readingOrder(_ boxes: [TextBox]) -> (text: String, lines: Int) {
                 text += "\n\n" + lineText
             } else if startsListItem(lineText) {
                 text += "\n" + lineText
-            } else if text.hasSuffix("-"), let first = lineText.first, first.isLowercase {
+            } else if text.hasSuffix("-"), text.dropLast().last?.isLetter == true, let first = lineText.first, first.isLowercase {
                 text.removeLast()  // "exam-" + "ple" → "example"
                 text += lineText
             } else {
