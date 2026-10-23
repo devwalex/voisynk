@@ -1,0 +1,73 @@
+:root {
+  --bg: #ffffff;
+  --bg-soft: #f1f3f5;
+  --border: #dee2e6;
+  --text: #1d1d1f;
+  --text-soft: #6c757d;
+  --problem: #c92a2a;
+  --word: #ffe066;
+  --word-text: #1d1d1f;
+  --sentence: #f1f3f5;
+  --accent: #339af0;
+  color-scheme: light dark;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1d1d1f;
+    --bg-soft: #2c2c2e;
+    --border: #3a3a3c;
+    --text: #f5f5f7;
+    --text-soft: #a1a1a6;
+    --problem: #ff6b6b;
+    --sentence: #2f3640;
+    --accent: #74c0fc;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+button, select, textarea { font: inherit; color: inherit; }
+button { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+select { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+
+/* The reading view */
+.reading-text { font-size: 17px; line-height: 1.6; white-space: pre-wrap; overflow-y: auto; cursor: pointer; }
+::highlight(sentence) { background-color: var(--sentence); }
+::highlight(word) { background-color: var(--word); color: var(--word-text); }
+.reading-status { margin: 8px 0 0; font-size: 13px; color: var(--text-soft); display: flex; gap: 8px; align-items: center; white-space: pre-wrap; animation: fade-in 0.4s ease-out; }
+.reading-status.problem { color: var(--problem); }
+.reading-controls { display: flex; gap: 6px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+/* Play is round, so a turning ring can sit around it while speech is on its way. */
+.reading-controls .play { position: relative; width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.reading-controls .play.waiting::after {
+  content: ""; position: absolute; inset: -4px; border-radius: 50%;
+  border: 2px solid transparent; border-top-color: var(--accent); border-right-color: var(--accent);
+  animation: turn 0.9s linear infinite;
+}
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes fade-in { from { opacity: 0; } }
+
+/* The floating panel */
+body.panel { background: transparent; }
+.panel-box { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 12px; margin: 0; }
+.panel-header { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--text-soft); margin-bottom: 6px; cursor: grab; }
+.panel-header button { border: none; background: none; padding: 0 2px; font-size: 14px; }
+.panel-notice { font-size: 14px; }
+
+/* The reader window */
+.reader-page { padding: 16px 20px; }
+.reader-page textarea { width: 100%; min-height: 110px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+.reader-actions { display: flex; gap: 8px; align-items: center; margin: 8px 0 16px; }
+.reader-page .reading { border-top: 1px solid var(--border); padding-top: 14px; }
+
+/* The picker overlay */
+body.picker { background: transparent; }
+.picker-surface { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.18); cursor: crosshair; }
+.picker-hint { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); background: rgba(0, 0, 0, 0.7); color: #fff; padding: 6px 12px; border-radius: 8px; font-size: 13px; pointer-events: none; }
+.picker-box { position: fixed; border: 2px solid #4dabf7; background: rgba(77, 171, 247, 0.12); pointer-events: none; }
+
+/* Settings */
+.settings-page { padding: 18px 22px; font-size: 14px; }
+.settings-page h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-soft); margin: 18px 0 8px; }
+.settings-row { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; gap: 12px; }
+.settings-problem { color: var(--problem); font-size: 13px; }

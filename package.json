@@ -4,6 +4,7 @@
   "workspaces": [
     "core",
     "interfaces/browser",
+    "apps/desktop",
     "experiments/day3-timing/web"
   ],
   "scripts": {

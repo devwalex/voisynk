@@ -1,0 +1,29 @@
+// Lines the app adds to the engine log (~/Library/Logs/Voisynk/engine.log), so each reading is easy to find among
+// the engine's own lines: a header where a reading starts, and a note when the voice changes.
+
+/** How much of a reading its header quotes. */
+const QUOTE_LENGTH = 70;
+
+function clock(now: Date): string {
+  return [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+/** "from Safari", or "from the clipboard" / "from the screen" for the panel's two non-app sources. */
+function from(source: string): string {
+  if (source === "Clipboard") return "from the clipboard";
+  if (source === "Screen") return "from the screen";
+  return `from ${source}`;
+}
+
+/** The header of a new reading: a blank line, then when, from where, in which voice, how long and how it starts. */
+export function readingHeader(now: Date, source: string, voice: string, text: string): string {
+  const flat = text.split(/\s+/).filter(Boolean).join(" ");
+  const start = flat.length > QUOTE_LENGTH ? `${flat.slice(0, QUOTE_LENGTH)}…` : flat;
+  const length = text.length.toLocaleString("en-US");
+  return `\n── ${clock(now)} · New reading ${from(source)} · ${voice} · ${length} characters ──\n   "${start}"`;
+}
+
+/** The note when the voice changes: the same text is read again, from the same place. */
+export function voiceChange(now: Date, voice: string): string {
+  return `── ${clock(now)} · Same text, now in the voice ${voice} ──`;
+}
