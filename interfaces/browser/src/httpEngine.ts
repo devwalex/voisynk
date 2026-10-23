@@ -7,6 +7,7 @@ import type { Speech, SpeechEngine } from "@voisynk/core";
  * with root-relative /api/audio/... URLs, which are made absolute against an absolute `base`.
  */
 export function createHttpEngine(base = "/api"): SpeechEngine {
+  base = base.replace(/\/+$/, "");
   const unreachable = `Speech engine not reachable at ${base}. Start it with: cd adapters/speech/kokoro && uv run server.py`;
   const unexpected = (path: string) => new Error(`The speech engine at ${base} gave an unexpected answer to ${path}.`);
 
@@ -48,7 +49,7 @@ export function createHttpEngine(base = "/api"): SpeechEngine {
       if (typeof body?.audio !== "string" || !Array.isArray(body.words) || body.text !== request.text) {
         throw unexpected("/speech");
       }
-      const audio = /^https?:\/\//.test(base) ? new URL(body.audio, base).href : body.audio;
+      const audio = /^https?:\/\//i.test(base) ? new URL(body.audio, base).href : body.audio;
       return { timing: { text: body.text, words: body.words as Speech["timing"]["words"] }, audio };
     },
   };
