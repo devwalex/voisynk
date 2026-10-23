@@ -4,7 +4,10 @@ import argparse
 import http.client
 import json
 import logging
+import os
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -274,15 +277,15 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(self.thread.is_alive())
         stalled.close()
 
-    def test_logs_each_speech_request_with_its_timing(self) -> None:
+    def test_logs_each_speech_request_in_plain_words_with_the_start_of_its_text(self) -> None:
         self.start()
         with self.assertLogs("voisynk.server", level="INFO") as logs:
             self.speak({"text": "Hi there.", "voice": "af_heart"})
             self.speak({"text": "Hi there.", "voice": "af_heart"})
             self.speak({"text": "Hi.", "voice": "zz_nobody"})
         lines = "\n".join(logs.output)
-        self.assertRegex(lines, r"speech af_heart · 9 chars · miss · [\d.]+s · 2 words")
-        self.assertRegex(lines, r"speech af_heart · 9 chars · hit · \d+ ms · 2 words")
+        self.assertRegex(lines, r'made 9 characters in [\d.]+s · "Hi there\."')
+        self.assertIn('from the cache · 9 characters · "Hi there."', lines)
         self.assertIn("WARNING:voisynk.server:speech request failed: 400 Unknown voice 'zz_nobody'", lines)
 
     def test_logs_a_failed_synthesis_as_an_error(self) -> None:
@@ -347,6 +350,65 @@ class WarmUpTest(unittest.TestCase):
         with mock.patch.object(kokoro_engine, "synthesize") as synthesize:
             kokoro_engine.warm_up(["af_heart", "am_adam", "bf_emma", "bm_george"])
         self.assertEqual([call.args[1] for call in synthesize.call_args_list], ["af_heart", "bf_emma"])
+
+    def test_keeping_warm_speaks_one_short_word_and_says_so(self) -> None:
+        with mock.patch.object(kokoro_engine, "synthesize") as synthesize, self.assertLogs("voisynk.engine") as logs:
+            kokoro_engine.keep_warm("bf_emma")
+        self.assertEqual(synthesize.call_args.args[:2], ("Ready.", "bf_emma"))
+        self.assertRegex(logs.output[0], r"kept the voice ready \([\d.]+s\)")
+
+
+class LogFormatTest(unittest.TestCase):
+    def line(self, level: int, message: str) -> str:
+        record = logging.LogRecord("voisynk.server", level, __file__, 1, message, None, None)
+        record.created = time.mktime((2026, 10, 23, 11, 5, 2, 0, 0, -1))
+        return server.LogFormat().format(record)
+
+    def test_writes_the_time_and_the_message(self) -> None:
+        self.assertEqual(self.line(logging.INFO, "made 9 characters"), "11:05:02  made 9 characters")
+
+    def test_names_warnings_and_errors(self) -> None:
+        self.assertEqual(self.line(logging.WARNING, "slow"), "11:05:02  WARNING  slow")
+        self.assertEqual(self.line(logging.ERROR, "broke"), "11:05:02  ERROR  broke")
+
+    def test_quotes_the_start_of_a_text_on_one_line(self) -> None:
+        self.assertEqual(server.quote("Short."), '"Short."')
+        self.assertEqual(server.quote("Two\n  lines\there."), '"Two lines here."')
+        self.assertEqual(server.quote("x" * 60), '"' + "x" * 40 + '…"')
+
+
+class KeepWarmTest(unittest.TestCase):
+    """macOS pages an idle engine out, and the first reading after a pause then waits seconds for it to return."""
+
+    start = ServerTest.start
+    stop = ServerTest.stop
+    tearDown = ServerTest.tearDown
+    request = ServerTest.request
+
+    def keep_warm(self, every: float) -> list[float]:
+        warmed: list[float] = []
+        self.server.keep_warm(every, lambda: warmed.append(time.monotonic()))
+        return warmed
+
+    def test_warms_again_after_each_quiet_spell(self) -> None:
+        self.start()  # type: ignore[call-arg]
+        warmed = self.keep_warm(0.15)
+        time.sleep(0.8)
+        self.assertGreaterEqual(len(warmed), 2)
+
+    def test_leaves_the_engine_alone_while_requests_keep_coming(self) -> None:
+        self.start()  # type: ignore[call-arg]
+        warmed = self.keep_warm(0.4)
+        for _ in range(5):
+            time.sleep(0.12)
+            self.request("GET", "/api/voices")
+        self.assertEqual(warmed, [])
+
+    def test_does_not_count_as_activity_for_idle_exit(self) -> None:
+        self.start(idle=0.3)  # type: ignore[call-arg]
+        self.keep_warm(0.1)
+        self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
 
 
 class BrowserAccessTest(unittest.TestCase):
@@ -423,6 +485,22 @@ class BrowserAccessTest(unittest.TestCase):
         self.assertEqual(status, 200)
 
 
+class ExitWithTest(unittest.TestCase):
+    def test_calls_back_once_the_watched_process_has_ended(self) -> None:
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(0.3)"])
+        gone = threading.Event()
+        server.exit_with(process.pid, gone.set, interval=0.05)
+        self.assertFalse(gone.wait(0.1))  # still running
+        process.wait()
+        self.assertTrue(gone.wait(2))
+
+    def test_knows_a_live_process_from_a_gone_one(self) -> None:
+        self.assertTrue(server.alive(os.getpid()))
+        process = subprocess.Popen([sys.executable, "-c", "pass"])
+        process.wait()
+        self.assertFalse(server.alive(process.pid))
+
+
 class DeviceTest(unittest.TestCase):
     def gpus(self, mps: bool, cuda: bool):
         return mock.patch("torch.backends.mps.is_available", return_value=mps), mock.patch(
@@ -445,6 +523,41 @@ class DeviceTest(unittest.TestCase):
 
     def test_picks_an_available_device_on_this_machine(self) -> None:
         self.assertIn(kokoro_engine.pick_device(), kokoro_engine.DEVICES)
+
+
+class GpuMemoryTest(unittest.TestCase):
+    """Each text has its own length, so the Apple GPU's cached buffers are rarely reused: they must go back."""
+
+    def synthesize(self, device: str, pipeline) -> mock.Mock:
+        with mock.patch.object(kokoro_engine, "_device", device), mock.patch.object(
+            kokoro_engine, "_pipeline_for", return_value=pipeline
+        ), mock.patch("torch.mps.empty_cache") as empty_cache, tempfile.TemporaryDirectory() as tmp:
+            try:
+                kokoro_engine.synthesize("Hello.", "af_heart", Path(tmp) / "out.wav")
+            except kokoro_engine.SynthesisError:
+                pass
+        return empty_cache
+
+    @staticmethod
+    def speaking(*_args, **_kwargs):
+        import torch
+
+        token = mock.Mock(text="Hello", start_ts=0.0, end_ts=0.4)
+        yield mock.Mock(audio=torch.zeros(9600), tokens=[token])
+
+    @staticmethod
+    def failing(*_args, **_kwargs):
+        raise RuntimeError("boom")
+        yield
+
+    def test_empties_the_gpu_cache_after_each_synthesis(self) -> None:
+        self.synthesize("mps", self.speaking).assert_called_once()
+
+    def test_empties_it_when_synthesis_fails_too(self) -> None:
+        self.synthesize("mps", self.failing).assert_called_once()
+
+    def test_leaves_other_devices_alone(self) -> None:
+        self.synthesize("cpu", self.speaking).assert_not_called()
 
 
 class QuietPhonemizerTest(unittest.TestCase):
