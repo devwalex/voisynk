@@ -49,11 +49,12 @@ class ServerTest(unittest.TestCase):
         cache_dir: Path | None = None,
         idle: float | None = None,
         read_timeout: float = server.READ_TIMEOUT,
+        allowed_origins: frozenset[str] = frozenset(),
     ):
         self.synth = synth or FakeSynth()
         self.cache_dir = cache_dir or Path(tempfile.mkdtemp(prefix="voisynk-test-cache-"))
         service = server.SpeechService(self.cache_dir, VOICES, self.synth, "test-engine/1")
-        self.server = server.EngineServer(("127.0.0.1", 0), service, idle, read_timeout)
+        self.server = server.EngineServer(("127.0.0.1", 0), service, idle, read_timeout, allowed_origins)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.thread.start()
         self.port = self.server.server_address[1]
@@ -264,7 +265,8 @@ class ServerTest(unittest.TestCase):
     def test_drops_a_stalled_connection_quietly_so_idle_exit_still_happens(self) -> None:
         self.start(idle=0.3, read_timeout=0.3)
         stalled = socket.create_connection(("127.0.0.1", self.port))
-        stalled.sendall(b"POST /api/speech HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+        head = f"POST /api/speech HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nContent-Type: application/json\r\n"
+        stalled.sendall(head.encode() + b"Content-Length: 100\r\n\r\n{")
         stalled.settimeout(3)
         self.assertEqual(stalled.recv(1024), b"")  # closed without an answer, rather than a 500
         self.thread.join(timeout=4)
@@ -344,6 +346,57 @@ class WarmUpTest(unittest.TestCase):
         with mock.patch.object(kokoro_engine, "synthesize") as synthesize:
             kokoro_engine.warm_up(["af_heart", "am_adam", "bf_emma", "bm_george"])
         self.assertEqual([call.args[1] for call in synthesize.call_args_list], ["af_heart", "bf_emma"])
+
+
+class BrowserAccessTest(unittest.TestCase):
+    APP = "tauri://localhost"
+
+    def setUp(self) -> None:
+        ServerTest.start(self, allowed_origins=frozenset({self.APP}))  # type: ignore[arg-type]
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    request = ServerTest.request
+
+    def test_answers_an_allowed_origin_and_says_so(self) -> None:
+        body = json.dumps({"text": "Hi.", "voice": "af_heart"}).encode()
+        status, headers, data = self.request("POST", "/api/speech", body, {"Origin": self.APP})
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Access-Control-Allow-Origin"], self.APP)
+        self.assertEqual(headers["Vary"], "Origin")
+        audio = json.loads(data)["audio"]
+        status, headers, _ = self.request("GET", audio, headers={"Origin": self.APP})
+        self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (200, self.APP))
+
+    def test_answers_the_preflight_from_an_allowed_origin(self) -> None:
+        status, headers, _ = self.request(
+            "OPTIONS", "/api/speech", headers={"Origin": self.APP, "Access-Control-Request-Method": "POST"}
+        )
+        self.assertEqual(status, 204)
+        self.assertEqual(headers["Access-Control-Allow-Origin"], self.APP)
+        self.assertEqual(headers["Access-Control-Allow-Methods"], "GET, POST")
+        self.assertEqual(headers["Access-Control-Allow-Headers"], "Content-Type")
+
+    def test_refuses_any_other_origin(self) -> None:
+        for method in ("OPTIONS", "GET", "POST"):
+            status, headers, _ = self.request(method, "/api/voices", b"{}", {"Origin": "https://evil.example"})
+            self.assertEqual(status, 403, method)
+            self.assertNotIn("Access-Control-Allow-Origin", headers)
+        self.assertEqual(self.synth.calls, [])
+
+    def test_answers_requests_without_an_origin_as_before(self) -> None:
+        status, headers, _ = self.request("GET", "/api/voices")
+        self.assertEqual(status, 200)
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+
+    def test_refuses_a_request_addressed_to_another_host_name(self) -> None:
+        status, _, data = self.request("GET", "/api/voices", headers={"Host": f"evil.example:{self.port}"})
+        self.assertEqual(status, 403)
+        self.assertIn("127.0.0.1 or localhost", json.loads(data)["error"])
+        status, _, _ = self.request("GET", "/api/voices", headers={"Host": f"localhost:{self.port}"})
+        self.assertEqual(status, 200)
 
 
 class DeviceTest(unittest.TestCase):

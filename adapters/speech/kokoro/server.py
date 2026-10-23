@@ -3,8 +3,10 @@
 Usage (from adapters/speech/kokoro):
     uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]
                      [--device auto|cpu|mps|cuda] [--no-warm-up] [--log-level debug|info|warning]
+                     [--allow-origin ORIGIN ...]
 
-Endpoints (127.0.0.1 only):
+Endpoints (127.0.0.1 only; requests must be addressed to 127.0.0.1 or localhost, and a browser page may call
+them only from an origin given with --allow-origin):
     GET  /api/voices              -> ["af_heart", ...]
     POST /api/speech {text, voice} -> {text, voice, sampleRate, audio, words}  (text spoken exactly as sent)
     GET  /api/audio/<key>.wav     -> the cached WAV (supports a single byte Range, so browsers can seek)
@@ -215,7 +217,44 @@ class Handler(BaseHTTPRequestHandler):
         self.timeout = self.server.read_timeout
         super().setup()
 
+    def allowed_origin(self) -> str | None:
+        """The request's Origin when it's one this server allows browsers to call from, else None."""
+        origin = self.headers.get("Origin")
+        return origin if origin in self.server.allowed_origins else None
+
+    def admitted(self) -> bool:
+        """Refuse (403) a request addressed to another host name (DNS rebinding) or from an origin not allowed."""
+        port = self.server.server_address[1]
+        if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            self.send_json(403, {"error": "This engine only answers requests addressed to 127.0.0.1 or localhost."})
+            return False
+        if self.headers.get("Origin") is not None and self.allowed_origin() is None:
+            self.send_json(403, {"error": "This origin may not call the speech engine."})
+            return False
+        return True
+
+    def end_headers(self) -> None:
+        # Every answer to an allowed origin says so, so its page may read it.
+        origin = self.allowed_origin()
+        if origin is not None:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        super().end_headers()
+
+    def do_OPTIONS(self) -> None:
+        # A browser's preflight before a cross-origin POST with a JSON body.
+        if not self.admitted():
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self) -> None:
+        if not self.admitted():
+            return
         with self.server.busy():
             if self.path == "/api/voices":
                 self.send_json(200, self.server.service.voices)
@@ -227,13 +266,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_audio(wav)
 
     def do_POST(self) -> None:
+        if not self.admitted():
+            return
         with self.server.busy():
             if self.path != "/api/speech":
                 self.send_json(404, {"error": f"Not found: {self.path}"})
                 return
             try:
-                # Requiring JSON makes browsers preflight cross-site requests, which this server never allows,
-                # so other web pages can't make it synthesize.
+                # Requiring JSON makes browsers preflight cross-site requests, which this server allows only for
+                # --allow-origin origins, so other web pages can't make it synthesize.
                 content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 if content_type != "application/json":
                     raise RequestError(415, "Send the body as application/json.")
@@ -312,10 +353,12 @@ class EngineServer(ThreadingHTTPServer):
         service: SpeechService,
         idle_exit_seconds: float | None = None,
         read_timeout: float = READ_TIMEOUT,
+        allowed_origins: frozenset[str] = frozenset(),
     ):
         super().__init__(address, Handler)
         self.service = service
         self.read_timeout = read_timeout
+        self.allowed_origins = allowed_origins
         self._active = 0
         self._last_activity = time.monotonic()
         self._activity = threading.Lock()
@@ -375,6 +418,8 @@ def main() -> None:
                         help="where the model runs (default: the Apple GPU or an NVIDIA GPU if there is one, else the CPU)")
     parser.add_argument("--no-warm-up", action="store_true", help="load the model on the first request instead of at start")
     parser.add_argument("--log-level", choices=("debug", "info", "warning"), default="info")
+    parser.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN",
+                        help="let browser pages from this origin call the engine, e.g. tauri://localhost (repeatable)")
     args = parser.parse_args()
     logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
     # Only at debug: torch's and Kokoro's warnings about internals on every start (dropout, weight_norm, …),
@@ -396,7 +441,7 @@ def main() -> None:
     voices = read_voices(HERE / "voices.txt")
     service = SpeechService(cache_dir, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
     idle = args.idle_exit * 60 if args.idle_exit else None
-    server = EngineServer(("127.0.0.1", args.port), service, idle)
+    server = EngineServer(("127.0.0.1", args.port), service, idle, allowed_origins=frozenset(args.allow_origin))
     port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
     log.info("engine on http://127.0.0.1:%d · device %s · cache %s", port, args.device, cache_dir)
     if not args.no_warm_up:
