@@ -63,6 +63,8 @@ struct Inner {
     /// Bumped by every start and stop; the threads of an older process do nothing.
     generation: u64,
     last_lines: VecDeque<String>,
+    /// The app has quit (`shutdown`): no engine starts again.
+    closed: bool,
 }
 
 /// A status change to emit (with `Engine::publish`) once `inner` is unlocked.
@@ -106,6 +108,7 @@ impl Engine {
             restarts: 0,
             generation: 0,
             last_lines: VecDeque::new(),
+            closed: false,
         };
         Self {
             app,
@@ -132,6 +135,8 @@ impl Engine {
     /// Emit "engine-status" for `change`. Call it with `inner` unlocked. Two threads can race between unlocking
     /// and emitting, so a change older than one already emitted is dropped: the windows end on the newest status.
     /// Nothing else is locked under `emitted`, and the app's own listener (the menu-bar label) doesn't wait.
+    /// With Tauri's `tracing` feature on, emitting to a window (eval_script) waits for the main thread, which would
+    /// deadlock a publish under `lifecycle` against quit (shutdown waits for `lifecycle` there); the feature is off.
     fn publish(&self, change: Change) {
         let mut emitted = self.emitted.lock().unwrap();
         if change.version > *emitted {
@@ -148,24 +153,33 @@ impl Engine {
 
     /// `start`, on the device `device()` names once any start or stop under way has finished: of two quick
     /// changes, the last one wins. A start by hand allows one automatic restart again.
+    /// Does nothing once the app has quit (`shutdown`).
     pub fn start_with(&self, device: impl FnOnce() -> String) {
         let _lifecycle = self.lifecycle.lock().unwrap();
+        if self.inner.lock().unwrap().closed {
+            return;
+        }
         self.halt();
         self.inner.lock().unwrap().restarts = 0;
         self.spawn(&device());
     }
 
-    /// Stop the engine (when the app quits).
-    pub fn stop(&self) {
+    /// Stop the engine for good, when the app quits: a start or restart still waiting for `lifecycle` then does
+    /// nothing, so no engine starts after this one has stopped.
+    pub fn shutdown(&self) {
         let _lifecycle = self.lifecycle.lock().unwrap();
+        self.inner.lock().unwrap().closed = true;
         self.halt();
     }
 
-    /// Restart the engine after it exited on its own, unless it was started or stopped since then.
+    /// Restart the engine after it exited on its own, unless it was started or stopped since then, or the app quit.
     fn respawn(&self, device: &str, generation: u64) {
         let _lifecycle = self.lifecycle.lock().unwrap();
-        let current = self.inner.lock().unwrap().generation;
-        if current == generation {
+        let (current, closed) = {
+            let inner = self.inner.lock().unwrap();
+            (inner.generation, inner.closed)
+        };
+        if current == generation && !closed {
             self.spawn(device);
         }
     }
@@ -313,13 +327,15 @@ impl Engine {
 /// number can't belong to anything else yet.
 fn terminate(mut child: Child) {
     let group = format!("-{}", child.id());
-    let _ = Command::new("kill").args(["-TERM", "--", &group]).status();
+    // Quietly: a group that has gone already makes kill print "No such process".
+    let signal = |name: &str| Command::new("kill").args([name, "--", &group]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = signal("-TERM");
     let deadline = Instant::now() + Duration::from_secs(5);
     while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(50));
     }
     if let Ok(None) = child.try_wait() {
-        let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
+        let _ = signal("-KILL");
         let _ = child.kill();
     }
     let _ = child.wait();

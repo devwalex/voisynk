@@ -242,8 +242,17 @@ fn read_selection(app: AppHandle) {
 }
 
 /// Open the picker over the pointer's screen. The reading lasts until picker_done has read the picked box, or the
-/// picker is cancelled or closed.
+/// picker is cancelled or closed. Pressed again while the picker is open, it closes the picker as cancelling does:
+/// so a picker page that never answers (it failed to load, or crashed) can't keep both shortcuts dead.
 fn pick_from_screen(app: &AppHandle) {
+    let open = app.state::<AppState>().picking.lock().unwrap().take();
+    if let Some(reading) = open {
+        if let Some(picker) = window(app, "picker") {
+            let _ = picker.hide();
+        }
+        drop(reading);
+        return;
+    }
     let Some(reading) = begin_reading(app) else { return };
     let Some(picker) = window(app, "picker") else { return };
     *app.state::<AppState>().picking.lock().unwrap() = Some(reading);
@@ -583,7 +592,7 @@ pub fn run() {
         .expect("error while building Voisynk")
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                app.state::<AppState>().engine.stop();
+                app.state::<AppState>().engine.shutdown();
             }
         });
 }
