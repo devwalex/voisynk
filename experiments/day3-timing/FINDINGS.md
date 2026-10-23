@@ -314,6 +314,24 @@ Spec: `docs/superpowers/specs/2026-10-17-fast-first-audio-design.md`.
 - **Clicking a word ahead buffers for a few seconds.** Cause: the engine makes one piece at a time and can't abandon one it has started, so a click waits for the rest of the piece in flight, then the clicked sentence. On the CPU, full-size pieces (about 380 characters) took 3–6 s each. Option: cap pieces at about 250 characters (worst wait about 3 s on the CPU), at the cost of more joins.
 - **Long sentences are split mid-way.** Cause: a sentence longer than the piece's size limit (100 characters at the start of a run, after a click, a voice switch or a heading) is cut at its last comma, else its last space. Examples: "…for the Hacktoberfest Open-Source AI" | "Challenge…" (at a space); "Like most Spring Getting Started guides," | "you can start … steps that are" | "already familiar to you." (one sentence cut twice). Options: keep sentences whole up to 400 characters, cutting inside only longer ones (a long first sentence then delays first audio, about 2.5–3 s on the CPU for 200 characters); or cut at commas only, never at a plain space below 400.
 
+## 7h. Desktop app prototype
+
+Spec: `docs/superpowers/specs/2026-10-18-desktop-app-design.md` (updated with these). Found by using the macOS app from 2026-10-19 to 2026-10-23.
+
+**Fixed in the prototype:**
+- **A memory leak made readings slow after a pause.** The engine reached 14 GB in a day, almost all of it swapped out, so the first request after a pause took 4–16 s. Cause: PyTorch kept each request's Apple GPU buffers for reuse, and every text has its own length, so they were almost never reused (about +45 MB a request). Emptying the MPS cache after each synthesis keeps the engine at about 2 GB.
+- **An idle engine is paged out anyway.** Even at 2 GB, macOS paged the engine out within minutes on a Mac under memory pressure: 3.6 s and 1.3 s for the first request after 12 and 20 idle minutes. A keep-warm (one short word after each 3 idle minutes) brings that to 0.8 s and 0.6 s.
+- **Bullets broke highlighting.** Kokoro dropped word timings for a piece when it was given "•", "◦" or "*" to say, and the engine failed the request. Core now silences line-start bullets and turns inline bullets into a pause; the engine returns audio without timings as `words: []` instead of failing.
+- **"constructor" was read as "function Object() { [native code] }".** Core's lookup tables inherited JavaScript's built-in properties. Present since sub-project 1.
+- **Selected text ran paragraphs together** ("perception.The three steps", read as "perception dot The") in apps whose Accessibility text drops the line breaks. The helper now takes the text from the app's own copy.
+- **OCR kept wrapped lines apart,** which Core reads as separate sentences. Lines of a paragraph are now joined, with list items kept on their own lines.
+
+**Tried and dropped:** a breathing glow on the text while speech was on its way. Most waits are 1–1.5 s, one breath, so it looked like a flash of yellow; on text without sentence ends it covered most of the panel. The ring around play stays. (WebKit doesn't repaint a CSS Custom Highlight for a CSS-animated variable, only for one a script sets.)
+
+**Open, for reading quality (D):**
+- **A new reading waits behind the old one's piece in flight.** The engine finishes the previous reading's current piece first: up to about 4 s on the CPU (already a §7g gap; seen often in the panel).
+- **Text copied from Chrome can start with "￼"** (U+FFFC, where images or icons sit). It should be dropped from the speakable text.
+
 ## 8. Changes to TECHNICAL_DECISION.md
 
 - **§4 (TTS engine decision):** choose **Kokoro** as the first engine. It provides native word timings, so the MVP doesn't need an aligner.
