@@ -2,10 +2,15 @@
 //! It follows the engine's log for its address and readiness, restarts it once if it exits on its own, and
 //! stops it with SIGTERM (then SIGKILL after 5 s) when the app quits or the device changes; if the app dies
 //! without quitting, the engine notices (--exit-with) and exits by itself.
+//!
+//! Locks: `lifecycle` is held for the whole of a start or a stop, so two can't interleave and leave an engine
+//! running that nobody tracks. `inner` is taken after `lifecycle` (never the other way round) and held only for
+//! quick reads and writes: never across an emit, a call into Tauri, a sleep or a wait for the engine. A status
+//! change is stored under `inner` and emitted after it's unlocked (`publish`).
 
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -44,15 +49,36 @@ pub fn is_ready(line: &str) -> bool {
 /// How many of the engine's last log lines a failure shows.
 const LAST_LINES: usize = 12;
 
+/// How big the engine log grows before a new one starts (the old one is kept as engine.log.1).
+const LOG_LIMIT: u64 = 10 * 1024 * 1024;
+
 struct Inner {
     child: Option<Child>,
     status: EngineStatus,
+    /// Bumped by every status change, so an older change is never emitted after a newer one.
+    version: u64,
     url: Option<String>,
-    /// Unexpected exits since the engine was last ready.
+    /// Unexpected exits since the engine was last ready or started by hand.
     restarts: u32,
-    /// Bumped by every start; a watcher of an older process does nothing.
+    /// Bumped by every start and stop; the threads of an older process do nothing.
     generation: u64,
     last_lines: VecDeque<String>,
+}
+
+/// A status change to emit (with `Engine::publish`) once `inner` is unlocked.
+#[must_use]
+struct Change {
+    version: u64,
+    status: EngineStatus,
+}
+
+impl Inner {
+    /// Store `status`; the caller emits the change after unlocking.
+    fn set_status(&mut self, status: EngineStatus) -> Change {
+        self.version += 1;
+        self.status = status.clone();
+        Change { version: self.version, status }
+    }
 }
 
 #[derive(Clone)]
@@ -61,6 +87,10 @@ pub struct Engine {
     repo: PathBuf,
     origin: String,
     inner: Arc<Mutex<Inner>>,
+    /// Held for the whole of a start or a stop.
+    lifecycle: Arc<Mutex<()>>,
+    /// The version of the last status emitted; locked only in `publish`.
+    emitted: Arc<Mutex<u64>>,
     /// ~/Library/Logs/Voisynk/engine.log: the engine's output, and the app's notes on what is being read.
     log: Option<Arc<Mutex<File>>>,
 }
@@ -71,12 +101,21 @@ impl Engine {
         let inner = Inner {
             child: None,
             status: EngineStatus::Stopped,
+            version: 0,
             url: None,
             restarts: 0,
             generation: 0,
             last_lines: VecDeque::new(),
         };
-        Self { app, repo, origin, inner: Arc::new(Mutex::new(inner)), log: open_log() }
+        Self {
+            app,
+            repo,
+            origin,
+            inner: Arc::new(Mutex::new(inner)),
+            lifecycle: Arc::new(Mutex::new(())),
+            emitted: Arc::new(Mutex::new(0)),
+            log: open_log(),
+        }
     }
 
     /// Add `text` to the engine log, between the engine's own lines (e.g. where a new reading starts).
@@ -90,28 +129,101 @@ impl Engine {
         self.inner.lock().unwrap().status.clone()
     }
 
-    fn set_status(&self, inner: &mut Inner, status: EngineStatus) {
-        inner.status = status.clone();
-        let _ = self.app.emit("engine-status", status);
+    /// Emit "engine-status" for `change`. Call it with `inner` unlocked. Two threads can race between unlocking
+    /// and emitting, so a change older than one already emitted is dropped: the windows end on the newest status.
+    /// Nothing else is locked under `emitted`, and the app's own listener (the menu-bar label) doesn't wait.
+    fn publish(&self, change: Change) {
+        let mut emitted = self.emitted.lock().unwrap();
+        if change.version > *emitted {
+            *emitted = change.version;
+            let _ = self.app.emit("engine-status", change.status);
+        }
     }
 
-    /// Stop any running engine, then start one on `device` ("auto", "cpu" or "mps").
+    /// Stop any running engine, then start one on `device` ("auto", "cpu" or "mps"). Stopping can take 5 s, so
+    /// the app calls this off the main thread (except at launch, when nothing runs yet).
     pub fn start(&self, device: &str) {
-        self.stop();
+        self.start_with(|| device.to_string());
+    }
+
+    /// `start`, on the device `device()` names once any start or stop under way has finished: of two quick
+    /// changes, the last one wins. A start by hand allows one automatic restart again.
+    pub fn start_with(&self, device: impl FnOnce() -> String) {
+        let _lifecycle = self.lifecycle.lock().unwrap();
+        self.halt();
+        self.inner.lock().unwrap().restarts = 0;
+        self.spawn(&device());
+    }
+
+    /// Stop the engine (when the app quits).
+    pub fn stop(&self) {
+        let _lifecycle = self.lifecycle.lock().unwrap();
+        self.halt();
+    }
+
+    /// Restart the engine after it exited on its own, unless it was started or stopped since then.
+    fn respawn(&self, device: &str, generation: u64) {
+        let _lifecycle = self.lifecycle.lock().unwrap();
+        let current = self.inner.lock().unwrap().generation;
+        if current == generation {
+            self.spawn(device);
+        }
+    }
+
+    /// Stop the running engine, if any, and report it stopped. Called with `lifecycle` held; `inner` is held only to
+    /// take the engine out, not while it's stopping.
+    fn halt(&self) {
+        let child = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.generation += 1; // the old engine's threads stand down
+            inner.child.take()
+        };
+        if let Some(child) = child {
+            terminate(child);
+        }
+        let change = self.inner.lock().unwrap().set_status(EngineStatus::Stopped);
+        self.publish(change);
+    }
+
+    /// Start an engine on `device`, and the threads that follow it. Called with `lifecycle` held and no engine running.
+    fn spawn(&self, device: &str) {
+        let spawned = match find_uv() {
+            Some(uv) => self.command(&uv, device).spawn().map_err(|err| format!("Could not start the speech engine: {err}")),
+            None => Err("Install uv to run the speech engine: https://docs.astral.sh/uv/".to_string()),
+        };
         let mut inner = self.inner.lock().unwrap();
         inner.generation += 1;
         inner.url = None;
         inner.last_lines.clear();
-        let Some(uv) = find_uv() else {
-            self.set_status(&mut inner, EngineStatus::Failed {
-                error: "Install uv to run the speech engine: https://docs.astral.sh/uv/".into(),
-            });
-            return;
+        let generation = inner.generation;
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(error) => {
+                let change = inner.set_status(EngineStatus::Failed { error });
+                drop(inner);
+                return self.publish(change);
+            }
         };
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        inner.child = Some(child);
+        let change = inner.set_status(EngineStatus::Starting);
+        drop(inner);
+        self.publish(change);
+        if let Some(stdout) = stdout {
+            self.follow(stdout, generation);
+        }
+        if let Some(stderr) = stderr {
+            self.follow(stderr, generation);
+        }
+        self.watch(device.to_string(), generation);
+    }
+
+    /// `uv run server.py …` for `device`, in a process group of its own.
+    fn command(&self, uv: &Path, device: &str) -> Command {
         let app_pid = std::process::id().to_string();
         let mut command = Command::new(uv);
         command
-            // --exit-with: if the app crashes or is killed, the engine (about 1 GB) doesn't stay behind.
+            // --exit-with: if the app crashes or is killed, the engine (about 2 GB) doesn't stay behind.
             // --keep-warm: macOS pages an idle engine out, and the next reading would wait seconds for it.
             .args(["run", "server.py", "--port", "0", "--device", device, "--allow-origin", &self.origin, "--exit-with", &app_pid])
             .args(["--keep-warm", KEEP_WARM_MINUTES])
@@ -119,54 +231,44 @@ impl Engine {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        match command.spawn() {
-            Ok(mut child) => {
-                let stdout = child.stdout.take();
-                let stderr = child.stderr.take();
-                inner.child = Some(child);
-                self.set_status(&mut inner, EngineStatus::Starting);
-                let generation = inner.generation;
-                drop(inner);
-                let log = self.log.clone();
-                if let Some(stdout) = stdout {
-                    self.follow(stdout, log.clone(), generation);
-                }
-                if let Some(stderr) = stderr {
-                    self.follow(stderr, log, generation);
-                }
-                self.watch(device.to_string(), generation);
-            }
-            Err(err) => self.set_status(&mut inner, EngineStatus::Failed { error: format!("Could not start the speech engine: {err}") }),
-        }
+        // Its own process group, so stopping it reaches the Python engine under uv as well (see `terminate`).
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command
     }
 
     /// Read the engine's output line by line: log it, and pick out its address and readiness.
-    fn follow(&self, output: impl std::io::Read + Send + 'static, log: Option<Arc<Mutex<File>>>, generation: u64) {
+    fn follow(&self, output: impl Read + Send + 'static, generation: u64) {
         let engine = self.clone();
         thread::spawn(move || {
             for line in BufReader::new(output).lines().map_while(Result::ok) {
-                if let Some(log) = &log {
-                    let _ = writeln!(log.lock().unwrap(), "{line}");
-                }
-                let mut inner = engine.inner.lock().unwrap();
-                if inner.generation != generation {
-                    continue;
-                }
-                inner.last_lines.push_back(line.clone());
-                if inner.last_lines.len() > LAST_LINES {
-                    inner.last_lines.pop_front();
-                }
-                if let Some(url) = engine_url(&line) {
-                    inner.url = Some(url);
-                }
-                if is_ready(&line) {
-                    if let Some(url) = inner.url.clone() {
-                        inner.restarts = 0;
-                        engine.set_status(&mut inner, EngineStatus::Ready { url });
-                    }
+                engine.note(&line);
+                if let Some(change) = engine.keep_line(&line, generation) {
+                    engine.publish(change);
                 }
             }
         });
+    }
+
+    /// Keep a line of the engine's output for a failure to show; the change to emit when it says the engine is ready.
+    fn keep_line(&self, line: &str, generation: u64) -> Option<Change> {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.generation != generation {
+            return None;
+        }
+        inner.last_lines.push_back(line.to_string());
+        if inner.last_lines.len() > LAST_LINES {
+            inner.last_lines.pop_front();
+        }
+        if let Some(url) = engine_url(line) {
+            inner.url = Some(url);
+        }
+        if !is_ready(line) {
+            return None;
+        }
+        let url = inner.url.clone()?;
+        inner.restarts = 0;
+        Some(inner.set_status(EngineStatus::Ready { url }))
     }
 
     /// Wait for the engine to exit; an exit nobody asked for restarts it once, then counts as a failure.
@@ -186,40 +288,41 @@ impl Engine {
                 continue;
             }
             inner.child = None;
-            if inner.restarts == 0 {
-                inner.restarts += 1;
-                drop(inner);
-                engine.start(&device);
-            } else {
-                let lines: Vec<String> = inner.last_lines.iter().cloned().collect();
-                engine.set_status(&mut inner, EngineStatus::Failed {
-                    error: format!("The speech engine stopped. Its last log lines:\n{}", lines.join("\n")),
-                });
+            match after_exit(inner.restarts) {
+                AfterExit::Restart => {
+                    inner.restarts += 1;
+                    drop(inner);
+                    engine.respawn(&device, generation);
+                }
+                AfterExit::Fail => {
+                    let lines: Vec<String> = inner.last_lines.iter().cloned().collect();
+                    let change = inner.set_status(EngineStatus::Failed {
+                        error: format!("The speech engine stopped. Its last log lines:\n{}", lines.join("\n")),
+                    });
+                    drop(inner);
+                    engine.publish(change);
+                }
             }
             return;
         });
     }
+}
 
-    /// Stop the engine: SIGTERM, then SIGKILL if it hasn't exited within 5 s.
-    pub fn stop(&self) {
-        let mut inner = self.inner.lock().unwrap();
-        inner.generation += 1;
-        if let Some(mut child) = inner.child.take() {
-            let _ = Command::new("kill").args(["-TERM", &child.id().to_string()]).status();
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while Instant::now() < deadline {
-                if let Ok(Some(_)) = child.try_wait() {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-            if let Ok(None) = child.try_wait() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
-        self.set_status(&mut inner, EngineStatus::Stopped);
+/// Stop the engine's process group, uv and the Python engine under it (uv passes SIGTERM on, but not SIGKILL):
+/// SIGTERM, then SIGKILL if uv hasn't exited within 5 s. The group is signalled only while uv is unreaped, so its
+/// number can't belong to anything else yet.
+fn terminate(mut child: Child) {
+    let group = format!("-{}", child.id());
+    let _ = Command::new("kill").args(["-TERM", "--", &group]).status();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
     }
+    if let Ok(None) = child.try_wait() {
+        let _ = Command::new("kill").args(["-KILL", "--", &group]).status();
+        let _ = child.kill();
+    }
+    let _ = child.wait();
 }
 
 /// uv on the PATH, or in the places its installers use (an app started from Finder gets a short PATH).
@@ -230,17 +333,71 @@ fn find_uv() -> Option<PathBuf> {
     places.into_iter().map(|dir| dir.join("uv")).find(|path| path.is_file())
 }
 
-/// ~/Library/Logs/Voisynk/engine.log, appended to (None if it can't be opened: logging is best effort).
+/// ~/Library/Logs/Voisynk/engine.log, appended to (None if it can't be opened: logging is best effort). Over 10 MB,
+/// it becomes engine.log.1 and a new one starts.
 fn open_log() -> Option<Arc<Mutex<File>>> {
     let dir = Path::new(&std::env::var_os("HOME")?).join("Library/Logs/Voisynk");
     fs::create_dir_all(&dir).ok()?;
-    let file = OpenOptions::new().create(true).append(true).open(dir.join("engine.log")).ok()?;
+    let path = dir.join("engine.log");
+    rotate_log(&path, LOG_LIMIT);
+    let file = OpenOptions::new().create(true).append(true).open(path).ok()?;
     Some(Arc::new(Mutex::new(file)))
+}
+
+/// What to do when the engine exits on its own.
+#[derive(Debug, PartialEq)]
+pub enum AfterExit {
+    Restart,
+    Fail,
+}
+
+/// The engine exited on its own after `restarts` such exits since it was last ready or started by hand: the first
+/// restarts it, the next is a failure.
+pub fn after_exit(restarts: u32) -> AfterExit {
+    if restarts == 0 { AfterExit::Restart } else { AfterExit::Fail }
+}
+
+/// Move the log at `path` to `<path>.1` (replacing an older one) when it's over `limit` bytes, so a new one starts.
+fn rotate_log(path: &Path, limit: u64) {
+    if fs::metadata(path).is_ok_and(|meta| meta.len() > limit) {
+        let mut old = path.as_os_str().to_owned();
+        old.push(".1");
+        let _ = fs::rename(path, old);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restarts_once_then_fails() {
+        assert_eq!(after_exit(0), AfterExit::Restart);
+        assert_eq!(after_exit(1), AfterExit::Fail);
+        assert_eq!(after_exit(7), AfterExit::Fail);
+    }
+
+    #[test]
+    fn starts_a_new_log_when_the_old_one_is_too_big() {
+        let dir = std::env::temp_dir().join(format!("voisynk-log-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("engine.log");
+        let old = dir.join("engine.log.1");
+        fs::write(&old, "older").unwrap();
+
+        fs::write(&log, "short").unwrap();
+        rotate_log(&log, 10);
+        assert_eq!(fs::read_to_string(&log).unwrap(), "short");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "older");
+
+        fs::write(&log, "a little too long").unwrap();
+        rotate_log(&log, 10);
+        assert!(!log.exists());
+        assert_eq!(fs::read_to_string(&old).unwrap(), "a little too long");
+
+        rotate_log(&dir.join("missing.log"), 10); // nothing to rotate: no error
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn finds_the_engine_address_in_its_start_up_line() {

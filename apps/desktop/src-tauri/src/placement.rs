@@ -87,6 +87,15 @@ fn clamp(value: f64, low: f64, high: f64) -> f64 {
     value.min(high).max(low)
 }
 
+/// The mouse pointer in points, from Tauri's cursor_position. On macOS tao takes the pointer's global position in
+/// points and multiplies it by the PRIMARY display's scale, whichever display the pointer is on (tao 0.37,
+/// platform_impl/macos/util cursor_position), so it divides by that scale, never by the scale of the display under
+/// the pointer.
+pub fn pointer_in_points(cursor: (f64, f64), primary_scale: f64) -> (f64, f64) {
+    let scale = if primary_scale > 0.0 { primary_scale } else { 1.0 };
+    (cursor.0 / scale, cursor.1 / scale)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +157,27 @@ mod tests {
         assert_eq!(place_panel(PANEL, text(1500.0, -100.0), (0.0, 0.0), second), (1500.0, -52.0));
         assert!(second.contains(1500.0, -100.0));
         assert!(!DISPLAY.contains(1500.0, -100.0));
+    }
+
+    #[test]
+    fn finds_the_pointer_on_a_retina_primary_display() {
+        // tao gives (200, 100) points as (400, 200) on a 2× primary display
+        assert_eq!(pointer_in_points((400.0, 200.0), 2.0), (200.0, 100.0));
+        assert_eq!(pointer_in_points((400.0, 200.0), 1.0), (400.0, 200.0));
+    }
+
+    #[test]
+    fn finds_the_pointer_on_a_second_display_with_another_scale() {
+        // A Retina primary (2×, 1512 points wide) and a 1× display to its right, at x = 1512. The pointer at
+        // (1600, 500) points is on the 1× display, and tao gives it as (3200, 1000): the PRIMARY display's scale.
+        let external = Rect { x: 1512.0, y: 0.0, width: 1920.0, height: 1080.0 };
+        let pointer = pointer_in_points((3200.0, 1000.0), 2.0);
+        assert_eq!(pointer, (1600.0, 500.0));
+        assert!(external.contains(pointer.0, pointer.1));
+    }
+
+    #[test]
+    fn treats_a_missing_scale_as_one() {
+        assert_eq!(pointer_in_points((300.0, 40.0), 0.0), (300.0, 40.0));
     }
 }

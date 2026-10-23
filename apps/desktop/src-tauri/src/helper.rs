@@ -1,7 +1,11 @@
-//! Runs the macOS helper (adapters/macos: voisynk-mac) and reads its one line of JSON.
+//! Runs the macOS helper (adapters/macos: voisynk-mac) and reads its one line of JSON. A run is stopped after 15 s,
+//! so the app's "a reading is under way" flag can't stick.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -52,8 +56,14 @@ pub fn helper_path(repo: &Path) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// Turn the helper's exit code and output into its result.
-pub fn parse<T: for<'de> Deserialize<'de>>(code: Option<i32>, stdout: &str) -> Result<T, HelperError> {
+/// How long the helper may take before it's stopped (reading a selection takes well under a second).
+const TIME_LIMIT: Duration = Duration::from_secs(15);
+
+/// How many of the helper's last stderr lines a failure shows.
+const STDERR_LINES: usize = 5;
+
+/// Turn the helper's exit code (None: stopped by a signal) and output into its result.
+pub fn parse<T: for<'de> Deserialize<'de>>(code: Option<i32>, stdout: &str, stderr: &str) -> Result<T, HelperError> {
     let line = stdout.trim();
     if code == Some(0) {
         return serde_json::from_str(line)
@@ -62,22 +72,70 @@ pub fn parse<T: for<'de> Deserialize<'de>>(code: Option<i32>, stdout: &str) -> R
     match serde_json::from_str::<FailureJson>(line) {
         Ok(FailureJson { error, code: Some(permission) }) => Err(HelperError::Permission { code: permission, error }),
         Ok(FailureJson { error, code: None }) => Err(HelperError::Failed { error }),
-        Err(_) => Err(HelperError::Failed { error: format!("The macOS helper failed: {line}") }),
+        Err(_) => Err(HelperError::Failed { error: failure(code, line, stderr) }),
     }
 }
 
-/// Run `voisynk-mac <args>` and return its result.
+/// What the helper said when it failed without its JSON: its stdout, else the end of its stderr, else how it ended.
+fn failure(code: Option<i32>, stdout: &str, stderr: &str) -> String {
+    if !stdout.is_empty() {
+        return format!("The macOS helper failed: {stdout}");
+    }
+    let lines: Vec<&str> = stderr.lines().map(str::trim_end).filter(|line| !line.is_empty()).collect();
+    if !lines.is_empty() {
+        return format!("The macOS helper failed: {}", lines[lines.len().saturating_sub(STDERR_LINES)..].join("\n"));
+    }
+    match code {
+        Some(code) => format!("The macOS helper failed (exit code {code})"),
+        None => "The macOS helper failed (stopped by a signal)".into(),
+    }
+}
+
+/// Read all of `output` on another thread (so a chatty helper can't fill a pipe and stall).
+fn collect(output: Option<impl Read + Send + 'static>) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut output) = output {
+            let _ = output.read_to_end(&mut bytes);
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
+}
+
+/// Run `voisynk-mac <args>` and return its result; a helper still running after 15 s is killed.
 pub fn run<T: for<'de> Deserialize<'de>>(repo: &Path, args: &[&str]) -> Result<T, HelperError> {
     let Some(path) = helper_path(repo) else {
         return Err(HelperError::Failed {
             error: "The macOS helper isn't built. Run: cd adapters/macos && swift build".into(),
         });
     };
-    let output = Command::new(path)
+    let mut child = Command::new(path)
         .args(args)
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|err| HelperError::Failed { error: format!("Could not run the macOS helper: {err}") })?;
-    parse(output.status.code(), &String::from_utf8_lossy(&output.stdout))
+    let stdout = collect(child.stdout.take());
+    let stderr = collect(child.stderr.take());
+    let deadline = Instant::now() + TIME_LIMIT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(HelperError::Failed {
+                    error: format!("The macOS helper didn't answer within {} s, so it was stopped", TIME_LIMIT.as_secs()),
+                });
+            }
+            Err(err) => return Err(HelperError::Failed { error: format!("Lost track of the macOS helper: {err}") }),
+        }
+    };
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+    parse(status.code(), &stdout, &stderr)
 }
 
 #[cfg(test)]
@@ -89,25 +147,54 @@ mod tests {
         let with: Selection = parse(
             Some(0),
             r#"{"app":"Safari","bounds":{"height":4,"width":3,"x":1,"y":2},"method":"accessibility","text":"Hi"}"#,
+            "",
         )
         .unwrap();
         assert_eq!(with.bounds, Some(Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 }));
-        let without: Selection = parse(Some(0), r#"{"app":"Terminal","bounds":null,"method":"copy","text":""}"#).unwrap();
+        let without: Selection = parse(Some(0), r#"{"app":"Terminal","bounds":null,"method":"copy","text":""}"#, "").unwrap();
         assert_eq!((without.text.as_str(), without.bounds), ("", None));
     }
 
     #[test]
     fn tells_a_missing_permission_from_other_failures() {
-        let missing = parse::<Selection>(Some(2), r#"{"code":"accessibility","error":"Needs Accessibility."}"#);
+        let missing = parse::<Selection>(Some(2), r#"{"code":"accessibility","error":"Needs Accessibility."}"#, "");
         assert_eq!(missing, Err(HelperError::Permission { code: "accessibility".into(), error: "Needs Accessibility.".into() }));
-        let failed = parse::<Selection>(Some(1), r#"{"error":"boom"}"#);
+        let failed = parse::<Selection>(Some(1), r#"{"error":"boom"}"#, "");
         assert_eq!(failed, Err(HelperError::Failed { error: "boom".into() }));
-        assert!(matches!(parse::<Selection>(Some(1), "Segmentation fault"), Err(HelperError::Failed { .. })));
+        assert!(matches!(parse::<Selection>(Some(1), "Segmentation fault", ""), Err(HelperError::Failed { .. })));
+    }
+
+    #[test]
+    fn says_why_the_helper_failed_when_it_printed_nothing() {
+        let crashed = parse::<Selection>(Some(1), "", "warning: one\nFatal error: no window server\n");
+        assert_eq!(
+            crashed,
+            Err(HelperError::Failed { error: "The macOS helper failed: warning: one\nFatal error: no window server".into() })
+        );
+        let silent = parse::<Selection>(Some(3), "", "");
+        assert_eq!(silent, Err(HelperError::Failed { error: "The macOS helper failed (exit code 3)".into() }));
+    }
+
+    #[test]
+    fn reports_a_helper_stopped_by_a_signal() {
+        // code None: killed by a signal (a crash, or the time limit), even if it printed an answer first
+        let killed = parse::<Selection>(None, "", "");
+        assert_eq!(killed, Err(HelperError::Failed { error: "The macOS helper failed (stopped by a signal)".into() }));
+        let answered = parse::<Selection>(None, r#"{"app":"Safari","bounds":null,"method":"copy","text":"Hi"}"#, "");
+        assert!(matches!(answered, Err(HelperError::Failed { .. })));
+    }
+
+    #[test]
+    fn keeps_only_the_end_of_a_long_stderr() {
+        let stderr: String = (1..=20).map(|n| format!("line {n}\n")).collect();
+        let Err(HelperError::Failed { error }) = parse::<Selection>(Some(1), "", &stderr) else { panic!("expected a failure") };
+        assert!(error.ends_with("line 16\nline 17\nline 18\nline 19\nline 20"), "{error}");
+        assert!(!error.contains("line 15"), "{error}");
     }
 
     #[test]
     fn reads_permissions() {
-        let permissions: Permissions = parse(Some(0), r#"{"accessibility":true,"screenRecording":false}"#).unwrap();
+        let permissions: Permissions = parse(Some(0), r#"{"accessibility":true,"screenRecording":false}"#, "").unwrap();
         assert_eq!(permissions, Permissions { accessibility: true, screen_recording: false });
     }
 }

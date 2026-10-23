@@ -7,8 +7,10 @@ mod helper;
 mod placement;
 mod settings;
 
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
@@ -16,7 +18,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Listener, LogicalPosition, LogicalSize, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Listener, LogicalPosition, LogicalSize, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
@@ -31,6 +33,30 @@ struct AppState {
     repo: PathBuf,
     engine: Engine,
     settings: Mutex<Settings>,
+    /// A reading is under way (reading a selection, or picking from the screen and reading it): another press is
+    /// ignored, so two helper runs can't overlap and garble the clipboard they each save and restore.
+    reading: AtomicBool,
+    /// While the picker is open: the reading it belongs to, ended by picker_done or by closing the picker.
+    picking: Mutex<Option<Reading>>,
+    /// The menu-bar items that show the two shortcuts.
+    read_item: MenuItem<Wry>,
+    pick_item: MenuItem<Wry>,
+}
+
+/// A reading under way (AppState.reading); dropping it, however the work ends, lets the next one start.
+struct Reading(AppHandle);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.0.state::<AppState>().reading.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Start a reading, or None if one is under way already (the press is then ignored).
+fn begin_reading(app: &AppHandle) -> Option<Reading> {
+    let state = app.state::<AppState>();
+    state.reading.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).ok()?;
+    Some(Reading(app.clone()))
 }
 
 /// What the panel reads: emitted to it as "read".
@@ -158,19 +184,12 @@ fn display_at(app: &AppHandle, x: f64, y: f64) -> (Rect, Rect) {
         .unwrap_or((fallback, fallback))
 }
 
-/// The mouse pointer in logical points.
+/// The mouse pointer in logical points (cursor_position is scaled by the primary display's scale: see
+/// placement::pointer_in_points).
 fn pointer(app: &AppHandle) -> (f64, f64) {
     let Ok(position) = app.cursor_position() else { return (0.0, 0.0) };
-    let monitors = app.available_monitors().unwrap_or_default();
-    let scale = monitors
-        .iter()
-        .find(|m| {
-            let (p, s) = (m.position(), m.size());
-            position.x >= p.x as f64 && position.x < (p.x + s.width as i32) as f64 && position.y >= p.y as f64 && position.y < (p.y + s.height as i32) as f64
-        })
-        .map(|m| m.scale_factor())
-        .unwrap_or(1.0);
-    (position.x / scale, position.y / scale)
+    let scale = app.primary_monitor().ok().flatten().map(|m| m.scale_factor()).unwrap_or(1.0);
+    placement::pointer_in_points((position.x, position.y), scale)
 }
 
 /// Show the panel next to `anchor` (picked text) or next to the pointer, without taking focus from the app.
@@ -211,7 +230,9 @@ fn report(app: &AppHandle, error: HelperError) {
 // MARK: - the three ways to read
 
 fn read_selection(app: AppHandle) {
+    let Some(reading) = begin_reading(&app) else { return };
     thread::spawn(move || {
+        let _reading = reading;
         let repo = app.state::<AppState>().repo.clone();
         match helper::run::<Selection>(&repo, &["selection"]) {
             Ok(selection) => read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected"),
@@ -220,8 +241,12 @@ fn read_selection(app: AppHandle) {
     });
 }
 
+/// Open the picker over the pointer's screen. The reading lasts until picker_done has read the picked box, or the
+/// picker is cancelled or closed.
 fn pick_from_screen(app: &AppHandle) {
+    let Some(reading) = begin_reading(app) else { return };
     let Some(picker) = window(app, "picker") else { return };
+    *app.state::<AppState>().picking.lock().unwrap() = Some(reading);
     let (px, py) = pointer(app);
     let (display, _) = display_at(app, px, py);
     let _ = picker.set_position(LogicalPosition::new(display.x, display.y));
@@ -254,16 +279,37 @@ fn engine_status(state: State<AppState>) -> EngineStatus {
     state.engine.status()
 }
 
-#[tauri::command]
-fn restart_engine(state: State<AppState>) {
-    let device = state.settings.lock().unwrap().device.clone();
-    state.engine.start(&device);
+/// Restart the engine on a worker thread (stopping the old one can take 5 s), on the device in the settings when it
+/// starts.
+fn restart_engine_in_background(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let state = app.state::<AppState>();
+        state.engine.start_with(|| state.settings.lock().unwrap().device.clone());
+    });
 }
 
-/// A note from a window for the engine log, such as the header of a new reading.
+#[tauri::command]
+fn restart_engine(app: AppHandle) {
+    restart_engine_in_background(&app);
+}
+
+/// The most of a window's note the engine log takes: 4 KB.
+const LOG_NOTE_LIMIT: usize = 4096;
+
+/// At most `limit` bytes of `text`, cut at a character boundary.
+fn truncate(text: &str, limit: usize) -> &str {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// A note from a window for the engine log, such as the header of a new reading (its first 4 KB).
 #[tauri::command]
 fn log_note(state: State<AppState>, text: String) {
-    state.engine.note(&text);
+    state.engine.note(truncate(&text, LOG_NOTE_LIMIT));
 }
 
 #[tauri::command]
@@ -311,8 +357,17 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
     }
     *state.settings.lock().unwrap() = saved.clone();
     save_settings(&app, &saved);
+    if previous.shortcuts != saved.shortcuts {
+        // The menu-bar items show the shortcuts. Posted to the main thread (run there and then if this is it), with
+        // no lock held.
+        let (read_item, pick_item, keys) = (state.read_item.clone(), state.pick_item.clone(), saved.shortcuts.clone());
+        let _ = app.run_on_main_thread(move || {
+            let _ = read_item.set_accelerator(Some(&keys.read_selection));
+            let _ = pick_item.set_accelerator(Some(&keys.pick_from_screen));
+        });
+    }
     if previous.device != saved.device {
-        state.engine.start(&saved.device);
+        restart_engine_in_background(&app);
     }
     let _ = app.emit("settings-changed", saved.clone());
     match problem {
@@ -321,9 +376,11 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
     }
 }
 
-#[tauri::command]
-fn permissions(state: State<AppState>) -> Result<Permissions, HelperError> {
-    helper::run::<Permissions>(&state.repo, &["permissions"])
+/// Which permissions the helper has (async: it runs the helper, off the main thread).
+#[tauri::command(async)]
+fn permissions(app: AppHandle) -> Result<Permissions, HelperError> {
+    let repo = app.state::<AppState>().repo.clone();
+    helper::run::<Permissions>(&repo, &["permissions"])
 }
 
 /// Open System Settings at the pane for `code` ("accessibility" or "screen-recording").
@@ -337,6 +394,9 @@ fn open_permission_settings(code: String) {
 /// The picker's answer: a box in the picker window's points, or None when it was cancelled.
 #[tauri::command]
 fn picker_done(app: AppHandle, rect: Option<Rect>) {
+    // The reading pick_from_screen began (or a new one, should the picker answer twice); it ends with this work.
+    let picked = app.state::<AppState>().picking.lock().unwrap().take();
+    let reading = picked.or_else(|| begin_reading(&app));
     let Some(picker) = window(&app, "picker") else { return };
     let origin = picker
         .outer_position()
@@ -346,8 +406,10 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
         .unwrap_or((0.0, 0.0));
     let _ = picker.hide();
     let Some(rect) = rect else { return };
+    let Some(reading) = reading else { return }; // a reading is under way already
     let area = Rect { x: origin.0 + rect.x, y: origin.1 + rect.y, width: rect.width, height: rect.height };
     thread::spawn(move || {
+        let _reading = reading;
         thread::sleep(Duration::from_millis(150)); // let the overlay leave the screen before capturing it
         let repo = app.state::<AppState>().repo.clone();
         let arg = format!("{},{},{},{}", area.x, area.y, area.width, area.height);
@@ -358,9 +420,32 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
     });
 }
 
+/// The biggest file the reader opens: 5 MB.
+const TEXT_FILE_LIMIT: u64 = 5 * 1024 * 1024;
+
+/// Whether `path` names a file the reader opens: plain text or Markdown (.txt, .md, .markdown, any case).
+fn is_text_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| ["txt", "md", "markdown"].iter().any(|ok| extension.eq_ignore_ascii_case(ok)))
+}
+
+/// A text or Markdown file for the reader (an alias is followed first, so its target must be one too), up to 5 MB.
 #[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
-    std::fs::read_to_string(&path).map_err(|err| format!("Couldn't read {path}: {err}"))
+    let couldnt = |err: std::io::Error| format!("Couldn't read {path}: {err}");
+    let real = std::fs::canonicalize(&path).map_err(couldnt)?;
+    if !is_text_file(&real) {
+        return Err(format!("Voisynk opens .txt, .md and .markdown files, so it can't open {path}"));
+    }
+    let file = std::fs::File::open(&real).map_err(couldnt)?;
+    let size = file.metadata().map_err(couldnt)?.len();
+    if size > TEXT_FILE_LIMIT {
+        return Err(format!("{path} is too big to open: {:.1} MB, and the limit is 5 MB", size as f64 / 1024.0 / 1024.0));
+    }
+    let mut text = String::new();
+    file.take(TEXT_FILE_LIMIT).read_to_string(&mut text).map_err(couldnt)?;
+    Ok(text)
 }
 
 // MARK: - start-up
@@ -386,7 +471,8 @@ fn engine_label(status: &EngineStatus) -> String {
     }
 }
 
-fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<()> {
+/// The menu-bar icon and its menu; returns the two items that show the shortcuts (Read selection, Pick from screen).
+fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(MenuItem<Wry>, MenuItem<Wry>)> {
     let read = MenuItem::with_id(app, "read-selection", "Read selection", true, Some(keys.read_selection.as_str()))?;
     let pick = MenuItem::with_id(app, "pick-from-screen", "Pick from screen", true, Some(keys.pick_from_screen.as_str()))?;
     let clipboard = MenuItem::with_id(app, "read-clipboard", "Read clipboard", true, None::<&str>)?;
@@ -397,7 +483,7 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<()>
     let separator = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(app, &[&read, &pick, &clipboard, &separator()?, &open, &settings, &separator()?, &status, &quit])?;
 
-    let status_item = status.clone();
+    let (status_item, handle) = (status.clone(), app.clone());
     app.listen_any("engine-status", move |event| {
         if let Ok(status) = serde_json::from_str::<serde_json::Value>(event.payload()) {
             let label = match status["state"].as_str() {
@@ -406,7 +492,12 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<()>
                 Some("failed") => engine_label(&EngineStatus::Failed { error: String::new() }),
                 _ => engine_label(&EngineStatus::Starting),
             };
-            let _ = status_item.set_text(label);
+            // This runs inside the emit, on the emitting thread, and set_text off the main thread waits for the
+            // main thread: post the change there instead (it runs there and then if this is the main thread).
+            let item = status_item.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let _ = item.set_text(label);
+            });
         }
     });
 
@@ -424,7 +515,7 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<()>
             _ => {}
         })
         .build(app)?;
-    Ok(())
+    Ok((read, pick))
 }
 
 pub fn run() {
@@ -451,11 +542,19 @@ pub fn run() {
 
             let handle = app.handle().clone();
             let settings = load_settings(&handle);
-            let engine = Engine::new(handle.clone(), repo_dir(), window_origin());
-            app.manage(AppState { repo: repo_dir(), engine: engine.clone(), settings: Mutex::new(settings.clone()) });
-
             create_windows(&handle)?;
-            create_tray(&handle, &settings.shortcuts)?;
+            let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
+            let engine = Engine::new(handle.clone(), repo_dir(), window_origin());
+            app.manage(AppState {
+                repo: repo_dir(),
+                engine: engine.clone(),
+                settings: Mutex::new(settings.clone()),
+                reading: AtomicBool::new(false),
+                picking: Mutex::new(None),
+                read_item,
+                pick_item,
+            });
+
             for key in [&settings.shortcuts.read_selection, &settings.shortcuts.pick_from_screen] {
                 if let Ok(shortcut) = Shortcut::from_str(key) {
                     if let Err(err) = handle.global_shortcut().register(shortcut) {
@@ -471,6 +570,13 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                if window.label() == "picker" {
+                    // A closed picker ends its reading, as cancelling does.
+                    if let Some(state) = window.try_state::<AppState>() {
+                        let reading = state.picking.lock().unwrap().take();
+                        drop(reading);
+                    }
+                }
             }
         })
         .build(tauri::generate_context!())
@@ -480,4 +586,27 @@ pub fn run() {
                 app.state::<AppState>().engine.stop();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_only_text_and_markdown_files() {
+        for path in ["/Users/x/notes.txt", "README.md", "/a/b/Guide.Markdown", "SHOUT.TXT", "x.MD"] {
+            assert!(is_text_file(Path::new(path)), "{path}");
+        }
+        for path in ["/etc/passwd", "/Users/x/.ssh/id_ed25519", "notes.txt.app", "doc.pdf", ".md", "/Users/x/"] {
+            assert!(!is_text_file(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn cuts_long_notes_at_a_character_boundary() {
+        assert_eq!(truncate("short", 4096), "short");
+        assert_eq!(truncate("abcdef", 4), "abcd");
+        assert_eq!(truncate("añb", 2), "a"); // "ñ" is two bytes: not cut in half
+        assert_eq!(truncate(&"x".repeat(5000), LOG_NOTE_LIMIT).len(), 4096);
+    }
 }
