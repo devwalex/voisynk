@@ -1,5 +1,6 @@
 """Tests for server.py with a fake synthesizer: no model, no network. Run: uv run python -m unittest -v"""
 
+import argparse
 import http.client
 import json
 import logging
@@ -378,6 +379,29 @@ class BrowserAccessTest(unittest.TestCase):
         self.assertEqual(headers["Access-Control-Allow-Origin"], self.APP)
         self.assertEqual(headers["Access-Control-Allow-Methods"], "GET, POST")
         self.assertEqual(headers["Access-Control-Allow-Headers"], "Content-Type")
+        self.assertEqual(headers["Access-Control-Max-Age"], "600")
+        self.assertEqual(headers["Vary"], "Origin")
+
+    def test_refuses_synthesis_from_another_origin_or_to_another_port(self) -> None:
+        body = json.dumps({"text": "Hi.", "voice": "af_heart"}).encode()
+        status, _, _ = self.request("POST", "/api/speech", body, {"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+        status, _, _ = self.request("POST", "/api/speech", body, {"Host": f"127.0.0.1:{self.port + 1}"})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.synth.calls, [])
+
+    def test_answers_a_malformed_request_line_with_400(self) -> None:
+        with socket.create_connection(("127.0.0.1", self.port), timeout=3) as sock:
+            sock.sendall(b"a b c d HTTP/1.1\r\n\r\n")
+            self.assertTrue(sock.recv(1024).startswith(b"HTTP/1.0 400"))
+
+    def test_origin_option_accepts_only_bare_lowercase_origins(self) -> None:
+        for good in ("http://localhost:1420", "tauri://localhost"):
+            self.assertEqual(server.origin(good), good)
+        for bad in ("null", "*", "http://localhost:1420/", "http://localhost/app", "HTTP://localhost",
+                    "http://LocalHost:1420", "localhost:1420", "localhost", ""):
+            with self.assertRaises(argparse.ArgumentTypeError, msg=bad):
+                server.origin(bad)
 
     def test_refuses_any_other_origin(self) -> None:
         for method in ("OPTIONS", "GET", "POST"):

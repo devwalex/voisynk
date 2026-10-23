@@ -219,7 +219,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def allowed_origin(self) -> str | None:
         """The request's Origin when it's one this server allows browsers to call from, else None."""
-        origin = self.headers.get("Origin")
+        # No headers yet when send_error answers a malformed request line.
+        origin = self.headers.get("Origin") if hasattr(self, "headers") else None
         return origin if origin in self.server.allowed_origins else None
 
     def admitted(self) -> bool:
@@ -409,6 +410,15 @@ def positive_minutes(value: str) -> float:
     return minutes
 
 
+def origin(value: str) -> str:
+    if not re.fullmatch(r"[a-z][a-z0-9+.-]*://[a-z0-9.-]+(:[0-9]+)?", value):
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not an origin: write scheme://host[:port] in lowercase, with no path or trailing slash, "
+            "e.g. http://localhost:1420 or tauri://localhost"
+        )
+    return value
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Voisynk's local Kokoro speech engine.")
     parser.add_argument("--port", type=int, default=8787)
@@ -418,7 +428,7 @@ def main() -> None:
                         help="where the model runs (default: the Apple GPU or an NVIDIA GPU if there is one, else the CPU)")
     parser.add_argument("--no-warm-up", action="store_true", help="load the model on the first request instead of at start")
     parser.add_argument("--log-level", choices=("debug", "info", "warning"), default="info")
-    parser.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN",
+    parser.add_argument("--allow-origin", type=origin, action="append", default=[], metavar="ORIGIN",
                         help="let browser pages from this origin call the engine, e.g. tauri://localhost (repeatable)")
     args = parser.parse_args()
     logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
