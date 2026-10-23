@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ReadingView } from "../reading/ReadingView";
 import { useReading } from "../reading/useReading";
 import { commands, type HelperError, type ReadPayload } from "../tauri";
@@ -22,14 +22,17 @@ export function Panel() {
     void panel.hide();
   }
 
+  const onRead = useEffectEvent((payload: ReadPayload) => {
+    setNotice(null);
+    setProblem(null);
+    setSource(payload.source);
+    reading.open(payload.text, payload.format, payload.source);
+  });
+
+  // Subscribed once: re-subscribing (each a round trip) on every render could lose an event in the gap.
   useEffect(() => {
     const stops = [
-      listen<ReadPayload>("read", (event) => {
-        setNotice(null);
-        setProblem(null);
-        setSource(event.payload.source);
-        reading.open(event.payload.text, event.payload.format, event.payload.source);
-      }),
+      listen<ReadPayload>("read", (event) => onRead(event.payload)),
       listen<string>("notice", (event) => {
         setProblem(null);
         setNotice(event.payload);
@@ -42,7 +45,7 @@ export function Panel() {
     return () => {
       for (const stop of stops) void stop.then((unlisten) => unlisten());
     };
-  }, [reading.open]);
+  }, []);
 
   // A notice ("Nothing selected") shows for 2 s, then the panel goes away unless something is being read.
   useEffect(() => {
@@ -74,7 +77,7 @@ export function Panel() {
     <div className="panel-box" ref={box}>
       <div className="panel-header" data-tauri-drag-region>
         <span data-tauri-drag-region>{source ? `From ${source}` : "Voisynk"}</span>
-        <button type="button" title="Close (Esc)" onClick={close}>
+        <button type="button" title="Close (Esc)" aria-label="Close" onClick={close}>
           ✕
         </button>
       </div>

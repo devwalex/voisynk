@@ -1,5 +1,5 @@
 // Lines the app adds to the engine log (~/Library/Logs/Voisynk/engine.log), so each reading is easy to find among
-// the engine's own lines: a header where a reading starts, and a note when the voice changes.
+// the engine's own lines: a header where a reading starts, and a note when the voice changes or the engine restarts.
 
 /** How much of a reading its header quotes. */
 const QUOTE_LENGTH = 70;
@@ -26,4 +26,9 @@ export function readingHeader(now: Date, source: string, voice: string, text: st
 /** The note when the voice changes: the same text is read again, from the same place. */
 export function voiceChange(now: Date, voice: string): string {
   return `── ${clock(now)} · Same text, now in the voice ${voice} ──`;
+}
+
+/** The note when the engine restarted under a reading: the same text is made again, read from the same place. */
+export function engineRestarted(now: Date): string {
+  return `── ${clock(now)} · The speech engine restarted; same text, same place ──`;
 }

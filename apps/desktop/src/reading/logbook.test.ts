@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readingHeader, voiceChange } from "./logbook";
+import { engineRestarted, readingHeader, voiceChange } from "./logbook";
 
 const at = new Date(2026, 9, 23, 11, 5, 2);
 
@@ -22,5 +22,11 @@ describe("readingHeader", () => {
 describe("voiceChange", () => {
   it("says the same text goes on in another voice", () => {
     expect(voiceChange(at, "Bella")).toBe("── 11:05:02 · Same text, now in the voice Bella ──");
+  });
+});
+
+describe("engineRestarted", () => {
+  it("says the same text goes on from the same place after the engine restarted", () => {
+    expect(engineRestarted(at)).toBe("── 11:05:02 · The speech engine restarted; same text, same place ──");
   });
 });

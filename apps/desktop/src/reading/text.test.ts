@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clickedOffset, wordAround } from "./text";
+import { caretAt, clickedOffset, wordAround } from "./text";
 
 describe("wordAround", () => {
   it("finds the word around an offset", () => {
@@ -22,5 +22,30 @@ describe("clickedOffset", () => {
   it("keeps an offset inside a word, and at the very start", () => {
     expect(clickedOffset("Hello world", 7)).toBe(7);
     expect(clickedOffset(" Hello", 0)).toBe(0);
+  });
+});
+
+describe("caretAt", () => {
+  const node = {} as Node;
+
+  it("uses caretPositionFromPoint where there is one", () => {
+    const page = {
+      caretPositionFromPoint: (x: number, y: number) => (x === 3 && y === 4 ? { offsetNode: node, offset: 7 } : null),
+      caretRangeFromPoint: () => {
+        throw new Error("not this one");
+      },
+    };
+    expect(caretAt(page, 3, 4)).toEqual({ node, offset: 7 });
+  });
+
+  it("falls back to caretRangeFromPoint without it", () => {
+    const page = { caretRangeFromPoint: (x: number, y: number) => (x === 3 && y === 4 ? { startContainer: node, startOffset: 7 } : null) };
+    expect(caretAt(page, 3, 4)).toEqual({ node, offset: 7 });
+  });
+
+  it("finds nothing off the text, or with neither", () => {
+    expect(caretAt({ caretPositionFromPoint: () => null }, 3, 4)).toBeNull();
+    expect(caretAt({ caretRangeFromPoint: () => null }, 3, 4)).toBeNull();
+    expect(caretAt({}, 3, 4)).toBeNull();
   });
 });

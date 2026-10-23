@@ -7,11 +7,15 @@ import {
   type Reader,
   type ReaderState,
   type SourceFormat,
+  type SpeechDocument,
   type SpeechEngine,
 } from "@voisynk/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { commands, message, type EngineStatus, type Settings } from "../tauri";
-import { readingHeader, voiceChange } from "./logbook";
+import { engineRestarted, readingHeader, voiceChange } from "./logbook";
+
+/** What the app says when the engine doesn't answer (instead of the experiment's "start it by hand" advice). */
+const UNREACHABLE = "The speech engine isn't answering. Restart it below or from the menu bar.";
 
 /** Text to read, how to read it, and where it came from (an app's name, "Clipboard", "Screen", …). */
 interface Choice {
@@ -19,6 +23,15 @@ interface Choice {
   format: SourceFormat;
   source: string;
 }
+
+/** What the Reader holds: the text, and the engine client that made its speech (each engine run has its own). */
+interface Opened {
+  choice: Choice;
+  client: SpeechEngine;
+}
+
+/** Why a text is spoken: newly opened, again in another voice, or again because the engine restarted. */
+type Why = "new" | "voice" | "restart";
 
 export interface Reading {
   reader: Reader;
@@ -38,7 +51,7 @@ export interface Reading {
 
 /**
  * One window's reading: a Reader over the local speech engine, following the engine's status and the user's
- * settings. Starting to read here pauses every other window (one reading at a time).
+ * settings. Starting to play here pauses every other window (one reading at a time).
  */
 export function useReading(): Reading {
   const reader = useMemo(() => createReader(createHtmlAudio(new Audio())), []);
@@ -48,31 +61,63 @@ export function useReading(): Reading {
   const [voices, setVoices] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<string | null>(null);
-  /** What the Reader holds (a voice change speaks it again), and what waits for the engine. */
-  const opened = useRef<Choice | null>(null);
+  /** What the Reader holds (a voice change or an engine restart speaks it again), and what waits for the engine. */
+  const opened = useRef<Opened | null>(null);
   const waiting = useRef<Choice | null>(null);
+  /** Another window started reading since the last open here: autoplay mustn't then play over it. */
+  const startedElsewhere = useRef(false);
+  /** A new reading's first load hasn't landed yet: when it does, autoplay decides whether to play. */
+  const firstLoad = useRef(false);
   const label = getCurrentWindow().label;
   const autoplay = useRef(true);
   autoplay.current = settings?.autoplay ?? true;
 
+  // A client per engine run: the engine picks a new port each time it starts, so a restart means a new URL.
+  const url = engine.state === "ready" ? engine.url : null;
   const client: SpeechEngine | null = useMemo(
-    () => (engine.state === "ready" ? createHttpEngine(`${engine.url}/api`) : null),
-    [engine],
+    () => (url ? createHttpEngine(`${url}/api`, { unreachable: UNREACHABLE }) : null),
+    [url],
   );
 
-  useEffect(() => reader.subscribe(setState), [reader]);
+  // Announce the reading when it starts to play (not when it loads), so the other windows pause.
+  useEffect(() => {
+    let active = false;
+    return reader.subscribe((next) => {
+      setState(next);
+      const now = next.status === "playing" || next.status === "buffering";
+      if (now && !active) void emit("reading-started", label);
+      active = now;
+    });
+  }, [reader, label]);
 
   useEffect(() => {
     let live = true;
-    void commands.engineStatus().then((status) => live && setEngine(status));
-    void commands.getSettings().then((saved) => live && setSettings(saved));
+    // An event heard is at least as new as the first fetch's answer, which then mustn't overwrite it.
+    const heard = { engine: false, settings: false };
     const stops = [
-      listen<EngineStatus>("engine-status", (event) => setEngine(event.payload)),
-      listen<Settings>("settings-changed", (event) => setSettings(event.payload)),
+      listen<EngineStatus>("engine-status", (event) => {
+        heard.engine = true;
+        setEngine(event.payload);
+      }),
+      listen<Settings>("settings-changed", (event) => {
+        heard.settings = true;
+        setSettings(event.payload);
+      }),
       listen<string>("reading-started", (event) => {
-        if (event.payload !== label) reader.pause();
+        if (event.payload === label) return;
+        startedElsewhere.current = true;
+        reader.pause();
       }),
     ];
+    const failed = (err: unknown) => live && setError(message(err));
+    // Listen first, then ask: a change in between is then heard rather than lost.
+    const listening = Promise.all(stops);
+    void listening
+      .then(() => commands.engineStatus())
+      .then((status) => live && !heard.engine && setEngine(status), failed);
+    void listening
+      .then(() => commands.getSettings())
+      .then((saved) => live && !heard.settings && setSettings(saved), failed);
     return () => {
       live = false;
       for (const stop of stops) void stop.then((unlisten) => unlisten());
@@ -83,45 +128,81 @@ export function useReading(): Reading {
     if (settings) reader.setSpeed(settings.speed);
   }, [reader, settings?.speed]);
 
+  /**
+   * After a new reading's first load lands (or a replace that took it over), play `speech`: unless autoplay is
+   * off, something newer took over, the user already pressed play, or another window started reading meanwhile.
+   */
+  const autoplayOnce = useCallback(
+    (speech: SpeechDocument) => {
+      const now = reader.getState();
+      if (!firstLoad.current || now.document !== speech || now.status === "loading") return; // not this one, or not yet
+      firstLoad.current = false;
+      if (autoplay.current && !startedElsewhere.current && now.status === "stopped") reader.play();
+    },
+    [reader],
+  );
+
   const speak = useCallback(
-    (choice: Choice, voice: string, keepPlace: boolean) => {
+    (choice: Choice, voice: string, why: Why) => {
       if (!client) return;
       setError(null);
       setPending(null);
-      let speech;
+      let speech: SpeechDocument;
       try {
         speech = createSpeechDocument(client, choice.text, { voice, format: choice.format });
       } catch (err) {
         setError(message(err)); // "Nothing to read."
         return;
       }
-      opened.current = choice;
+      opened.current = { choice, client };
       // Mark the engine log, so this reading's lines are easy to find.
-      const note = keepPlace ? voiceChange(new Date(), voiceLabel(voice)) : readingHeader(new Date(), choice.source, voiceLabel(voice), choice.text);
+      const now = new Date();
+      const note =
+        why === "new"
+          ? readingHeader(now, choice.source, voiceLabel(voice), choice.text)
+          : why === "voice"
+            ? voiceChange(now, voiceLabel(voice))
+            : engineRestarted(now);
       void commands.logNote(note).catch(() => {});
-      if (keepPlace) {
-        void reader.replace(speech);
+      if (why === "new") {
+        firstLoad.current = true;
+        void reader.load(speech).then(() => autoplayOnce(speech));
       } else {
-        void reader.load(speech).then(() => {
-          // Autoplay, unless something newer took over or the user already pressed play.
-          const now = reader.getState();
-          if (autoplay.current && now.document === speech && now.status === "stopped") reader.play();
-        });
+        // Same place, same play/pause. A replace during the first load becomes that load: autoplay as it would have.
+        void reader.replace(speech).then(() => autoplayOnce(speech));
       }
-      void emit("reading-started", label);
     },
-    [client, reader, label],
+    [client, reader, autoplayOnce],
   );
 
   useEffect(() => {
     if (!client) return;
-    void client.voices().then(setVoices, (err) => setError(message(err)));
-    const pending = waiting.current;
-    if (pending && settings) {
+    let live = true;
+    void client.voices().then(
+      (list) => live && setVoices(list),
+      (err) => live && setError(message(err)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client]);
+
+  // Once there are both a client and settings: read what waited for the engine, or, after a restart, make the
+  // current reading again on the new engine (the old one's audio URLs point at a port nothing answers on).
+  const catchUp = useEffectEvent(() => {
+    if (!client || !settings) return;
+    const choice = waiting.current;
+    if (choice) {
       waiting.current = null;
-      speak(pending, settings.voice, false);
+      speak(choice, settings.voice, "new");
+    } else if (opened.current && opened.current.client !== client) {
+      speak(opened.current.choice, settings.voice, "restart");
     }
-  }, [client, settings, speak]);
+  });
+  const hasSettings = settings !== null;
+  useEffect(() => {
+    if (client && hasSettings) catchUp();
+  }, [client, hasSettings]);
 
   const save = useCallback(
     (changes: Partial<Settings>) => {
@@ -140,7 +221,8 @@ export function useReading(): Reading {
     pending,
     open(text, format, source) {
       const choice = { text, format, source };
-      if (client && settings) speak(choice, settings.voice, false);
+      startedElsewhere.current = false;
+      if (client && settings) speak(choice, settings.voice, "new");
       else {
         // Shown at once, with the ring on play; read as soon as the engine is ready.
         reader.unload();
@@ -152,7 +234,7 @@ export function useReading(): Reading {
     },
     setVoice(voice) {
       save({ voice });
-      if (opened.current) speak(opened.current, voice, true);
+      if (opened.current) speak(opened.current.choice, voice, "voice");
     },
     setSpeed(speed) {
       reader.setSpeed(speed);

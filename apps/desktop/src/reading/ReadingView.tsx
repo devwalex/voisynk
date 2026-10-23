@@ -2,7 +2,8 @@ import { voiceLabel } from "@voisynk/browser";
 import { spokenOffsetOf, type Range as TextRange } from "@voisynk/core";
 import { useEffect, useRef, useState } from "react";
 import { commands } from "../tauri";
-import { clickedOffset, wordAround } from "./text";
+import { statusLine } from "./statusLine";
+import { caretAt, clickedOffset, wordAround } from "./text";
 import type { Reading } from "./useReading";
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
@@ -27,17 +28,6 @@ function mark(highlight: Highlight, box: HTMLElement | null, range: TextRange | 
   dom.setEnd(node, range.end);
   highlight.add(dom);
   return dom.getBoundingClientRect();
-}
-
-/** The status line: problems (the engine first, then the text, then the Reader), else a word on a slow wait. */
-function statusLine(reading: Reading, slow: boolean): string | null {
-  const { engine, state, error } = reading;
-  if (engine.state === "stopped") return "The speech engine is stopped.";
-  if (engine.state === "failed") return engine.error;
-  if (error) return error;
-  if (state.error) return state.error;
-  if (slow) return engine.state === "starting" ? "Getting the voice ready…" : "Almost ready…";
-  return null;
 }
 
 /** Whether `waiting` has held for `ms` without a break. */
@@ -107,8 +97,8 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
     if (window.getSelection()?.isCollapsed === false) return; // finishing a text selection, not a click
     const document_ = reader.getState().document;
     if (!document_ || reader.getState().status === "loading") return;
-    const caret = document.caretPositionFromPoint(event.clientX, event.clientY);
-    if (!caret || caret.offsetNode !== textBox.current?.firstChild) return;
+    const caret = caretAt(document, event.clientX, event.clientY);
+    if (!caret || caret.node !== textBox.current?.firstChild) return;
     const at = clickedOffset(document_.speakable.source, caret.offset);
     const word = wordAround(document_.speakable.source, at);
     setClicked(word);
@@ -127,27 +117,37 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
       <div className="reading-text" ref={textBox} style={{ maxHeight: maxTextHeight }} onClick={onTextClick}>
         {source}
       </div>
-      {status && (
-        <p className={`reading-status${problem ? " problem" : ""}`}>
-          {status}
-          {engineDown && (
-            <button type="button" onClick={() => void commands.restartEngine()}>
-              Restart engine
-            </button>
-          )}
-        </p>
-      )}
+      {/* Always there (empty when all is well), so a screen reader announces what appears in it. */}
+      <div role="status">
+        {status && (
+          <p className={`reading-status${problem ? " problem" : ""}`}>
+            {status}
+            {engineDown && (
+              <button type="button" onClick={() => void commands.restartEngine()}>
+                Restart engine
+              </button>
+            )}
+          </p>
+        )}
+      </div>
       <div className="reading-controls">
-        <button type="button" title="Previous sentence (←)" onClick={() => reader.previousSentence()}>
+        <button type="button" title="Previous sentence (←)" aria-label="Previous sentence" onClick={() => reader.previousSentence()}>
           ⏮
         </button>
-        <button type="button" title="Play / pause (Space)" className={`play${waiting ? " waiting" : ""}`} onClick={togglePlay}>
+        <button
+          type="button"
+          title="Play / pause (Space)"
+          aria-label={playing ? "Pause" : "Play"}
+          aria-busy={waiting}
+          className={`play${waiting ? " waiting" : ""}`}
+          onClick={togglePlay}
+        >
           {playing ? "⏸" : "▶"}
         </button>
-        <button type="button" title="Next sentence (→)" onClick={() => reader.nextSentence()}>
+        <button type="button" title="Next sentence (→)" aria-label="Next sentence" onClick={() => reader.nextSentence()}>
           ⏭
         </button>
-        <button type="button" title="Stop" onClick={() => reader.stop()}>
+        <button type="button" title="Stop" aria-label="Stop" onClick={() => reader.stop()}>
           ⏹
         </button>
         <select aria-label="Speed" value={state.speed} onChange={(e) => reading.setSpeed(Number(e.target.value))}>

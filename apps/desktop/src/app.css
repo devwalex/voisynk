@@ -46,6 +46,10 @@ select { background: var(--bg-soft); border: 1px solid var(--border); border-rad
 }
 @keyframes turn { to { transform: rotate(360deg); } }
 @keyframes fade-in { from { opacity: 0; } }
+/* With reduced motion the ring stands still: a whole, fainter ring. */
+@media (prefers-reduced-motion: reduce) {
+  .reading-controls .play.waiting::after { animation: none; border-color: var(--accent); opacity: 0.6; }
+}
 
 /* The floating panel */
 body.panel { background: transparent; }

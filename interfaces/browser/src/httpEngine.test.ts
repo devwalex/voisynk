@@ -78,6 +78,20 @@ describe("createHttpEngine", () => {
     );
   });
 
+  it("says the engine isn't reachable in the caller's words, when given", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const unreachable = "The speech engine isn't answering.";
+    await expect(createHttpEngine("http://127.0.0.1:9000/api", { unreachable }).voices()).rejects.toThrow(
+      new Error(unreachable),
+    );
+    vi.stubGlobal("fetch", async () => new Response("<html>", { status: 502 }));
+    await expect(createHttpEngine("/api", { unreachable }).synthesize({ text: "Hi.", voice: "af_heart" })).rejects.toThrow(
+      new Error(unreachable),
+    );
+  });
+
   it("rejects an answer of the wrong shape", async () => {
     answer({ ...SPEECH, text: "Something else." });
     await expect(createHttpEngine("/api").synthesize({ text: "Hi.", voice: "af_heart" })).rejects.toThrow(

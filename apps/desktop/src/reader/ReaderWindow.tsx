@@ -14,9 +14,9 @@ export function ReaderWindow() {
 
   async function openFile() {
     setProblem(null);
-    const path = await open({ multiple: false, filters: [{ name: "Text", extensions: ["txt", "md", "markdown"] }] });
-    if (typeof path !== "string") return;
     try {
+      const path = await open({ multiple: false, filters: [{ name: "Text", extensions: ["txt", "md", "markdown"] }] });
+      if (typeof path !== "string") return;
       const contents = await commands.readTextFile(path);
       const fileFormat: SourceFormat = /\.(md|markdown)$/i.test(path) ? "markdown" : "text";
       setText(contents);
