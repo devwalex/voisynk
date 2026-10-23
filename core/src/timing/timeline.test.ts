@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { mapWords } from "./align";
-import { sentenceStarts } from "../text/sentences";
+import { sentenceBoundaries, sentenceStartsAt } from "../text/sentences";
 import { identitySpeakable, toSpeakable } from "../text/speakable/build";
 import { toSourceWords } from "../text/speakable/map";
 import type { SpeakableText } from "../text/speakable/types";
@@ -122,7 +122,7 @@ describe("buildTimeline on the sample inputs", () => {
     expect(timeline.words.length).toBeGreaterThan(0);
     expect(timeline.words.map((w) => w.spoken)).toEqual(spoken.map(range));
     expect(timeline.words.map((w) => w.source)).toEqual(placed.map(range));
-    expect(timeline.sentenceStarts).toEqual(sentenceStarts(st.speakable, spoken));
+    expect(timeline.sentenceStarts).toEqual(sentenceStartsAt(sentenceBoundaries(st.speakable), spoken));
   });
 });
 

@@ -43,18 +43,10 @@ export function sentenceBoundaries(text: string): number[] {
 }
 
 /**
- * Index of the first timed word of each sentence, ascending.
- * `words` are positioned in the speakable text (as `mapWords` returns them); unmapped words are
- * never chosen as a sentence's first word.
- */
-export function sentenceStarts(speakable: string, words: readonly MappedWord[]): number[] {
-  return sentenceStartsAt(sentenceBoundaries(speakable), words);
-}
-
-/**
- * Like `sentenceStarts`, with the boundaries already found (by `sentenceBoundaries`). Only the
- * boundaries matter that fall among the words, so a piece of a longer text can pass just its own.
- * The first word always starts a sentence.
+ * Index of the first timed word of each sentence, ascending, given the text's sentence boundaries (from
+ * `sentenceBoundaries`). `words` are positioned in the speakable text (as `mapWords` returns them);
+ * unmapped words are never chosen as a sentence's first word. Only the boundaries matter that fall among
+ * the words, so a piece of a longer text can pass just its own. The first word always starts a sentence.
  */
 export function sentenceStartsAt(boundaries: readonly number[], words: readonly MappedWord[]): number[] {
   const starts: number[] = [];
