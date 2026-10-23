@@ -3,7 +3,6 @@ import type { AudioEvent, AudioPort } from "@voisynk/core";
 /**
  * An AudioPort around an <audio> element. Ticks come from requestAnimationFrame while playing, so they
  * pause in hidden tabs; that only delays the highlight, which catches up on the next frame.
- * Moves to interfaces/browser/ with the desktop app.
  */
 export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
   // load() waits for metadata, which preload="none" would never fetch.

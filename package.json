@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": [
     "core",
+    "interfaces/browser",
     "experiments/day3-timing/web"
   ],
   "scripts": {
