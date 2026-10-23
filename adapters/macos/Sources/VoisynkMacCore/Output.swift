@@ -1,0 +1,101 @@
+import Foundation
+
+/// A rectangle in global screen points, top-left origin (the same space as Accessibility and Tauri).
+public struct Bounds: Codable, Equatable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+/// What `selection` prints.
+public struct SelectionResult: Codable, Equatable {
+    public var text: String
+    public var bounds: Bounds?
+    public var app: String
+    /// "copy" (the app's own ⌘C copy, the usual way) or "accessibility" (when copying gave nothing).
+    public var method: String
+
+    public init(text: String, bounds: Bounds?, app: String, method: String) {
+        self.text = text
+        self.bounds = bounds
+        self.app = app
+        self.method = method
+    }
+
+    // Always write "bounds", as null when there's none.
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(text, forKey: .text)
+        try container.encode(bounds, forKey: .bounds)
+        try container.encode(app, forKey: .app)
+        try container.encode(method, forKey: .method)
+    }
+}
+
+/// What `capture-text` prints.
+public struct CaptureResult: Codable, Equatable {
+    public var text: String
+    public var lines: Int
+
+    public init(text: String, lines: Int) {
+        self.text = text
+        self.lines = lines
+    }
+}
+
+/// What `permissions` prints.
+public struct PermissionsResult: Codable, Equatable {
+    public var accessibility: Bool
+    public var screenRecording: Bool
+
+    public init(accessibility: Bool, screenRecording: Bool) {
+        self.accessibility = accessibility
+        self.screenRecording = screenRecording
+    }
+}
+
+/// A failure: exit code 2 with `code` set when a permission is missing, else exit code 1.
+public struct Failure: Error, Codable, Equatable {
+    public var error: String
+    /// "accessibility" or "screen-recording" when that permission is missing.
+    public var code: String?
+
+    public init(_ error: String, code: String? = nil) {
+        self.error = error
+        self.code = code
+    }
+
+    public var exitCode: Int32 { code == nil ? 1 : 2 }
+
+    public static let accessibility = Failure(
+        "Voisynk needs Accessibility permission to read selected text.", code: "accessibility")
+    public static let screenRecording = Failure(
+        "Voisynk needs Screen Recording permission to read text from the screen.", code: "screen-recording")
+}
+
+/// One line of JSON, keys sorted.
+public func json<T: Encodable>(_ value: T) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    let data = (try? encoder.encode(value)) ?? Data(#"{"error":"Could not encode the result."}"#.utf8)
+    return String(decoding: data, as: UTF8.self)
+}
+
+/// Parse `--rect x,y,width,height` (points, top-left origin); width and height must be above 0.
+public func parseRect(_ value: String) throws -> Bounds {
+    let parts = value.split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) }
+    guard parts.count == 4, let x = parts[0], let y = parts[1], let width = parts[2], let height = parts[3],
+          width > 0, height > 0
+    else {
+        throw Failure("--rect must be x,y,width,height in points, with a width and height above 0.")
+    }
+    return Bounds(x: x, y: y, width: width, height: height)
+}

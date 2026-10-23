@@ -6,3 +6,4 @@ __pycache__/
 .worktrees/
 .claude/settings.local.json
 .superpowers/
+.build/

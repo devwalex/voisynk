@@ -1,0 +1,114 @@
+import XCTest
+@testable import VoisynkMacCore
+
+/// A box on line `row` (0-based, 0.04 tall, rows 0.05 apart) starting at `x`.
+private func box(_ text: String, row: Double, x: Double = 0.1, gapBefore: Double = 0) -> TextBox {
+    TextBox(text: text, x: x, y: 0.1 + row * 0.05 + gapBefore, width: 0.3, height: 0.04)
+}
+
+final class ReadingOrderTests: XCTestCase {
+    func testReadsTopToBottomThenLeftToRight() {
+        let boxes = [box("third", row: 1), box("second", row: 0, x: 0.5), box("first", row: 0)]
+        XCTAssertEqual(readingOrder(boxes).text, "first second third")
+        XCTAssertEqual(readingOrder(boxes).lines, 2)
+    }
+
+    func testJoinsTheLinesOfAParagraphWithSpaces() {
+        let boxes = [box("A sentence that wraps", row: 0), box("onto the next line.", row: 1)]
+        XCTAssertEqual(readingOrder(boxes).text, "A sentence that wraps onto the next line.")
+    }
+
+    func testRejoinsAWordHyphenatedAtALineEnd() {
+        let boxes = [box("an exam-", row: 0), box("ple of it", row: 1)]
+        XCTAssertEqual(readingOrder(boxes).text, "an example of it")
+    }
+
+    func testKeepsAHyphenBeforeACapitalOrANumber() {
+        let boxes = [box("Wi-", row: 0), box("Fi and 2-", row: 1), box("3 times", row: 2)]
+        XCTAssertEqual(readingOrder(boxes).text, "Wi- Fi and 2- 3 times")
+    }
+
+    func testKeepsEachListItemOnItsOwnLine() {
+        let boxes = [
+            box("Description", row: 0), box("• feat: Add entities and DTOs for", row: 1), box("unit management", row: 2),
+            box("• Merge branch 'main'", row: 3), box("2) Refactor units", row: 4),
+        ]
+        XCTAssertEqual(
+            readingOrder(boxes).text,
+            "Description\n• feat: Add entities and DTOs for unit management\n• Merge branch 'main'\n2) Refactor units")
+    }
+
+    func testStartsAParagraphAfterABigGap() {
+        let boxes = [box("First paragraph.", row: 0), box("Second paragraph.", row: 1, gapBefore: 0.06)]
+        XCTAssertEqual(readingOrder(boxes).text, "First paragraph.\n\nSecond paragraph.")
+    }
+
+    func testIgnoresEmptyBoxes() {
+        XCTAssertEqual(readingOrder([box("  ", row: 0)]).text, "")
+        XCTAssertEqual(readingOrder([]).lines, 0)
+    }
+}
+
+final class OutputTests: XCTestCase {
+    func testWritesASelectionWithAndWithoutBounds() {
+        let withBounds = SelectionResult(
+            text: "Hi", bounds: Bounds(x: 1, y: 2, width: 3, height: 4), app: "Safari", method: "accessibility")
+        XCTAssertEqual(
+            json(withBounds),
+            #"{"app":"Safari","bounds":{"height":4,"width":3,"x":1,"y":2},"method":"accessibility","text":"Hi"}"#)
+        let without = SelectionResult(text: "", bounds: nil, app: "Terminal", method: "copy")
+        XCTAssertEqual(json(without), #"{"app":"Terminal","bounds":null,"method":"copy","text":""}"#)
+    }
+
+    func testWritesAFailureWithItsExitCode() {
+        XCTAssertEqual(Failure.accessibility.exitCode, 2)
+        XCTAssertTrue(json(Failure.screenRecording).contains(#""code":"screen-recording""#))
+        XCTAssertEqual(Failure("boom").exitCode, 1)
+        XCTAssertEqual(json(Failure("boom")), #"{"error":"boom"}"#)
+    }
+
+    func testParsesARect() throws {
+        XCTAssertEqual(try parseRect("10, 20,300,40.5"), Bounds(x: 10, y: 20, width: 300, height: 40.5))
+        XCTAssertThrowsError(try parseRect("10,20,0,40"))
+        XCTAssertThrowsError(try parseRect("10,20,30"))
+        XCTAssertThrowsError(try parseRect("a,b,c,d"))
+    }
+}
+
+final class RecognizeTests: XCTestCase {
+    /// A white image with each line of `lines` drawn in black, top to bottom; "" leaves a blank line.
+    private func image(_ lines: [String]) -> CGImage {
+        let width = 900, lineHeight = 44
+        let height = lineHeight * (lines.count + 1)
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 26, nil)
+        for (i, line) in lines.enumerated() where !line.isEmpty {
+            let attributes: [CFString: Any] = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: CGColor(red: 0, green: 0, blue: 0, alpha: 1)]
+            let text = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, line as CFString, attributes as CFDictionary))
+            context.textPosition = CGPoint(x: 20, y: CGFloat(height - lineHeight * (i + 1)))
+            CTLineDraw(text, context)
+        }
+        return context.makeImage()!
+    }
+
+    func testRecognisesTextInReadingOrderWithParagraphs() throws {
+        let result = try recognizeText(in: image([
+            "Voisynk reads text aloud and highlights",
+            "each word as it is spoken.",
+            "",
+            "A second paragraph follows here.",
+        ]))
+        XCTAssertEqual(
+            result.text,
+            "Voisynk reads text aloud and highlights each word as it is spoken.\n\nA second paragraph follows here.")
+        XCTAssertEqual(result.lines, 3)
+    }
+
+    func testFindsNothingInABlankImage() throws {
+        XCTAssertEqual(try recognizeText(in: image([""])).text, "")
+    }
+}
