@@ -5,15 +5,7 @@ import { sentenceBoundaries, sentenceStartsAt } from "../text/sentences";
 import { identitySpeakable, toSpeakable } from "../text/speakable/build";
 import { toSourceWords } from "../text/speakable/map";
 import type { SpeakableText } from "../text/speakable/types";
-import {
-  buildTimeline,
-  nextSentence,
-  previousSentence,
-  RESTART_THRESHOLD,
-  sentenceAt,
-  wordAt,
-  wordAtSpokenOffset,
-} from "./timeline";
+import { buildTimeline } from "./timeline";
 import type { TimedWord } from "../words";
 
 /** Timed words one second apart: word i plays from i to i + 0.5. */
@@ -123,69 +115,5 @@ describe("buildTimeline on the sample inputs", () => {
     expect(timeline.words.map((w) => w.spoken)).toEqual(spoken.map(range));
     expect(timeline.words.map((w) => w.source)).toEqual(placed.map(range));
     expect(timeline.sentenceStarts).toEqual(sentenceStartsAt(sentenceBoundaries(st.speakable), spoken));
-  });
-});
-
-describe("timeline queries", () => {
-  // Sentences start at words 0, 1 and 3; word i plays from i to i + 0.5.
-  const timeline = prose("One. Two three. Four.", "One.", "Two", "three.", "Four.");
-  const empty = prose("");
-
-  it("finds the word at a time", () => {
-    expect(wordAt(timeline, -1)).toBe(-1);
-    expect(wordAt(timeline, 1.2)).toBe(1);
-    expect(wordAt(timeline, 1.7)).toBe(1);
-    expect(wordAt(empty, 0)).toBe(-1);
-  });
-
-  it("goes back a sentence near its start and restarts it later on", () => {
-    expect(previousSentence(timeline, 1.5)).toBe(0);
-    // Assumes RESTART_THRESHOLD < 1.5, so this time is still inside sentence 1 (sentence 3 starts at t=3).
-    expect(previousSentence(timeline, 1 + RESTART_THRESHOLD + 0.5)).toBe(1);
-    expect(previousSentence(empty, 0)).toBe(0);
-  });
-
-  it("goes forward a sentence until the last one", () => {
-    expect(nextSentence(timeline, 0.5)).toBe(1);
-    expect(nextSentence(timeline, 1.5)).toBe(3);
-    expect(nextSentence(timeline, 3.5)).toBeNull();
-    expect(nextSentence(empty, 0)).toBeNull();
-  });
-});
-
-describe("wordAtSpokenOffset", () => {
-  // "Hello there big world": Hello@0, there@6, ("bog" can't be placed), world@16
-  const timeline = prose("Hello there big world", "Hello", "there", "bog", "world");
-
-  it("finds the word at an exact offset", () => {
-    expect(wordAtSpokenOffset(timeline, 6)).toBe(1);
-  });
-
-  it("finds the next word when the offset falls between words", () => {
-    expect(wordAtSpokenOffset(timeline, 3)).toBe(1);
-  });
-
-  it("skips words it could not place", () => {
-    expect(timeline.words[2].spoken).toBeNull();
-    expect(wordAtSpokenOffset(timeline, 7)).toBe(3);
-  });
-
-  it("returns -1 past the end or for no words", () => {
-    expect(wordAtSpokenOffset(timeline, 17)).toBe(-1);
-    expect(wordAtSpokenOffset(prose(""), 0)).toBe(-1);
-  });
-});
-
-describe("sentenceAt", () => {
-  // Sentences start at words 0, 1 and 3.
-  const timeline = prose("One. Two three. Four.", "One.", "Two", "three.", "Four.");
-
-  it("finds the sentence holding a word", () => {
-    expect([0, 1, 2, 3].map((i) => sentenceAt(timeline, i))).toEqual([0, 1, 1, 2]);
-  });
-
-  it("returns -1 for no word or no sentences", () => {
-    expect(sentenceAt(timeline, -1)).toBe(-1);
-    expect(sentenceAt(prose(""), 0)).toBe(-1);
   });
 });

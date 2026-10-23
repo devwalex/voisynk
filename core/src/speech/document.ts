@@ -5,7 +5,9 @@ import { placeWords } from "../timing/place";
 import { cutPiece, FIRST_PIECE, MAX_PIECE, nextSize, SAYABLE } from "./pieces";
 import type { SpeechDocument, SpeechDocumentStatus, SpeechEngine, SpeechPiece } from "./types";
 
+/** How to make a speech document: the voice to read in, and how to read the source. */
 export interface SpeechDocumentOptions {
+  /** A voice name the engine knows. */
   voice: string;
   /** How to read the source. Default "text". */
   format?: SourceFormat;
