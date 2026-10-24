@@ -28,6 +28,25 @@
 
 **npm safety:** install with `--offline`. Never interrupt a running `npm install` or `npm ci`, because npm rolls back by deleting `node_modules`.
 
+## What changed while executing (2026-10-23/24)
+
+The tasks below ran as written; each was then reviewed for spec compliance and code quality, and the reviews' fixes went in as their own commits on `feature/desktop-app`. So the code blocks here are the starting point, and the branch holds the reviewed versions. The spec is updated to match.
+
+| Task | As planned | Review fixes | Tests at the end of the task |
+| --- | --- | --- | --- |
+| 1 Core API | 1551670 | a27d1cb: the facade's unused query functions deleted with their 9 tests; `SpeechDocumentOptions` documented | Core 328 |
+| 2 Bullets, built-in names | 61981e9 | 00ad86c, f177335: the code-language table through `lookup()`; real line starts; bullets only in prose; NBSP; a bullet before a line break | Core 339 |
+| 3 `@voisynk/browser` | 89964aa | df46f6e: a trailing slash on the base; tests of what it sends | browser 11 |
+| 4 Engine browser access | 8952c97 | 0365476: the Vite proxy drops `Origin`; malformed requests get 400; `--allow-origin` values checked | engine 40 |
+| 5 Engine life and log | c32aeaf | 6d3d7ee: a second SIGTERM ignored; GPU housekeeping can't fail a reading; a failing keep-warm logs one line; steadier tests | engine 57 |
+| 6 Swift helper | 457586d | 48c9183: the pasteboard snapshot tested; up to 1.5 s for a slow copy; Swift 6 mode; sturdier edges | Swift 16 |
+| 7 Rust backbone | 89f0d56 | b53ba87, e41c722: no emit under the engine lock; a lifecycle lock; the engine's own process group; one pick at a time; the pointer on mixed-scale displays; file and log limits | Rust 27 |
+| 8 Reading view, panel, reader | 7d51222 | bcfefcb, 1a9b70d: subscribe once; survive an engine restart; one reading at a time on play; the app's own "isn't answering" message (browser 12); labels | desktop 18 |
+| 9 Picker, settings | 3f1fc4a | a7ec017, 0fa5b4d: pointer capture; the recorder refuses shortcuts that take keys from every app, and keys the shortcut library can't use; labels | desktop 31 |
+| 10 Docs | e1118f1 | the spec, FINDINGS §7h and this section | |
+
+**So the counts in the steps below are the plan's, not the branch's:** at the end, Core 339, browser 12, desktop 31, engine 57, Swift 16, Rust 27. Task 9 Step 8 (running the app) moved to Task 11, because the user was running another copy of the app.
+
 ---
 
 ## File map
@@ -1846,7 +1865,7 @@ This loads the model (it's already downloaded). A throwaway cache keeps your rea
 cd adapters/speech/kokoro
 C=$(mktemp -d)
 (uv run --quiet server.py --port 0 --keep-warm 0.1 --cache-dir "$C" > "$C/log" 2>&1 &)
-sleep 45; pkill -f "cache-dir $C"
+sleep 100; pkill -f "cache-dir $C"   # a cold model load took about 45 s
 grep -E 'engine on|warm-up done|kept the voice ready' "$C/log"
 cd -
 ```
