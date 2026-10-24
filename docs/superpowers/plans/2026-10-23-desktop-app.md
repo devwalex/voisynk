@@ -43,9 +43,10 @@ The tasks below ran as written; each was then reviewed for spec compliance and c
 | 7 Rust backbone | 89f0d56 | b53ba87, e41c722: no emit under the engine lock; a lifecycle lock; the engine's own process group; one pick at a time; the pointer on mixed-scale displays; file and log limits | Rust 27 |
 | 8 Reading view, panel, reader | 7d51222 | bcfefcb, 1a9b70d: subscribe once; survive an engine restart; one reading at a time on play; the app's own "isn't answering" message (browser 12); labels | desktop 18 |
 | 9 Picker, settings | 3f1fc4a | a7ec017, 0fa5b4d: pointer capture; the recorder refuses shortcuts that take keys from every app, and keys the shortcut library can't use; labels | desktop 31 |
-| 10 Docs | e1118f1 | the spec, FINDINGS §7h and this section | |
+| 10 Docs | e1118f1 | 38884c6: the spec, FINDINGS §7h and this section | |
+| Final review | | 18e6fb2: ready after a failed warm-up; the log lines the app reads pinned by tests; "from an app"; launch at login checked with a built app | engine 58, Rust 28, desktop 32 |
 
-**So the counts in the steps below are the plan's, not the branch's:** at the end, Core 339, browser 12, desktop 31, engine 57, Swift 16, Rust 27. Task 9 Step 8 (running the app) moved to Task 11, because the user was running another copy of the app.
+**So the counts in the steps below are the plan's, not the branch's:** at the end, Core 339, browser 12, desktop 32, engine 58, Swift 16, Rust 28. Task 9 Step 8 (running the app) moved to Task 11, because the user was running another copy of the app.
 
 ---
 

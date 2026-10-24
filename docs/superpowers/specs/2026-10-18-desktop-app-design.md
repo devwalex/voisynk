@@ -128,7 +128,7 @@ experiments/day3-timing/web/      # imports the browser adapters from @voisynk/b
     - `--keep-warm 3`: macOS pages an idle engine out of memory, and the next reading waited 1.3–3.6 s for it to come back.
     - `<repo>` comes from the `VOISYNK_REPO` environment variable, or else the repository the app was built from.
   - **Process group:** the engine (`uv` and its Python child) runs in its own process group, and every signal goes to the whole group: `uv` forwards SIGTERM but not SIGKILL.
-  - **Log:** the app opens `~/Library/Logs/Voisynk/engine.log` once, to append to; a log over 10 MB is first renamed to `engine.log.1`. The engine's stdout and stderr go there, and so do notes from the windows (the `log_note` command, up to 4 KB each). From stderr, the app reads `engine on http://127.0.0.1:<port>` (the URL) and `warm-up done` (ready).
+  - **Log:** the app opens `~/Library/Logs/Voisynk/engine.log` once, to append to; a log over 10 MB is first renamed to `engine.log.1`. The engine's stdout and stderr go there, and so do notes from the windows (the `log_note` command, up to 4 KB each). From stderr, the app reads `engine on http://127.0.0.1:<port>` (the URL) and `warm-up done` or `warm-up failed` (ready: after a failed warm-up the engine still answers, and the first request loads the model or says why it can't).
   - **Status:** it emits `engine-status` with `{state: "starting" | "ready" | "stopped" | "failed", url?, error?}`. The windows read the current status on load. Each change is emitted after the engine's lock is released, and the newest status always wins.
   - **Changing the device,** or Restart engine, restarts the engine on a worker thread, so the windows never wait for the old engine to stop. Starts, stops and restarts take one lifecycle lock, so two restarts can't leave an extra engine running.
   - **An unexpected exit** restarts it once. A second exit leaves the state as `failed`, with its last 12 log lines. Restart engine gives it its one automatic retry again.
@@ -259,14 +259,14 @@ experiments/day3-timing/web/      # imports the browser adapters from @voisynk/b
 ## Testing
 
 - **`swift test`** (16): reading order (lines, paragraphs, hyphens, list items), the pasteboard snapshot and restore, the JSON output, the rect parser, and real recognition of drawn text.
-- **`cargo test`** (27):
+- **`cargo test`** (28):
   - panel placement (below, above, clamped to the display, next to the pointer, each corner of the work area), and the pointer in global points on mixed-scale displays
   - parsing the engine's log lines (the URL and readiness), its status as JSON, the restart policy, and the log rotation
   - parsing the helper's JSON: a selection with and without bounds, a missing permission against other failures, a helper that printed nothing or was killed
   - settings defaults, and stored settings with missing values or garbage
   - the files `read_text_file` accepts, and cutting long log notes
-- **Engine Python tests** (57): as listed above, on top of the existing ones.
-- **Frontend `vitest`** (31): the click helpers (`wordAround`, `clickedOffset`, `caretAt`), the status line and when it offers Restart engine, the picker's drag box and clamping, shortcut recording (`recordKey`, `shortcutLabel`) and the log lines (`logbook`).
+- **Engine Python tests** (58): as listed above, on top of the existing ones.
+- **Frontend `vitest`** (32): the click helpers (`wordAround`, `clickedOffset`, `caretAt`), the status line and when it offers Restart engine, the picker's drag box and clamping, shortcut recording (`recordKey`, `shortcutLabel`) and the log lines (`logbook`).
 - **`@voisynk/browser`** (12): the engine client's absolute base, a trailing slash, what it sends, and its unreachable message.
 - **Core** (339): bullets in the speakable text, and every built-in property name.
 - **The existing suites stay green** after the Core tidy-up and the move to `@voisynk/browser`: Core, the experiment, the engine's tests, and every workspace's typecheck.
