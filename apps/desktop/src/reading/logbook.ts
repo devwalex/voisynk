@@ -12,6 +12,7 @@ function clock(now: Date): string {
 function from(source: string): string {
   if (source === "Clipboard") return "from the clipboard";
   if (source === "Screen") return "from the screen";
+  if (!source.trim()) return "from an app";
   return `from ${source}`;
 }
 

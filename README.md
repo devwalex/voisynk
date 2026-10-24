@@ -43,10 +43,13 @@ It needs [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Xcode's
 
 ```bash
 (cd adapters/macos && swift build -c release)   # the macOS helper; swift test runs its tests
+# The app prefers the release build when there is one, so rebuild with -c release after changing the helper.
 cd apps/desktop
 npx tauri dev                                    # the menu-bar app: ⌥Space reads the selection, ⌥⇧Space picks from the screen
 (cd src-tauri && cargo test)                     # the app's Rust tests
 ```
+
+Launch at login only works with a built app (`npx tauri build`, then run `src-tauri/target/release/voisynk-desktop`); turn it off before going back to `tauri dev`, as a dev build's login item opens blank windows.
 
 macOS asks for Accessibility (to read the selection) and Screen Recording (to read the screen). While developing, it gives them to the app Voisynk was started from, such as Terminal or VS Code. The engine's log, with a header for each reading, is in `~/Library/Logs/Voisynk/engine.log`.
 

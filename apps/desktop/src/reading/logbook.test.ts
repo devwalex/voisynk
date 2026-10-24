@@ -19,6 +19,13 @@ describe("readingHeader", () => {
   });
 });
 
+describe("readingHeader without an app name", () => {
+  it("says from an app when the helper saw no frontmost app", () => {
+    expect(readingHeader(at, "", "Heart", "Hi.")).toContain("New reading from an app ·");
+    expect(readingHeader(at, "  ", "Heart", "Hi.")).toContain("New reading from an app ·");
+  });
+});
+
 describe("voiceChange", () => {
   it("says the same text goes on in another voice", () => {
     expect(voiceChange(at, "Bella")).toBe("── 11:05:02 · Same text, now in the voice Bella ──");

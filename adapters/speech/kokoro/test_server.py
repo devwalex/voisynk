@@ -331,6 +331,16 @@ class ServerTest(unittest.TestCase):
         self.assertIn("warm-up failed: no GPU after all", logs.output[0])
         self.assertEqual(self.speak({"text": "Hi.", "voice": "af_heart"})[0], 200)
 
+    def test_the_log_lines_the_desktop_app_parses_keep_their_wording(self) -> None:
+        # engine.rs is_ready looks for "warm-up done" and "warm-up failed"
+        with mock.patch.object(kokoro_engine, "synthesize"), self.assertLogs("voisynk.engine", level="INFO") as logs:
+            kokoro_engine.warm_up(["af_heart"])
+        self.assertRegex(logs.output[-1], r"warm-up done in \d+\.\ds")
+        self.start()
+        with self.assertLogs("voisynk.server", level="WARNING") as logs:
+            self.server.warm_up(mock.Mock(side_effect=RuntimeError("x")))
+        self.assertRegex(logs.output[0], r"warm-up failed: x")
+
     def test_idle_exit_waits_for_the_warm_up(self) -> None:
         gate = threading.Event()
         self.start(idle=0.3)

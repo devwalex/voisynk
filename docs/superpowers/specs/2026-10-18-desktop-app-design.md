@@ -125,7 +125,7 @@ experiments/day3-timing/web/      # imports the browser adapters from @voisynk/b
   - **Start:** at app start, in `<repo>/adapters/speech/kokoro`, run `uv run server.py --port 0 --device <setting> --allow-origin <the app's window origin> --exit-with <the app's process id> --keep-warm 3`.
     - The origin is `http://localhost:1420` while developing with the Vite dev server, and `tauri://localhost` for a built app.
     - `--exit-with`: if the app crashes or is killed, the engine (about 2 GB) doesn't stay behind.
-    - `--keep-warm 3`: macOS pages an idle engine out of memory, and the next reading waited 1–16 s for it to come back.
+    - `--keep-warm 3`: macOS pages an idle engine out of memory, and the next reading waited 1.3–3.6 s for it to come back.
     - `<repo>` comes from the `VOISYNK_REPO` environment variable, or else the repository the app was built from.
   - **Process group:** the engine (`uv` and its Python child) runs in its own process group, and every signal goes to the whole group: `uv` forwards SIGTERM but not SIGKILL.
   - **Log:** the app opens `~/Library/Logs/Voisynk/engine.log` once, to append to; a log over 10 MB is first renamed to `engine.log.1`. The engine's stdout and stderr go there, and so do notes from the windows (the `log_note` command, up to 4 KB each). From stderr, the app reads `engine on http://127.0.0.1:<port>` (the URL) and `warm-up done` (ready).
@@ -281,7 +281,7 @@ experiments/day3-timing/web/      # imports the browser adapters from @voisynk/b
 - **First run:** the permission prompts, and the "Open Settings" buttons.
 - **Settings:** change both shortcuts (they work at once), turn autoplay off and on, and try every panel position.
 - **Device:** switching it restarts the engine on the new device (see the log).
-- **Launch at login:** works.
+- **Launch at login:** works with a built app (`cd apps/desktop && npx tauri build`, then run `src-tauri/target/release/voisynk-desktop`); turn it off again before going back to `tauri dev`. A dev build's login item would open blank windows.
 - **Quit:** leaves no `server.py` process running, also when the app is killed.
 - **Staying fast:** after 15 idle minutes, a new reading starts in under 1 s on the Apple GPU (see the log). The engine stays near 2 GB after a long session (Activity Monitor).
 - **The log:** each reading has its header, and its pieces show their first words.

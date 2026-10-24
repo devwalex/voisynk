@@ -184,6 +184,7 @@ class SpeechService:
             try:
                 warm()
             except Exception as err:  # a failed warm-up only costs speed: the first request loads the model instead
+                # the desktop app parses this line (engine.rs engine_url / is_ready)
                 log.warning("warm-up failed: %s", err, exc_info=True)
 
     def _temp(self, prefix: str, suffix: str) -> Path:
@@ -530,6 +531,7 @@ def main() -> None:
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle, allowed_origins=frozenset(args.allow_origin))
     port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
+    # the desktop app parses this line (engine.rs engine_url / is_ready)
     log.info("engine on http://127.0.0.1:%d · device %s · cache %s", port, args.device, cache_dir)
     if not args.no_warm_up:
         threading.Thread(target=server.warm_up, args=(lambda: kokoro_engine.warm_up(voices),), daemon=True).start()

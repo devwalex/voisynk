@@ -197,6 +197,7 @@ def warm_up(voices: list[str]) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         for voice in first_per_language.values():
             synthesize("Getting ready to read.", voice, Path(tmp) / f"{voice}.wav")
+    # the desktop app parses this line (engine.rs engine_url / is_ready)
     log.info("warm-up done in %.1fs", time.perf_counter() - started)
 
 

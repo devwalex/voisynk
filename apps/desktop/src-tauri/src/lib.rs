@@ -440,7 +440,7 @@ fn is_text_file(path: &Path) -> bool {
 }
 
 /// A text or Markdown file for the reader (an alias is followed first, so its target must be one too), up to 5 MB.
-#[tauri::command]
+#[tauri::command(async)]
 fn read_text_file(path: String) -> Result<String, String> {
     let couldnt = |err: std::io::Error| format!("Couldn't read {path}: {err}");
     let real = std::fs::canonicalize(&path).map_err(couldnt)?;

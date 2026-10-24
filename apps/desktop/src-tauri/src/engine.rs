@@ -41,9 +41,10 @@ pub fn engine_url(line: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-/// Whether this log line says the engine has warmed up and answers at full speed.
+/// Whether this log line says the engine is ready: warmed up, or its warm-up failed. Ready means the engine
+/// answers; a failed warm-up only costs the first request's speed (it loads the model or returns a readable error).
 pub fn is_ready(line: &str) -> bool {
-    line.contains("warm-up done")
+    line.contains("warm-up done") || line.contains("warm-up failed")
 }
 
 /// How many of the engine's last log lines a failure shows.
@@ -417,15 +418,21 @@ mod tests {
 
     #[test]
     fn finds_the_engine_address_in_its_start_up_line() {
-        let line = "18:40:52 INFO    engine on http://127.0.0.1:61234 · device auto · cache /Users/x/Library/Caches/voisynk/speech";
+        let line = "18:40:52  engine on http://127.0.0.1:61234 · device auto · cache /Users/x/Library/Caches/voisynk/speech";
         assert_eq!(engine_url(line), Some("http://127.0.0.1:61234".to_string()));
-        assert_eq!(engine_url("18:40:57 INFO    model loaded on mps in 5.0s (imports included)"), None);
+        assert_eq!(engine_url("18:40:57  model loaded on mps in 5.0s (imports included)"), None);
     }
 
     #[test]
     fn knows_when_the_engine_is_ready() {
-        assert!(is_ready("18:41:06 INFO    warm-up done in 14.0s"));
-        assert!(!is_ready("18:41:00 INFO    pronunciation for language 'a' ready in 2.7s"));
+        assert!(is_ready("18:41:06  warm-up done in 14.0s"));
+        assert!(!is_ready("18:41:00  pronunciation for language 'a' ready in 2.7s"));
+    }
+
+    #[test]
+    fn is_ready_after_a_failed_warm_up_too() {
+        // The engine answers anyway; only the first request is slower.
+        assert!(is_ready("18:41:06  warm-up failed: no GPU after all"));
     }
 
     #[test]
