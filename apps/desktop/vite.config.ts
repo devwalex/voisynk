@@ -12,6 +12,8 @@ export default defineConfig({
       input: {
         panel: resolve(import.meta.dirname, "panel.html"),
         reader: resolve(import.meta.dirname, "reader.html"),
+        picker: resolve(import.meta.dirname, "picker.html"),
+        settings: resolve(import.meta.dirname, "settings.html"),
       },
     },
   },
