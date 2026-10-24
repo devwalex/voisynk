@@ -14,18 +14,41 @@ export type Recorded = { kind: "cancel" } | { kind: "wait" } | { kind: "save"; k
 /** Keys that are held with another, never pressed for themselves; Caps Lock and fn count, as they can't be part of a shortcut. */
 const LONE = ["Alt", "Shift", "Meta", "Control", "CapsLock", "Fn", "FnLock"];
 
-/** ⌘ with these (with or without ⇧) belongs to every app: quit, close, copy, paste, cut, undo, select all, Spotlight, switch app. */
-const TAKEN = ["Q", "W", "C", "V", "X", "Z", "A", "Tab", "Space"];
+/** With ⌘ (with or without ⇧) these belong to every app: quit, close, copy, paste, cut, undo and select all; and hide, minimize. */
+const APPS = [...["Q", "W", "C", "V", "X", "Z", "A"].flatMap((key) => [`Command+${key}`, `Shift+Command+${key}`]), "Command+H", "Command+M"];
+
+/** And these to macOS: switch app, Spotlight, the screenshots, lock screen and the emoji picker. */
+const MACOS = [
+  ...["Tab", "Space"].flatMap((key) => [`Command+${key}`, `Shift+Command+${key}`]),
+  "Shift+Command+3",
+  "Shift+Command+4",
+  "Shift+Command+5",
+  "Control+Command+Q",
+  "Control+Command+Space",
+];
+
+/** The keys a global shortcut can be on: those global-hotkey 0.8 both parses and registers on macOS (F1–F20, not F21–F24). */
+const USABLE = new Set([
+  ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+  ...["Space", "Enter", "Tab", "Backspace", "Delete", "Home", "End", "PageUp", "PageDown", "Insert"],
+  ...["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"],
+  ...Array.from({ length: 20 }, (_, i) => `F${i + 1}`),
+  ...Array.from({ length: 10 }, (_, i) => `Numpad${i}`),
+  ...["NumpadAdd", "NumpadSubtract", "NumpadMultiply", "NumpadDivide", "NumpadDecimal", "NumpadEnter", "NumpadEqual", "NumLock"],
+  ...["Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash", "Backquote"],
+]);
 
 /**
  * The recorder's answer to a key press, e.g. ⌥⇧Space → save "Alt+Shift+Space". A shortcut takes its keys from every
- * app, so it needs ⌃, ⌥ or ⌘ (⇧ alone will do for F1–F24), and can't be one of the ⌘ shortcuts apps already use.
+ * app, so it needs ⌃, ⌥ or ⌘ (⇧ alone will do for a function key), and can't be one that apps or macOS already use.
  */
 export function recordKey(press: KeyPress): Recorded {
   if (press.key === "Escape") return { kind: "cancel" };
   if (LONE.includes(press.key) || LONE.includes(press.code)) return { kind: "wait" };
   // The physical key, so ⌥ (which changes the character typed) doesn't matter: "KeyR" → "R", "Digit5" → "5".
   const key = press.code.replace(/^Key/, "").replace(/^Digit/, "");
+  // The global shortcut would be refused: § (IntlBackslash) on UK and EU keyboards, the input-source keys, and so on.
+  if (!USABLE.has(key)) return { kind: "refused", reason: "That key can't be used for a shortcut." };
   const modifiers = [press.ctrlKey && "Control", press.altKey && "Alt", press.shiftKey && "Shift", press.metaKey && "Command"]
     .filter((m): m is string => Boolean(m));
   const keys = [...modifiers, key].join("+");
@@ -36,9 +59,8 @@ export function recordKey(press: KeyPress): Recorded {
     }
     if (!functionKey) return { kind: "refused", reason: `⇧ alone would take ${key} from every app. Add ⌃, ⌥ or ⌘.` };
   }
-  if (press.metaKey && !press.ctrlKey && !press.altKey && TAKEN.includes(key)) {
-    return { kind: "refused", reason: `${shortcutLabel(keys)} is already used by apps.` };
-  }
+  if (APPS.includes(keys)) return { kind: "refused", reason: `${shortcutLabel(keys)} is already used by apps.` };
+  if (MACOS.includes(keys)) return { kind: "refused", reason: `${shortcutLabel(keys)} is already used by macOS.` };
   return { kind: "save", keys };
 }
 

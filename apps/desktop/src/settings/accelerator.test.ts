@@ -42,6 +42,28 @@ describe("recordKey", () => {
     expect(recordKey(press("KeyQ", "œ", { metaKey: true, altKey: true }))).toEqual({ kind: "save", keys: "Alt+Command+Q" });
   });
 
+  it("refuses the shortcuts macOS uses", () => {
+    expect(recordKey(press("Digit4", "$", { metaKey: true, shiftKey: true }))).toEqual({
+      kind: "refused",
+      reason: "⇧⌘4 is already used by macOS.",
+    });
+    expect(recordKey(press("KeyQ", "q", { metaKey: true, ctrlKey: true }))).toEqual({ kind: "refused", reason: "⌃⌘Q is already used by macOS." });
+    expect(recordKey(press("Space", " ", { metaKey: true, ctrlKey: true })).kind).toBe("refused");
+    expect(recordKey(press("KeyH", "h", { metaKey: true }))).toEqual({ kind: "refused", reason: "⌘H is already used by apps." });
+    expect(recordKey(press("KeyM", "m", { metaKey: true })).kind).toBe("refused");
+    expect(recordKey(press("Digit4", "4", { metaKey: true, altKey: true }))).toEqual({ kind: "save", keys: "Alt+Command+4" });
+  });
+
+  it("saves only keys the global shortcuts can use", () => {
+    expect(recordKey(press("Semicolon", ";", { altKey: true }))).toEqual({ kind: "save", keys: "Alt+Semicolon" });
+    expect(recordKey(press("Numpad7", "7", { ctrlKey: true }))).toEqual({ kind: "save", keys: "Control+Numpad7" });
+    const unusable = { kind: "refused", reason: "That key can't be used for a shortcut." };
+    expect(recordKey(press("IntlBackslash", "§", { altKey: true }))).toEqual(unusable);
+    expect(recordKey(press("Lang1", "Lang1", { ctrlKey: true }))).toEqual(unusable);
+    expect(recordKey(press("", "Unidentified", { altKey: true }))).toEqual(unusable);
+    expect(recordKey(press("F21", "F21", { altKey: true }))).toEqual(unusable); // macOS registers F1–F20 only
+  });
+
   it("cancels on Esc", () => {
     expect(recordKey(press("Escape", "Escape"))).toEqual({ kind: "cancel" });
   });

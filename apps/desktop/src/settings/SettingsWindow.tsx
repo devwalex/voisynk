@@ -26,6 +26,7 @@ export function SettingsWindow() {
   const [permissions, setPermissions] = useState<Permissions | null>(null);
   const [permissionProblem, setPermissionProblem] = useState<string | null>(null);
   const [recording, setRecording] = useState<keyof Shortcuts | null>(null);
+  const recordingButton = useRef<HTMLButtonElement | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -80,10 +81,16 @@ export function SettingsWindow() {
       stop();
       save({ shortcuts: { ...latest.current.shortcuts, [recording]: recorded.keys } });
     };
+    // WebKit doesn't focus a button on a click, so the button's onBlur rarely fires: a click anywhere else ends it too.
+    const onPointer = (event: PointerEvent) => {
+      if (!(event.target instanceof Node && recordingButton.current?.contains(event.target))) stop();
+    };
     document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
     window.addEventListener("blur", stop);
     return () => {
       document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("blur", stop);
     };
   }, [recording]);
@@ -106,6 +113,7 @@ export function SettingsWindow() {
             <span>{label}</span>
             <button
               type="button"
+              ref={recording === key ? recordingButton : undefined}
               aria-pressed={recording === key}
               aria-label={
                 recording === key
