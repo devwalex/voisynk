@@ -878,3 +878,21 @@ Every sample is complete: no more unmapped words than the whole-text reference, 
 **Still open:**
 - An engine idle for a few minutes answers its next request 1–2 s slower on the CPU (the OS reclaims the idle process's memory). A keep-warm, or a re-warm when the page opens, would hide it.
 - A piece in flight can't be cancelled inside the engine: a new text or voice can wait behind it for up to about 5 s on the CPU (the 400-character cap bounds it).
+
+---
+
+# 22. Desktop App (2026-10-23)
+
+The first real interface is a **macOS menu-bar app** (Tauri v2 + React, as §13 proposed): select text anywhere and press ⌥Space, or drag a box over any part of the screen (⌥⇧Space), and a small panel next to the text reads it with the moving word highlighted. Spec: `docs/superpowers/specs/2026-10-18-desktop-app-design.md`.
+
+- **Where the code lives:** Core is unchanged in shape (its API was tidied). The web-view adapters moved from the experiment into `@voisynk/browser`, which the app and the experiment share. Rust is the app's backbone: menu bar, windows, shortcuts, settings, and the engine and helper processes, mostly through official Tauri plugins. The macOS-specific work is a small Swift command-line helper, `voisynk-mac`, which the app runs and reads JSON from: the selected text (from the app's own ⌘C copy, with the clipboard restored; Accessibility for where it is) and the text in a screen rect (ScreenCaptureKit + Vision, on-device). Windows and Linux would get a sibling helper, with no change to Core or the UI.
+- **The engine and the web view (closing the §20 note):** the app's windows call the engine directly. The engine sends CORS headers only to origins given with `--allow-origin` (the Vite dev server, or `tauri://localhost`), refuses other origins, and refuses any request whose `Host` isn't `127.0.0.1` or `localhost`, against DNS rebinding. `@voisynk/browser` makes the root-relative audio URLs absolute against the engine's address.
+- **The engine's life:** the app starts it at launch on a free port and keeps it running. `--exit-with <app pid>` ends it if the app is killed.
+- **Staying small and fast (measured on the development Mac):**
+  - PyTorch kept every request's Apple GPU buffers, about 45 MB a request, since each text has its own length: the engine reached 14 GB in a day, swapped out, and the first request after a pause took 4–16 s. Emptying the MPS cache after each synthesis keeps it at about 2 GB, at no cost in speed.
+  - macOS still pages an idle engine out within minutes on a busy Mac (first request 1.3–3.6 s after 12–20 idle minutes). `--keep-warm 3` speaks one short word after each 3 idle minutes, about 0.3–0.5 s of work, which keeps that at 0.6–0.8 s (warm: about 0.45 s).
+- **The log** (`~/Library/Logs/Voisynk/engine.log`) is written for people: the app marks where each reading starts, and the engine logs one line per piece with the start of its text.
+
+**Closed from §21:** the idle slowdown (the keep-warm).
+
+**Still open:** a new reading still waits behind the previous reading's piece in flight; text copied from some pages starts with U+FFFC (FINDINGS §7h). Packaging (no Python install), the cache's size and format, and reading quality are the next sub-projects.
