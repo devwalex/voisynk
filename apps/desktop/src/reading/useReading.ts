@@ -13,9 +13,7 @@ import {
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { commands, message, type EngineStatus, type Settings } from "../tauri";
 import { engineRestarted, readingHeader, voiceChange } from "./logbook";
-
-/** What the app says when the engine doesn't answer (instead of the experiment's "start it by hand" advice). */
-const UNREACHABLE = "The speech engine isn't answering. Restart it below or from the menu bar.";
+import { UNREACHABLE } from "./statusLine";
 
 /** Text to read, how to read it, and where it came from (an app's name, "Clipboard", "Screen", …). */
 interface Choice {

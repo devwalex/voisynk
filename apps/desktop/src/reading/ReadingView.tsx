@@ -2,7 +2,7 @@ import { voiceLabel } from "@voisynk/browser";
 import { spokenOffsetOf, type Range as TextRange } from "@voisynk/core";
 import { useEffect, useRef, useState } from "react";
 import { commands } from "../tauri";
-import { statusLine } from "./statusLine";
+import { offersRestart, statusLine } from "./statusLine";
 import { caretAt, clickedOffset, wordAround } from "./text";
 import type { Reading } from "./useReading";
 
@@ -112,6 +112,7 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
   const playing = state.status === "playing" || state.status === "buffering";
   const engineDown = engine.state === "failed" || engine.state === "stopped";
   const problem = engineDown || reading.error !== null || state.error !== null;
+  const restart = offersRestart(reading);
   return (
     <div className="reading">
       <div className="reading-text" ref={textBox} style={{ maxHeight: maxTextHeight }} onClick={onTextClick}>
@@ -122,7 +123,7 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
         {status && (
           <p className={`reading-status${problem ? " problem" : ""}`}>
             {status}
-            {engineDown && (
+            {restart && (
               <button type="button" onClick={() => void commands.restartEngine()}>
                 Restart engine
               </button>
