@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { commands, message, type EngineStatus, type PanelPosition, type Permissions, type Settings, type Shortcuts } from "../tauri";
-import { accelerator, shortcutLabel } from "./accelerator";
+import { recordKey, shortcutLabel } from "./accelerator";
 
 const POSITIONS: { value: PanelPosition; label: string }[] = [
   { value: "text", label: "Next to the text" },
@@ -20,22 +20,37 @@ const SHORTCUTS: { key: keyof Shortcuts; label: string }[] = [
 /** Settings: the two shortcuts, where the engine runs, launch at login, and the permissions. */
 export function SettingsWindow() {
   const [settings, setSettings] = useState<Settings | null>(null);
+  // What's on screen, at once: two quick changes each build on the one before, not on the last render.
+  const latest = useRef<Settings | null>(null);
   const [engine, setEngine] = useState<EngineStatus>({ state: "starting" });
   const [permissions, setPermissions] = useState<Permissions | null>(null);
+  const [permissionProblem, setPermissionProblem] = useState<string | null>(null);
   const [recording, setRecording] = useState<keyof Shortcuts | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
+  function show(next: Settings) {
+    latest.current = next;
+    setSettings(next);
+  }
+
   function refreshPermissions() {
-    commands.permissions().then(setPermissions, (err) => setProblem(message(err)));
+    commands.permissions().then(
+      (next) => {
+        setPermissions(next);
+        setPermissionProblem(null);
+      },
+      (err) => setPermissionProblem(message(err)),
+    );
   }
 
   useEffect(() => {
-    void commands.getSettings().then(setSettings);
+    commands.getSettings().then(show, (err) => setProblem(`Couldn't load the settings: ${message(err)}`));
     void commands.engineStatus().then(setEngine);
     refreshPermissions();
     window.addEventListener("focus", refreshPermissions); // after granting one in System Settings
     const stops = [
-      listen<Settings>("settings-changed", (event) => setSettings(event.payload)),
+      listen<Settings>("settings-changed", (event) => show(event.payload)),
       listen<EngineStatus>("engine-status", (event) => setEngine(event.payload)),
     ];
     return () => {
@@ -45,35 +60,72 @@ export function SettingsWindow() {
   }, []);
 
   function save(changes: Partial<Settings>) {
-    if (!settings) return;
+    if (!latest.current) return;
+    const next = { ...latest.current, ...changes };
+    show(next);
     setProblem(null);
-    commands.updateSettings({ ...settings, ...changes }).then(setSettings, (err) => setProblem(message(err)));
+    // On a rejection, "settings-changed" brings back what was saved.
+    commands.updateSettings(next).then(show, (err) => setProblem(message(err)));
   }
 
   useEffect(() => {
-    if (!recording || !settings) return;
+    if (!recording) return;
+    const stop = () => setRecording(null);
     const onKey = (event: KeyboardEvent) => {
       event.preventDefault();
-      if (event.key === "Escape") return setRecording(null);
-      const keys = accelerator(event);
-      if (!keys) return;
-      setRecording(null);
-      save({ shortcuts: { ...settings.shortcuts, [recording]: keys } });
+      const recorded = recordKey(event);
+      if (recorded.kind === "cancel") return stop();
+      if (recorded.kind === "refused") return setRefusal(recorded.reason);
+      if (recorded.kind === "wait" || !latest.current) return;
+      stop();
+      save({ shortcuts: { ...latest.current.shortcuts, [recording]: recorded.keys } });
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [recording, settings]);
+    window.addEventListener("blur", stop);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", stop);
+    };
+  }, [recording]);
 
-  if (!settings) return null;
+  if (!settings) {
+    return problem ? (
+      <div className="settings-page">
+        <p className="settings-problem" role="alert">
+          {problem}
+        </p>
+      </div>
+    ) : null;
+  }
   return (
     <div className="settings-page">
       <h2>Shortcuts</h2>
       {SHORTCUTS.map(({ key, label }) => (
-        <div className="settings-row" key={key}>
-          <span>{label}</span>
-          <button type="button" onClick={() => setRecording(key)}>
-            {recording === key ? "Press the keys… (Esc cancels)" : shortcutLabel(settings.shortcuts[key])}
-          </button>
+        <div key={key}>
+          <div className="settings-row">
+            <span>{label}</span>
+            <button
+              type="button"
+              aria-pressed={recording === key}
+              aria-label={
+                recording === key
+                  ? `${label} shortcut: press the keys, or Esc to cancel`
+                  : `${label} shortcut, ${shortcutLabel(settings.shortcuts[key])}. Press to change`
+              }
+              onClick={() => {
+                setRefusal(null);
+                setRecording(key);
+              }}
+              onBlur={() => setRecording(null)}
+            >
+              {recording === key ? "Press the keys… (Esc cancels)" : shortcutLabel(settings.shortcuts[key])}
+            </button>
+          </div>
+          {recording === key && refusal && (
+            <p className="settings-problem settings-refusal" role="alert">
+              {refusal}
+            </p>
+          )}
         </div>
       ))}
 
@@ -85,8 +137,12 @@ export function SettingsWindow() {
         </label>
       </div>
       <div className="settings-row">
-        <span>Show the panel</span>
-        <select value={settings.panelPosition} onChange={(e) => save({ panelPosition: e.target.value as PanelPosition })}>
+        <label htmlFor="panel-position">Show the panel</label>
+        <select
+          id="panel-position"
+          value={settings.panelPosition}
+          onChange={(e) => save({ panelPosition: e.target.value as PanelPosition })}
+        >
           {POSITIONS.map(({ value, label }) => (
             <option key={value} value={value}>
               {label}
@@ -97,8 +153,8 @@ export function SettingsWindow() {
 
       <h2>Speech engine</h2>
       <div className="settings-row">
-        <span>Runs on</span>
-        <select value={settings.device} onChange={(e) => save({ device: e.target.value as Settings["device"] })}>
+        <label htmlFor="device">Runs on</label>
+        <select id="device" value={settings.device} onChange={(e) => save({ device: e.target.value as Settings["device"] })}>
           <option value="auto">Auto</option>
           <option value="cpu">CPU</option>
           <option value="mps">Apple GPU</option>
@@ -127,16 +183,32 @@ export function SettingsWindow() {
       ].map(({ code, label, granted }) => (
         <div className="settings-row" key={code}>
           <span>
-            {granted ? "✓" : "✗"} {label}
+            {granted === undefined ? (
+              <span className="settings-soft">Checking…</span>
+            ) : (
+              <span role="img" aria-label={granted ? "Granted" : "Not granted"}>
+                {granted ? "✓" : "✗"}
+              </span>
+            )}{" "}
+            {label}
           </span>
-          {!granted && (
+          {granted === false && (
             <button type="button" onClick={() => void commands.openPermissionSettings(code)}>
               Open Settings
             </button>
           )}
         </div>
       ))}
-      {problem && <p className="settings-problem">{problem}</p>}
+      {permissionProblem && (
+        <p className="settings-problem" role="alert">
+          {permissionProblem}
+        </p>
+      )}
+      {problem && (
+        <p className="settings-problem" role="alert">
+          {problem}
+        </p>
+      )}
     </div>
   );
 }

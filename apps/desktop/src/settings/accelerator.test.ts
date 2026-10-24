@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accelerator, shortcutLabel } from "./accelerator";
+import { recordKey, shortcutLabel } from "./accelerator";
 
 const press = (code: string, key: string, mods: Partial<Record<"altKey" | "shiftKey" | "metaKey" | "ctrlKey", boolean>> = {}) => ({
   code,
@@ -11,17 +11,46 @@ const press = (code: string, key: string, mods: Partial<Record<"altKey" | "shift
   ...mods,
 });
 
-describe("accelerator", () => {
-  it("names a key with its modifiers", () => {
-    expect(accelerator(press("Space", " ", { altKey: true }))).toBe("Alt+Space");
-    expect(accelerator(press("Space", " ", { altKey: true, shiftKey: true }))).toBe("Alt+Shift+Space");
-    expect(accelerator(press("KeyR", "®", { altKey: true, metaKey: true }))).toBe("Alt+Command+R");
-    expect(accelerator(press("Digit5", "5", { ctrlKey: true }))).toBe("Control+5");
+describe("recordKey", () => {
+  it("saves a key with its modifiers", () => {
+    expect(recordKey(press("Space", " ", { altKey: true }))).toEqual({ kind: "save", keys: "Alt+Space" });
+    expect(recordKey(press("Space", " ", { altKey: true, shiftKey: true }))).toEqual({ kind: "save", keys: "Alt+Shift+Space" });
+    expect(recordKey(press("KeyR", "®", { altKey: true, metaKey: true }))).toEqual({ kind: "save", keys: "Alt+Command+R" });
+    expect(recordKey(press("Digit5", "5", { ctrlKey: true }))).toEqual({ kind: "save", keys: "Control+5" });
+    expect(recordKey(press("ArrowUp", "ArrowUp", { ctrlKey: true }))).toEqual({ kind: "save", keys: "Control+ArrowUp" });
   });
 
-  it("waits while only modifiers are held, and refuses a key without one", () => {
-    expect(accelerator(press("AltLeft", "Alt", { altKey: true }))).toBeNull();
-    expect(accelerator(press("KeyR", "r"))).toBeNull();
+  it("saves ⇧ alone only with a function key", () => {
+    expect(recordKey(press("F5", "F5", { shiftKey: true }))).toEqual({ kind: "save", keys: "Shift+F5" });
+    expect(recordKey(press("KeyR", "R", { shiftKey: true }))).toEqual({
+      kind: "refused",
+      reason: "⇧ alone would take R from every app. Add ⌃, ⌥ or ⌘.",
+    });
+  });
+
+  it("refuses a key with no modifier", () => {
+    // Refused rather than waited on: a whole key was pressed, and saying why beats a field that seems not to hear it.
+    expect(recordKey(press("Space", " "))).toEqual({ kind: "refused", reason: "Space alone would take it from every app. Add ⌃, ⌥ or ⌘." });
+    expect(recordKey(press("F5", "F5"))).toEqual({ kind: "refused", reason: "F5 alone would take it from every app. Add ⇧, ⌃, ⌥ or ⌘." });
+  });
+
+  it("refuses the ⌘ shortcuts apps already use", () => {
+    expect(recordKey(press("KeyQ", "q", { metaKey: true }))).toEqual({ kind: "refused", reason: "⌘Q is already used by apps." });
+    expect(recordKey(press("KeyZ", "z", { metaKey: true, shiftKey: true }))).toEqual({ kind: "refused", reason: "⇧⌘Z is already used by apps." });
+    expect(recordKey(press("Space", " ", { metaKey: true })).kind).toBe("refused");
+    expect(recordKey(press("Tab", "Tab", { metaKey: true })).kind).toBe("refused");
+    expect(recordKey(press("KeyQ", "œ", { metaKey: true, altKey: true }))).toEqual({ kind: "save", keys: "Alt+Command+Q" });
+  });
+
+  it("cancels on Esc", () => {
+    expect(recordKey(press("Escape", "Escape"))).toEqual({ kind: "cancel" });
+  });
+
+  it("waits while only modifiers, Caps Lock or fn are pressed", () => {
+    expect(recordKey(press("AltLeft", "Alt", { altKey: true }))).toEqual({ kind: "wait" });
+    expect(recordKey(press("MetaRight", "Meta", { metaKey: true, shiftKey: true }))).toEqual({ kind: "wait" });
+    expect(recordKey(press("CapsLock", "CapsLock"))).toEqual({ kind: "wait" });
+    expect(recordKey(press("Fn", "Fn"))).toEqual({ kind: "wait" });
   });
 });
 
