@@ -2,6 +2,7 @@
 //! The windows (React, src/) do the reading with @voisynk/core; this side runs the speech engine and the macOS
 //! helper, owns the menu-bar icon, the windows, the global shortcuts and the settings.
 
+mod catalog;
 mod engine;
 mod helper;
 mod placement;
