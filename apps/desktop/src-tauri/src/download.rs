@@ -62,9 +62,10 @@ pub fn fetch(file: &FileEntry, dest: &Path, on_progress: &mut dyn FnMut(u64), ca
     if let Some(dir) = dest.parent() {
         fs::create_dir_all(dir).map_err(couldnt_save)?;
     }
-    let have = fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
+    let mut have = fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
     if have > file.size {
         fs::remove_file(&part).map_err(couldnt_save)?; // not this file: start over
+        have = 0;
     }
     if have < file.size {
         match curl(file, &part, have > 0, on_progress, cancelled) {
@@ -325,6 +326,21 @@ mod tests {
         fetch(&entry(&server.url, &body), &dest, &mut |_| {}, &never).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), body);
         assert!(server.ranges.lock().unwrap().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn starts_over_when_the_part_file_is_too_big() {
+        let (body, dir) = (body(), scratch("too-big"));
+        let dest = dir.join("voices/af_heart.pt");
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let mut too_big = body.clone();
+        too_big.extend_from_slice(&[7; 500]);
+        fs::write(part_path(&dest), &too_big).unwrap();
+        let server = serve(body.clone(), Mode::Ranges);
+        fetch(&entry(&server.url, &body), &dest, &mut |_| {}, &never).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), body);
+        assert_eq!(*server.ranges.lock().unwrap(), [""]);
         fs::remove_dir_all(dir).unwrap();
     }
 
