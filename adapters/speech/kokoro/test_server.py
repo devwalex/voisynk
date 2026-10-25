@@ -1,9 +1,13 @@
 """Tests for server.py with a fake synthesizer: no model, no network. Run: uv run python -m unittest -v"""
 
+import argparse
 import http.client
 import json
 import logging
+import os
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -49,11 +53,12 @@ class ServerTest(unittest.TestCase):
         cache_dir: Path | None = None,
         idle: float | None = None,
         read_timeout: float = server.READ_TIMEOUT,
+        allowed_origins: frozenset[str] = frozenset(),
     ):
         self.synth = synth or FakeSynth()
         self.cache_dir = cache_dir or Path(tempfile.mkdtemp(prefix="voisynk-test-cache-"))
         service = server.SpeechService(self.cache_dir, VOICES, self.synth, "test-engine/1")
-        self.server = server.EngineServer(("127.0.0.1", 0), service, idle, read_timeout)
+        self.server = server.EngineServer(("127.0.0.1", 0), service, idle, read_timeout, allowed_origins)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.thread.start()
         self.port = self.server.server_address[1]
@@ -264,22 +269,23 @@ class ServerTest(unittest.TestCase):
     def test_drops_a_stalled_connection_quietly_so_idle_exit_still_happens(self) -> None:
         self.start(idle=0.3, read_timeout=0.3)
         stalled = socket.create_connection(("127.0.0.1", self.port))
-        stalled.sendall(b"POST /api/speech HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{")
+        head = f"POST /api/speech HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nContent-Type: application/json\r\n"
+        stalled.sendall(head.encode() + b"Content-Length: 100\r\n\r\n{")
         stalled.settimeout(3)
         self.assertEqual(stalled.recv(1024), b"")  # closed without an answer, rather than a 500
         self.thread.join(timeout=4)
         self.assertFalse(self.thread.is_alive())
         stalled.close()
 
-    def test_logs_each_speech_request_with_its_timing(self) -> None:
+    def test_logs_each_speech_request_in_plain_words_with_the_start_of_its_text(self) -> None:
         self.start()
         with self.assertLogs("voisynk.server", level="INFO") as logs:
             self.speak({"text": "Hi there.", "voice": "af_heart"})
             self.speak({"text": "Hi there.", "voice": "af_heart"})
             self.speak({"text": "Hi.", "voice": "zz_nobody"})
         lines = "\n".join(logs.output)
-        self.assertRegex(lines, r"speech af_heart · 9 chars · miss · [\d.]+s · 2 words")
-        self.assertRegex(lines, r"speech af_heart · 9 chars · hit · \d+ ms · 2 words")
+        self.assertRegex(lines, r'made 9 characters in [\d.]+s · "Hi there\."')
+        self.assertIn('from the cache · 9 characters · "Hi there."', lines)
         self.assertIn("WARNING:voisynk.server:speech request failed: 400 Unknown voice 'zz_nobody'", lines)
 
     def test_logs_a_failed_synthesis_as_an_error(self) -> None:
@@ -325,6 +331,16 @@ class ServerTest(unittest.TestCase):
         self.assertIn("warm-up failed: no GPU after all", logs.output[0])
         self.assertEqual(self.speak({"text": "Hi.", "voice": "af_heart"})[0], 200)
 
+    def test_the_log_lines_the_desktop_app_parses_keep_their_wording(self) -> None:
+        # engine.rs is_ready looks for "warm-up done" and "warm-up failed"
+        with mock.patch.object(kokoro_engine, "synthesize"), self.assertLogs("voisynk.engine", level="INFO") as logs:
+            kokoro_engine.warm_up(["af_heart"])
+        self.assertRegex(logs.output[-1], r"warm-up done in \d+\.\ds")
+        self.start()
+        with self.assertLogs("voisynk.server", level="WARNING") as logs:
+            self.server.warm_up(mock.Mock(side_effect=RuntimeError("x")))
+        self.assertRegex(logs.output[0], r"warm-up failed: x")
+
     def test_idle_exit_waits_for_the_warm_up(self) -> None:
         gate = threading.Event()
         self.start(idle=0.3)
@@ -344,6 +360,173 @@ class WarmUpTest(unittest.TestCase):
         with mock.patch.object(kokoro_engine, "synthesize") as synthesize:
             kokoro_engine.warm_up(["af_heart", "am_adam", "bf_emma", "bm_george"])
         self.assertEqual([call.args[1] for call in synthesize.call_args_list], ["af_heart", "bf_emma"])
+
+    def test_keeping_warm_speaks_one_short_word_and_says_so(self) -> None:
+        with mock.patch.object(kokoro_engine, "synthesize") as synthesize, self.assertLogs("voisynk.engine") as logs:
+            kokoro_engine.keep_warm("bf_emma")
+        self.assertEqual(synthesize.call_args.args[:2], ("Ready.", "bf_emma"))
+        self.assertRegex(logs.output[0], r"kept the voice ready \([\d.]+s\)")
+
+
+class LogFormatTest(unittest.TestCase):
+    def line(self, level: int, message: str) -> str:
+        record = logging.LogRecord("voisynk.server", level, __file__, 1, message, None, None)
+        record.created = time.mktime((2026, 10, 23, 11, 5, 2, 0, 0, -1))
+        return server.LogFormat().format(record)
+
+    def test_writes_the_time_and_the_message(self) -> None:
+        self.assertEqual(self.line(logging.INFO, "made 9 characters"), "11:05:02  made 9 characters")
+
+    def test_names_warnings_and_errors(self) -> None:
+        self.assertEqual(self.line(logging.WARNING, "slow"), "11:05:02  WARNING  slow")
+        self.assertEqual(self.line(logging.ERROR, "broke"), "11:05:02  ERROR  broke")
+
+    def test_quotes_the_start_of_a_text_on_one_line(self) -> None:
+        self.assertEqual(server.quote("Short."), '"Short."')
+        self.assertEqual(server.quote("Two\n  lines\there."), '"Two lines here."')
+        self.assertEqual(server.quote("x" * 60), '"' + "x" * 40 + '…"')
+
+    def test_drops_control_and_direction_characters(self) -> None:
+        quoted = server.quote("a\x1b[31mb\u202ec")
+        self.assertNotIn("\x1b", quoted)
+        self.assertNotIn("\u202e", quoted)
+
+
+class KeepWarmTest(unittest.TestCase):
+    """macOS pages an idle engine out, and the first reading after a pause then waits seconds for it to return."""
+
+    start = ServerTest.start
+    stop = ServerTest.stop
+    tearDown = ServerTest.tearDown
+    request = ServerTest.request
+
+    def keep_warm(self, every: float) -> list[float]:
+        warmed: list[float] = []
+        self.server.keep_warm(every, lambda: warmed.append(time.monotonic()))
+        return warmed
+
+    def test_warms_again_after_each_quiet_spell(self) -> None:
+        self.start()  # type: ignore[call-arg]
+        warmed = self.keep_warm(0.15)
+        time.sleep(0.8)
+        self.assertGreaterEqual(len(warmed), 2)
+
+    def test_leaves_the_engine_alone_while_requests_keep_coming(self) -> None:
+        self.start()  # type: ignore[call-arg]
+        warmed = self.keep_warm(1.0)
+        for _ in range(5):
+            time.sleep(0.12)
+            self.request("GET", "/api/voices")
+        self.assertEqual(warmed, [])
+
+    def test_a_failing_keep_warm_logs_one_line_without_a_traceback(self) -> None:
+        self.start()  # type: ignore[call-arg]
+
+        def broken() -> None:
+            raise RuntimeError("boom")
+
+        with self.assertLogs("voisynk.server", "WARNING") as logs:
+            self.server.keep_warm(0.1, broken)
+            time.sleep(0.5)
+        self.assertIn("could not keep the voice ready: boom", logs.records[0].getMessage())
+        self.assertIsNone(logs.records[0].exc_info)
+
+    def test_does_not_count_as_activity_for_idle_exit(self) -> None:
+        self.start(idle=0.3)  # type: ignore[call-arg]
+        self.keep_warm(0.1)
+        self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
+
+
+class BrowserAccessTest(unittest.TestCase):
+    APP = "tauri://localhost"
+
+    def setUp(self) -> None:
+        ServerTest.start(self, allowed_origins=frozenset({self.APP}))  # type: ignore[arg-type]
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    request = ServerTest.request
+
+    def test_answers_an_allowed_origin_and_says_so(self) -> None:
+        body = json.dumps({"text": "Hi.", "voice": "af_heart"}).encode()
+        status, headers, data = self.request("POST", "/api/speech", body, {"Origin": self.APP})
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Access-Control-Allow-Origin"], self.APP)
+        self.assertEqual(headers["Vary"], "Origin")
+        audio = json.loads(data)["audio"]
+        status, headers, _ = self.request("GET", audio, headers={"Origin": self.APP})
+        self.assertEqual((status, headers["Access-Control-Allow-Origin"]), (200, self.APP))
+
+    def test_answers_the_preflight_from_an_allowed_origin(self) -> None:
+        status, headers, _ = self.request(
+            "OPTIONS", "/api/speech", headers={"Origin": self.APP, "Access-Control-Request-Method": "POST"}
+        )
+        self.assertEqual(status, 204)
+        self.assertEqual(headers["Access-Control-Allow-Origin"], self.APP)
+        self.assertEqual(headers["Access-Control-Allow-Methods"], "GET, POST")
+        self.assertEqual(headers["Access-Control-Allow-Headers"], "Content-Type")
+        self.assertEqual(headers["Access-Control-Max-Age"], "600")
+        self.assertEqual(headers["Vary"], "Origin")
+
+    def test_refuses_synthesis_from_another_origin_or_to_another_port(self) -> None:
+        body = json.dumps({"text": "Hi.", "voice": "af_heart"}).encode()
+        status, _, _ = self.request("POST", "/api/speech", body, {"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+        status, _, _ = self.request("POST", "/api/speech", body, {"Host": f"127.0.0.1:{self.port + 1}"})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.synth.calls, [])
+
+    def test_answers_a_malformed_request_line_with_400(self) -> None:
+        with socket.create_connection(("127.0.0.1", self.port), timeout=3) as sock:
+            sock.sendall(b"a b c d HTTP/1.1\r\n\r\n")
+            self.assertTrue(sock.recv(1024).startswith(b"HTTP/1.0 400"))
+
+    def test_origin_option_accepts_only_bare_lowercase_origins(self) -> None:
+        for good in ("http://localhost:1420", "tauri://localhost"):
+            self.assertEqual(server.origin(good), good)
+        for bad in ("null", "*", "http://localhost:1420/", "http://localhost/app", "HTTP://localhost",
+                    "http://LocalHost:1420", "localhost:1420", "localhost", ""):
+            with self.assertRaises(argparse.ArgumentTypeError, msg=bad):
+                server.origin(bad)
+
+    def test_refuses_any_other_origin(self) -> None:
+        for method in ("OPTIONS", "GET", "POST"):
+            status, headers, _ = self.request(method, "/api/voices", b"{}", {"Origin": "https://evil.example"})
+            self.assertEqual(status, 403, method)
+            self.assertNotIn("Access-Control-Allow-Origin", headers)
+        self.assertEqual(self.synth.calls, [])
+
+    def test_answers_requests_without_an_origin_as_before(self) -> None:
+        status, headers, _ = self.request("GET", "/api/voices")
+        self.assertEqual(status, 200)
+        self.assertNotIn("Access-Control-Allow-Origin", headers)
+
+    def test_refuses_a_request_addressed_to_another_host_name(self) -> None:
+        status, _, data = self.request("GET", "/api/voices", headers={"Host": f"evil.example:{self.port}"})
+        self.assertEqual(status, 403)
+        self.assertIn("127.0.0.1 or localhost", json.loads(data)["error"])
+        status, _, _ = self.request("GET", "/api/voices", headers={"Host": f"localhost:{self.port}"})
+        self.assertEqual(status, 200)
+
+
+class ExitWithTest(unittest.TestCase):
+    def test_calls_back_once_the_watched_process_has_ended(self) -> None:
+        process = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+        gone = threading.Event()
+        server.exit_with(process.pid, gone.set, interval=0.05)
+        self.assertFalse(gone.wait(0.1))  # still running
+        process.stdin.close()
+        process.wait()
+        self.assertTrue(gone.wait(2))
+
+    def test_knows_a_live_process_from_a_gone_one(self) -> None:
+        self.assertTrue(server.alive(os.getpid()))
+        process = subprocess.Popen([sys.executable, "-c", "pass"])
+        process.wait()
+        self.assertFalse(server.alive(process.pid))
 
 
 class DeviceTest(unittest.TestCase):
@@ -368,6 +551,71 @@ class DeviceTest(unittest.TestCase):
 
     def test_picks_an_available_device_on_this_machine(self) -> None:
         self.assertIn(kokoro_engine.pick_device(), kokoro_engine.DEVICES)
+
+
+class GpuMemoryTest(unittest.TestCase):
+    """Each text has its own length, so the Apple GPU's cached buffers are rarely reused: they must go back."""
+
+    def synthesize(self, device: str, pipeline, expect_error: bool = False) -> mock.Mock:
+        with mock.patch.object(kokoro_engine, "_device", device), mock.patch.object(
+            kokoro_engine, "_pipeline_for", return_value=pipeline
+        ), mock.patch("torch.mps.empty_cache") as empty_cache, tempfile.TemporaryDirectory() as tmp:
+            if expect_error:
+                with self.assertRaises(kokoro_engine.SynthesisError):
+                    kokoro_engine.synthesize("Hello.", "af_heart", Path(tmp) / "out.wav")
+            else:
+                kokoro_engine.synthesize("Hello.", "af_heart", Path(tmp) / "out.wav")
+        return empty_cache
+
+    @staticmethod
+    def speaking(*_args, **_kwargs):
+        import torch
+
+        token = mock.Mock(text="Hello", start_ts=0.0, end_ts=0.4)
+        yield mock.Mock(audio=torch.zeros(9600), tokens=[token])
+
+    @staticmethod
+    def failing(*_args, **_kwargs):
+        raise RuntimeError("boom")
+        yield
+
+    def test_empties_the_gpu_cache_after_each_synthesis(self) -> None:
+        self.synthesize("mps", self.speaking).assert_called_once()
+
+    def test_empties_it_when_synthesis_fails_too(self) -> None:
+        self.synthesize("mps", self.failing, expect_error=True).assert_called_once()
+
+    def test_leaves_other_devices_alone(self) -> None:
+        self.synthesize("cpu", self.speaking).assert_not_called()
+
+    def test_a_failing_cache_release_does_not_fail_a_good_synthesis(self) -> None:
+        with mock.patch.object(kokoro_engine, "_device", "mps"), mock.patch.object(
+            kokoro_engine, "_pipeline_for", return_value=self.speaking
+        ), mock.patch("torch.mps.empty_cache", side_effect=RuntimeError("no gpu")), tempfile.TemporaryDirectory() as tmp:
+            words = kokoro_engine.synthesize("Hello.", "af_heart", Path(tmp) / "out.wav")
+        self.assertEqual([word["text"] for word in words], ["Hello"])
+
+    def test_a_failing_cache_release_does_not_hide_the_synthesis_error(self) -> None:
+        with mock.patch.object(kokoro_engine, "_device", "mps"), mock.patch.object(
+            kokoro_engine, "_pipeline_for", return_value=self.failing
+        ), mock.patch("torch.mps.empty_cache", side_effect=RuntimeError("no gpu")), tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(kokoro_engine.SynthesisError, "boom"):
+                kokoro_engine.synthesize("Hello.", "af_heart", Path(tmp) / "out.wav")
+
+    @staticmethod
+    def speaking_without_timestamps(*_args, **_kwargs):
+        import torch
+
+        yield mock.Mock(audio=torch.zeros(9600), tokens=[mock.Mock(text="Hello", start_ts=None, end_ts=None)])
+
+    def test_audio_without_word_timestamps_plays_without_highlighting(self) -> None:
+        with mock.patch.object(kokoro_engine, "_device", "cpu"), mock.patch.object(
+            kokoro_engine, "_pipeline_for", return_value=self.speaking_without_timestamps
+        ), tempfile.TemporaryDirectory() as tmp, self.assertLogs("voisynk.engine", "WARNING") as logs:
+            words = kokoro_engine.synthesize("Hello.", "af_heart", Path(tmp) / "out.wav")
+            self.assertGreater((Path(tmp) / "out.wav").stat().st_size, 44)
+        self.assertEqual(words, [])
+        self.assertIn("no word timestamps", logs.output[0])
 
 
 class QuietPhonemizerTest(unittest.TestCase):

@@ -6,17 +6,9 @@ export type { SourceFormat } from "./text/speakable/build";
 export { identitySpeakable, toSpeakable } from "./text/speakable/build";
 export { findViolation } from "./text/speakable/invariants";
 
-// Timing: follow timed speech through the speakable and source texts.
+// Timing: timed words, and where they sit in the speakable and source texts.
 export type { Range, TimedWord } from "./words";
-export type { SpeechTiming, Timeline, TimelineWord } from "./timing/types";
-export {
-  buildTimeline,
-  nextSentence,
-  previousSentence,
-  RESTART_THRESHOLD,
-  wordAt,
-  wordAtSpokenOffset,
-} from "./timing/timeline";
+export type { SpeechTiming, TimelineWord } from "./timing/types";
 
 // Reader: play a speech document piece by piece through an AudioPort and track the reading position.
 export type {
@@ -39,6 +31,6 @@ export type {
   SpeechPiece,
   SpeechRequest,
 } from "./speech/types";
-export type { DocumentOptions } from "./speech/document";
+export type { SpeechDocumentOptions } from "./speech/document";
 export { createSpeechDocument } from "./speech/document";
 export { spokenOffsetOf } from "./text/speakable/map";

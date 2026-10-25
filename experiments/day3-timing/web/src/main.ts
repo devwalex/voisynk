@@ -6,9 +6,7 @@ import {
   type SpeechDocument,
   spokenOffsetOf,
 } from "@voisynk/core";
-import { createHtmlAudio } from "./htmlAudio";
-import { createHttpEngine } from "./httpEngine";
-import { voiceLabel } from "./voices";
+import { createHtmlAudio, createHttpEngine, voiceLabel } from "@voisynk/browser";
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 

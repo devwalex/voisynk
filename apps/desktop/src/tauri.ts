@@ -1,0 +1,72 @@
+// The app's side of the window ↔ app boundary: typed wrappers for the commands and events in src-tauri/src/lib.rs.
+import { invoke } from "@tauri-apps/api/core";
+
+export type EngineStatus =
+  | { state: "starting" }
+  | { state: "ready"; url: string }
+  | { state: "stopped" }
+  | { state: "failed"; error: string };
+
+export interface Shortcuts {
+  readSelection: string;
+  pickFromScreen: string;
+}
+
+/** Where the panel goes: next to the picked text, next to the pointer, or a corner of the screen. */
+export type PanelPosition = "text" | "pointer" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
+
+export interface Settings {
+  voice: string;
+  speed: number;
+  shortcuts: Shortcuts;
+  /** The engine's --device. */
+  device: "auto" | "cpu" | "mps";
+  launchAtLogin: boolean;
+  /** Start reading as soon as text is picked or opened. */
+  autoplay: boolean;
+  panelPosition: PanelPosition;
+}
+
+export interface Permissions {
+  accessibility: boolean;
+  screenRecording: boolean;
+}
+
+/** Why the macOS helper gave no result: a missing permission (code "accessibility" or "screen-recording"), or a failure. */
+export type HelperError = { kind: "permission"; code: string; error: string } | { kind: "failed"; error: string };
+
+/** Text for the panel to read ("read" event). */
+export interface ReadPayload {
+  text: string;
+  format: "text" | "markdown";
+  source: string;
+}
+
+/** A box in points. */
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export const commands = {
+  engineStatus: () => invoke<EngineStatus>("engine_status"),
+  restartEngine: () => invoke<void>("restart_engine"),
+  logNote: (text: string) => invoke<void>("log_note", { text }),
+  getSettings: () => invoke<Settings>("get_settings"),
+  /** Rejects with a message when a change couldn't be applied; "settings-changed" then carries what was saved. */
+  updateSettings: (next: Settings) => invoke<Settings>("update_settings", { next }),
+  permissions: () => invoke<Permissions>("permissions"),
+  openPermissionSettings: (code: string) => invoke<void>("open_permission_settings", { code }),
+  pickerDone: (rect: Rect | null) => invoke<void>("picker_done", { rect }),
+  readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+};
+
+/** A readable message for anything thrown, including the helper's and commands' error objects. */
+export function message(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object" && "error" in err && typeof err.error === "string") return err.error;
+  return String(err);
+}

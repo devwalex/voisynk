@@ -1,11 +1,7 @@
-import { wordAt as wordAtTime } from "./lookup";
-import { nextSentence as nextStart, previousSentence as previousStart } from "./seek";
 import { placeWords } from "./place";
 import { sentenceBoundaries } from "../text/sentences";
 import type { SpeakableText } from "../text/speakable/types";
 import type { SpeechTiming, Timeline } from "./types";
-
-export { RESTART_THRESHOLD } from "./seek";
 
 /**
  * Place a speech engine's timed words on the speakable text and the source text,
@@ -14,46 +10,4 @@ export { RESTART_THRESHOLD } from "./seek";
 export function buildTimeline(speakable: SpeakableText, timing: SpeechTiming): Timeline {
   const text = speakable.speakable;
   return { speakable, ...placeWords(speakable, sentenceBoundaries(text), 0, text.length, timing) };
-}
-
-/** Index of the word being spoken at `time` (seconds), or -1 before the first word. */
-export function wordAt(timeline: Timeline, time: number): number {
-  return wordAtTime(timeline.words, time);
-}
-
-/** Word to jump to for "previous sentence" at `time`: restarts the sentence after RESTART_THRESHOLD seconds. 0 when there are no words. */
-export function previousSentence(timeline: Timeline, time: number): number {
-  return previousStart(timeline.sentenceStarts, timeline.words, time);
-}
-
-/** Word to jump to for "next sentence" at `time`, or null when already in the last sentence. */
-export function nextSentence(timeline: Timeline, time: number): number | null {
-  return nextStart(timeline.sentenceStarts, timeline.words, time);
-}
-
-/**
- * Index of the first placed word at or after speakable offset `offset`, or -1 if there is none.
- * `offset` is normally a word's `spoken.start`; an offset inside a word moves on to the next word.
- * Keeps the reading position across voices, since every voice speaks the same speakable text.
- */
-export function wordAtSpokenOffset(timeline: Timeline, offset: number): number {
-  return timeline.words.findIndex((word) => word.spoken !== null && word.spoken.start >= offset);
-}
-
-/** Index into `sentenceStarts` of the sentence holding word `wordIndex`, or -1 for no word or no sentences. */
-export function sentenceAt(timeline: Timeline, wordIndex: number): number {
-  const starts = timeline.sentenceStarts;
-  let lo = 0;
-  let hi = starts.length - 1;
-  let found = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (starts[mid] <= wordIndex) {
-      found = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return found;
 }

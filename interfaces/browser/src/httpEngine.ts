@@ -1,12 +1,16 @@
 import type { Speech, SpeechEngine } from "@voisynk/core";
 
 /**
- * A SpeechEngine backed by the local speech server (adapters/speech/kokoro/server.py) at `base`.
- * `base` must be exactly "/api" on the page's own origin: the server answers with root-relative /api/audio/... URLs.
- * Moves to interfaces/ with the desktop app.
+ * A SpeechEngine backed by the local speech server (adapters/speech/kokoro/server.py) at `base`: either "/api" on
+ * the page's own origin (e.g. through a dev proxy), or the engine's absolute address, like
+ * "http://127.0.0.1:8787/api" (the engine must allow the page's origin; see its --allow-origin). The server answers
+ * with root-relative /api/audio/... URLs, which are made absolute against an absolute `base`.
+ * `options.unreachable` is the message when the engine doesn't answer; the default says how to start it by hand.
  */
-export function createHttpEngine(base = "/api"): SpeechEngine {
-  const unreachable = `Speech engine not reachable at ${base}. Start it with: cd adapters/speech/kokoro && uv run server.py`;
+export function createHttpEngine(base = "/api", options: { unreachable?: string } = {}): SpeechEngine {
+  base = base.replace(/\/+$/, "");
+  const unreachable =
+    options.unreachable ?? `Speech engine not reachable at ${base}. Start it with: cd adapters/speech/kokoro && uv run server.py`;
   const unexpected = (path: string) => new Error(`The speech engine at ${base} gave an unexpected answer to ${path}.`);
 
   /** The parsed JSON body; rejects with the server's error, or `unreachable` when there is no JSON answer. */
@@ -47,7 +51,8 @@ export function createHttpEngine(base = "/api"): SpeechEngine {
       if (typeof body?.audio !== "string" || !Array.isArray(body.words) || body.text !== request.text) {
         throw unexpected("/speech");
       }
-      return { timing: { text: body.text, words: body.words as Speech["timing"]["words"] }, audio: body.audio };
+      const audio = /^https?:\/\//i.test(base) ? new URL(body.audio, base).href : body.audio;
+      return { timing: { text: body.text, words: body.words as Speech["timing"]["words"] }, audio };
     },
   };
 }

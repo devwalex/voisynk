@@ -3,8 +3,11 @@
 Usage (from adapters/speech/kokoro):
     uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]
                      [--device auto|cpu|mps|cuda] [--no-warm-up] [--log-level debug|info|warning]
+                     [--allow-origin ORIGIN ...] [--exit-with PID]
+                     [--keep-warm MINUTES]
 
-Endpoints (127.0.0.1 only):
+Endpoints (127.0.0.1 only; requests must be addressed to 127.0.0.1 or localhost, and a browser page may call
+them only from an origin given with --allow-origin):
     GET  /api/voices              -> ["af_heart", ...]
     POST /api/speech {text, voice} -> {text, voice, sampleRate, audio, words}  (text spoken exactly as sent)
     GET  /api/audio/<key>.wav     -> the cached WAV (supports a single byte Range, so browsers can seek)
@@ -40,6 +43,25 @@ RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 Synthesize = Callable[[str, str, Path], list[dict]]
 
 log = logging.getLogger("voisynk.server")
+# How much of a text its log line quotes: enough to tell which piece of a reading it is.
+QUOTE_LENGTH = 40
+
+
+def quote(text: str) -> str:
+    """The start of `text` on one line, in quotes, for the log."""
+    flat = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    return f'"{flat[:QUOTE_LENGTH]}…"' if len(flat) > QUOTE_LENGTH else f'"{flat}"'
+
+
+class LogFormat(logging.Formatter):
+    """'11:05:02  message' for the log people read; warnings and errors say what they are."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        level = f"{record.levelname}  " if record.levelno >= logging.WARNING else ""
+        line = f"{self.formatTime(record, '%H:%M:%S')}  {level}{record.getMessage()}"
+        if record.exc_info:
+            line += "\n" + self.formatException(record.exc_info)
+        return line
 
 
 def default_cache_dir() -> Path:
@@ -126,16 +148,16 @@ class SpeechService:
             raise RequestError(400, f"Unknown voice {voice!r}. Available: {', '.join(self.voices)}.")
 
         started = time.perf_counter()
-        label = f"speech {voice} · {len(text):,} chars"
+        about = f"{len(text):,} characters · {quote(text)}"
         key = self.key(text, voice)
         cached = self._cached(key)
         if cached is not None:
-            log.info("%s · hit · %.0f ms · %d words", label, (time.perf_counter() - started) * 1000, len(cached["words"]))
+            log.info("from the cache · %s", about)
             return cached
         with self.lock:
             cached = self._cached(key)  # another request may have made it while we waited
             if cached is not None:
-                log.info("%s · hit after waiting · %.1fs · %d words", label, time.perf_counter() - started, len(cached["words"]))
+                log.info("from the cache, after a wait of %.1fs · %s", time.perf_counter() - started, about)
                 return cached
             tmp_wav = self._temp(f".{key}.", ".wav.tmp")
             try:
@@ -153,7 +175,7 @@ class SpeechService:
             }
             # The JSON goes last: an entry counts as cached only once both files exist.
             self._write_atomically(self.cache_dir / f"{key}.json", json.dumps(result).encode())
-            log.info("%s · miss · %.1fs · %d words", label, time.perf_counter() - started, len(words))
+            log.info("made %s characters in %.1fs · %s", f"{len(text):,}", time.perf_counter() - started, quote(text))
             return result
 
     def warm_up(self, warm: Callable[[], None]) -> None:
@@ -162,6 +184,7 @@ class SpeechService:
             try:
                 warm()
             except Exception as err:  # a failed warm-up only costs speed: the first request loads the model instead
+                # the desktop app parses this line (engine.rs engine_url / is_ready)
                 log.warning("warm-up failed: %s", err, exc_info=True)
 
     def _temp(self, prefix: str, suffix: str) -> Path:
@@ -215,7 +238,45 @@ class Handler(BaseHTTPRequestHandler):
         self.timeout = self.server.read_timeout
         super().setup()
 
+    def allowed_origin(self) -> str | None:
+        """The request's Origin when it's one this server allows browsers to call from, else None."""
+        # No headers yet when send_error answers a malformed request line.
+        origin = self.headers.get("Origin") if hasattr(self, "headers") else None
+        return origin if origin in self.server.allowed_origins else None
+
+    def admitted(self) -> bool:
+        """Refuse (403) a request addressed to another host name (DNS rebinding) or from an origin not allowed."""
+        port = self.server.server_address[1]
+        if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            self.send_json(403, {"error": "This engine only answers requests addressed to 127.0.0.1 or localhost."})
+            return False
+        if self.headers.get("Origin") is not None and self.allowed_origin() is None:
+            self.send_json(403, {"error": "This origin may not call the speech engine."})
+            return False
+        return True
+
+    def end_headers(self) -> None:
+        # Every answer to an allowed origin says so, so its page may read it.
+        origin = self.allowed_origin()
+        if origin is not None:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        super().end_headers()
+
+    def do_OPTIONS(self) -> None:
+        # A browser's preflight before a cross-origin POST with a JSON body.
+        if not self.admitted():
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Methods", "GET, POST")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self) -> None:
+        if not self.admitted():
+            return
         with self.server.busy():
             if self.path == "/api/voices":
                 self.send_json(200, self.server.service.voices)
@@ -227,13 +288,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_audio(wav)
 
     def do_POST(self) -> None:
+        if not self.admitted():
+            return
         with self.server.busy():
             if self.path != "/api/speech":
                 self.send_json(404, {"error": f"Not found: {self.path}"})
                 return
             try:
-                # Requiring JSON makes browsers preflight cross-site requests, which this server never allows,
-                # so other web pages can't make it synthesize.
+                # Requiring JSON makes browsers preflight cross-site requests, which this server allows only for
+                # --allow-origin origins, so other web pages can't make it synthesize.
                 content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 if content_type != "application/json":
                     raise RequestError(415, "Send the body as application/json.")
@@ -312,15 +375,22 @@ class EngineServer(ThreadingHTTPServer):
         service: SpeechService,
         idle_exit_seconds: float | None = None,
         read_timeout: float = READ_TIMEOUT,
+        allowed_origins: frozenset[str] = frozenset(),
     ):
+        self._closed = threading.Event()  # before super().__init__, which closes the server if it can't bind
         super().__init__(address, Handler)
         self.service = service
         self.read_timeout = read_timeout
+        self.allowed_origins = allowed_origins
         self._active = 0
         self._last_activity = time.monotonic()
         self._activity = threading.Lock()
         if idle_exit_seconds:
             threading.Thread(target=self._exit_when_idle, args=(idle_exit_seconds,), daemon=True).start()
+
+    def server_close(self) -> None:
+        self._closed.set()  # ends the keep-warm loop at once
+        super().server_close()
 
     def busy(self) -> "_Busy":
         return _Busy(self)
@@ -329,6 +399,28 @@ class EngineServer(ThreadingHTTPServer):
         """The service's warm-up, counted as activity: idle exit waits for it, and its clock starts after it."""
         with self.busy():
             self.service.warm_up(warm)
+
+    def keep_warm(self, every: float, warm: Callable[[], None]) -> None:
+        """Run `warm` after each `every` seconds without requests, under the synthesis lock.
+
+        macOS pages an idle engine out of memory, and the first reading after a pause then waited 1-4 s for it to
+        come back (0.4 s warm). It isn't activity: idle exit, if set, still happens.
+        """
+
+        def loop() -> None:
+            last_warm = time.monotonic()
+            while not self._closed.wait(min(every / 4, 5.0)):
+                with self._activity:
+                    quiet = self._active == 0 and time.monotonic() - max(self._last_activity, last_warm) >= every
+                if quiet:
+                    with self.service.lock:
+                        try:
+                            warm()
+                        except Exception as err:  # a failed keep-warm only costs speed; one line, not a traceback every time
+                            log.warning("could not keep the voice ready: %s", err)
+                    last_warm = time.monotonic()
+
+        threading.Thread(target=loop, daemon=True).start()
 
     def _exit_when_idle(self, limit: float) -> None:
         # A request still sending its headers isn't counted yet; if one lands in that instant it is cut off,
@@ -359,11 +451,45 @@ class _Busy:
             self.server._last_activity = time.monotonic()
 
 
+def alive(pid: int) -> bool:
+    """Whether process `pid` still exists."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # it exists, but belongs to someone else
+    return True
+
+
+def exit_with(pid: int, on_gone: Callable[[], None], interval: float = 1.0) -> threading.Thread:
+    """Call `on_gone` once process `pid` has ended: a host app that crashes or is killed takes the engine with it."""
+
+    def watch() -> None:
+        while alive(pid):
+            time.sleep(interval)
+        log.info("process %d is gone; exiting", pid)
+        on_gone()
+
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    return thread
+
+
 def positive_minutes(value: str) -> float:
     minutes = float(value)
     if minutes <= 0:
         raise argparse.ArgumentTypeError("must be a number of minutes above 0")
     return minutes
+
+
+def origin(value: str) -> str:
+    if not re.fullmatch(r"[a-z][a-z0-9+.-]*://[a-z0-9.-]+(:[0-9]+)?", value):
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not an origin: write scheme://host[:port] in lowercase, with no path or trailing slash, "
+            "e.g. http://localhost:1420 or tauri://localhost"
+        )
+    return value
 
 
 def main() -> None:
@@ -375,8 +501,15 @@ def main() -> None:
                         help="where the model runs (default: the Apple GPU or an NVIDIA GPU if there is one, else the CPU)")
     parser.add_argument("--no-warm-up", action="store_true", help="load the model on the first request instead of at start")
     parser.add_argument("--log-level", choices=("debug", "info", "warning"), default="info")
+    parser.add_argument("--allow-origin", type=origin, action="append", default=[], metavar="ORIGIN",
+                        help="let browser pages from this origin call the engine, e.g. tauri://localhost (repeatable)")
+    parser.add_argument("--exit-with", type=int, metavar="PID", help="exit when this process (the host app) has ended")
+    parser.add_argument("--keep-warm", type=positive_minutes, metavar="MINUTES",
+                        help="speak a short word after this many idle minutes, so macOS keeps the model in memory")
     args = parser.parse_args()
-    logging.basicConfig(level=args.log_level.upper(), format="%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
+    handler = logging.StreamHandler()
+    handler.setFormatter(LogFormat())
+    logging.basicConfig(level=args.log_level.upper(), handlers=[handler])
     # Only at debug: torch's and Kokoro's warnings about internals on every start (dropout, weight_norm, …),
     # and the Hugging Face Hub checking the model files (a line per file, and a note about tokens).
     logging.captureWarnings(True)
@@ -396,13 +529,22 @@ def main() -> None:
     voices = read_voices(HERE / "voices.txt")
     service = SpeechService(cache_dir, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
     idle = args.idle_exit * 60 if args.idle_exit else None
-    server = EngineServer(("127.0.0.1", args.port), service, idle)
+    server = EngineServer(("127.0.0.1", args.port), service, idle, allowed_origins=frozenset(args.allow_origin))
     port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
+    # the desktop app parses this line (engine.rs engine_url / is_ready)
     log.info("engine on http://127.0.0.1:%d · device %s · cache %s", port, args.device, cache_dir)
     if not args.no_warm_up:
         threading.Thread(target=server.warm_up, args=(lambda: kokoro_engine.warm_up(voices),), daemon=True).start()
+    if args.keep_warm:
+        server.keep_warm(args.keep_warm * 60, lambda: kokoro_engine.keep_warm(voices[0]))
     # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    def stop(*_: object) -> None:
+        signal.signal(signal.SIGTERM, lambda *_: None)  # a second SIGTERM (pkill + uv, or --exit-with) mustn't interrupt shutdown
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    if args.exit_with:
+        exit_with(args.exit_with, lambda: os.kill(os.getpid(), signal.SIGTERM))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

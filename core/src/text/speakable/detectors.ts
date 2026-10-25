@@ -5,6 +5,7 @@ import {
   speakPart,
   speakTechnical,
   splitName,
+  lookup,
 } from "./lexicon";
 import type { Piece } from "./types";
 
@@ -200,7 +201,8 @@ const operator: Detector = {
     "y",
   ),
   split(match, start) {
-    return [{ sourceStart: start, sourceEnd: start + match.length, spoken: OPERATOR_NAMES[match] }];
+    const spoken = lookup(OPERATOR_NAMES, match);
+    return spoken ? [{ sourceStart: start, sourceEnd: start + match.length, spoken }] : [];
   },
 };
 
@@ -209,8 +211,9 @@ const pronounced: Detector = {
   pattern: /[A-Za-z]+(?![\w])/y,
   split(match, start) {
     const lower = match.toLowerCase();
-    if (!PRONUNCIATIONS[lower] || PROSE_WORDS.has(lower)) return [];
-    return [{ sourceStart: start, sourceEnd: start + match.length, spoken: PRONUNCIATIONS[lower] }];
+    const spoken = lookup(PRONUNCIATIONS, lower);
+    if (!spoken || PROSE_WORDS.has(lower)) return [];
+    return [{ sourceStart: start, sourceEnd: start + match.length, spoken }];
   },
 };
 

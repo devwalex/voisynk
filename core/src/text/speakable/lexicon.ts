@@ -1,5 +1,13 @@
 import type { Piece } from "./types";
 
+/**
+ * `table[key]`, counting only the table's own entries: a plain object also inherits "constructor", "toString"
+ * and the like, which must never be spoken ("the constructor" once came out as "function Object() { … }").
+ */
+export function lookup(table: Readonly<Record<string, string>>, key: string): string | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
 /** How single symbols are spoken inside technical words. */
 export const SYMBOL_NAMES: Readonly<Record<string, string>> = {
   ".": "dot",
@@ -71,7 +79,7 @@ const spell = (letters: string) => letters.toUpperCase().split("").join(" ");
  * letters with no vowel spelled out ("tsx"), else unchanged.
  */
 export function speakPart(part: string): string {
-  const known = PRONUNCIATIONS[part.toLowerCase()];
+  const known = lookup(PRONUNCIATIONS, part.toLowerCase());
   if (known) return known;
   if (/^[A-Z]{2,4}$/.test(part)) return spell(part);
   if (/^[a-z]{2,4}$/.test(part) && !/[aeiouy]/.test(part)) return spell(part);
@@ -81,7 +89,7 @@ export function speakPart(part: string): string {
 /** A part of a SCREAMING_SNAKE_CASE name: a word ("NODE" → "node") unless it is an acronym. */
 function speakConstantPart(part: string): string {
   const lower = part.toLowerCase();
-  const known = PRONUNCIATIONS[lower];
+  const known = lookup(PRONUNCIATIONS, lower);
   if (known) return known;
   if (/^\d+$/.test(part)) return part;
   if (ACRONYMS.has(lower) || !/[AEIOUY]/.test(part)) return spell(part);
@@ -122,8 +130,9 @@ export function speakTechnical(text: string, start: number): Piece[] {
     const at = start + match.index;
     if (/^[A-Za-z0-9_-]/.test(token)) {
       pieces.push(...splitName(token, at));
-    } else if (SYMBOL_NAMES[token]) {
-      pieces.push({ sourceStart: at, sourceEnd: at + 1, spoken: SYMBOL_NAMES[token] });
+    } else {
+      const symbol = lookup(SYMBOL_NAMES, token);
+      if (symbol) pieces.push({ sourceStart: at, sourceEnd: at + 1, spoken: symbol });
     }
   }
   return pieces;

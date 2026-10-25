@@ -112,6 +112,22 @@ def _pipeline_for(voice: str):
     return _pipelines[lang]
 
 
+def _release_gpu_memory() -> None:
+    """Give the Apple GPU's cached buffers back after a synthesis.
+
+    PyTorch keeps them for reuse, but each text has its own length, so they're rarely reused: the engine grew
+    by about 45 MB a request (14 GB in a day), macOS swapped it out while idle, and the first request after a
+    pause waited 5-15 s for it to come back. Emptying the cache keeps it at about 2 GB, and is no slower.
+    """
+    if _device == "mps":
+        import torch
+
+        try:
+            torch.mps.empty_cache()
+        except Exception:  # housekeeping: never hide the synthesis result or its error
+            log.debug("could not empty the MPS cache", exc_info=True)
+
+
 def _has_letter_or_digit(text: str) -> bool:
     return any(ch.isalnum() for ch in text)
 
@@ -119,8 +135,9 @@ def _has_letter_or_digit(text: str) -> bool:
 def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
     """Speak `text` in `voice` into `wav_path` (24 kHz mono WAV), chunk by chunk.
 
-    Returns the timed words ({text, start, end} in seconds, continuous across chunks).
-    Raises SynthesisError when Kokoro fails or produces no audio or no word timestamps.
+    Returns the timed words ({text, start, end} in seconds, continuous across chunks); none when Kokoro gave
+    audio without word timestamps (it then plays without highlighting rather than failing the whole reading).
+    Raises SynthesisError when Kokoro fails or produces no audio.
     """
     import soundfile as sf
 
@@ -153,12 +170,14 @@ def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
                     first_chunk = time.perf_counter() - started
     except Exception as err:  # Kokoro raises when a voice can't be loaded or synthesis fails
         raise SynthesisError(f"Kokoro could not synthesize with voice {voice}: {err}") from err
+    finally:
+        _release_gpu_memory()
     if offset == 0:
         raise SynthesisError(f"Kokoro produced no audio for voice {voice}.")
     if not words:
-        raise SynthesisError(f"Kokoro produced audio but no word timestamps for voice {voice}.")
+        log.warning("Kokoro gave audio but no word timestamps for %r (voice %s); it plays without highlighting", text[:60], voice)
     took = time.perf_counter() - started
-    log.info(
+    log.debug(
         "synthesized %.1fs of audio in %.1fs (%.1fx real-time speed) · first chunk %.1fs · %s",
         offset, took, offset / took, first_chunk or 0.0, _device,
     )
@@ -178,4 +197,13 @@ def warm_up(voices: list[str]) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         for voice in first_per_language.values():
             synthesize("Getting ready to read.", voice, Path(tmp) / f"{voice}.wav")
+    # the desktop app parses this line (engine.rs engine_url / is_ready)
     log.info("warm-up done in %.1fs", time.perf_counter() - started)
+
+
+def keep_warm(voice: str) -> None:
+    """Speak one short word and throw it away, so the model stays in memory while the engine waits."""
+    started = time.perf_counter()
+    with tempfile.TemporaryDirectory() as tmp:
+        synthesize("Ready.", voice, Path(tmp) / "warm.wav")
+    log.info("kept the voice ready (%.1fs)", time.perf_counter() - started)

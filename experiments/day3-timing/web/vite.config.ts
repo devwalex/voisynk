@@ -4,7 +4,13 @@ import { defineConfig } from "vite";
 export default defineConfig({
   server: {
     proxy: {
-      "/api": process.env.VOISYNK_ENGINE_URL || "http://127.0.0.1:8787",
+      "/api": {
+        target: process.env.VOISYNK_ENGINE_URL || "http://127.0.0.1:8787",
+        // changeOrigin: the engine only answers requests addressed to 127.0.0.1 or localhost (its own host).
+        changeOrigin: true,
+        // Browsers send Origin on every POST, even to their own origin; through the proxy the engine sees a plain client.
+        configure: (proxy) => proxy.on("proxyReq", (req) => req.removeHeader("origin")),
+      },
     },
   },
 });

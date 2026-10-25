@@ -42,7 +42,7 @@ describe("toSpeakable", () => {
     for (const text of [
       "e.g.", "a.m.", "U.S.", "Dr. Smith", "in 2026.", "3.14", "1.5", "95%", "well-known",
       ">Reload", "x-ray", "and/or", "km/h", "Voisynk - a reading tool", "the ID card", "press Shift",
-      "Washington, D.C.", "a Ph.D. in", "McDonald's", "he/she/they", "Items:\n* first\n* second",
+      "Washington, D.C.", "a Ph.D. in", "McDonald's", "he/she/they",
       "Quote:\n> hello", "wait...then", "a PhD", "NaN", "Great! Thanks!", "Hi!there", "Wow!!",
     ]) {
       expect(speak(text)).toBe(text);
@@ -66,6 +66,78 @@ describe("toSpeakable", () => {
     for (const name of ["hello", "messy", "long", "code"]) {
       expect(findViolation(toSpeakable(input(name)))).toBeNull();
     }
+  });
+});
+
+describe("toSpeakable: words that are also built-in object names", () => {
+  it("never speaks JavaScript's own Object properties (\"the constructor\" once read \"function Object()…\")", () => {
+    for (const name of Object.getOwnPropertyNames(Object.prototype)) {
+      const spoken = toSpeakable(`the ${name} here`).speakable;
+      expect(spoken, name).not.toMatch(/function|native code|\[object/);
+      expect(toSpeakable(`my_${name}.ts`).speakable, `my_${name}.ts`).not.toMatch(/function|native code|\[object/);
+      expect(toSpeakable(`MAX_${name.toUpperCase()}`).speakable, `MAX_${name}`).not.toMatch(/function|native code|\[object/);
+    }
+    for (const lang of ["constructor", "__proto__", "tostring"]) {
+      const spoken = toSpeakable(`\`\`\`${lang}\nx\n\`\`\``, { format: "markdown" }).speakable;
+      expect(spoken, lang).not.toMatch(/function|object|native code/i);
+    }
+    expect(toSpeakable("Replace the constructor here.").speakable).toBe("Replace the constructor here.");
+  });
+});
+
+describe("toSpeakable: bullets in plain text", () => {
+  const spoken = (source: string) => toSpeakable(source).speakable;
+
+  it("doesn't speak a list marker at the start of a line", () => {
+    expect(spoken("• feat: add units\n• fix: the grid")).toBe(" feat: add units\n fix: the grid");
+    expect(spoken("  ◦ nested\n- dash\n* star\n– en dash")).toBe("   nested\n dash\n star\n en dash");
+  });
+
+  it("turns a bullet in the middle of a line into a full stop, so each item is a sentence", () => {
+    expect(spoken("Add units • Merge branch • Refactor")).toBe("Add units . Merge branch . Refactor");
+  });
+
+  it("leaves a dash inside a line alone, and markers not followed by a space", () => {
+    expect(spoken("Voisynk - a reading tool")).toBe("Voisynk - a reading tool");
+    expect(spoken("•bold and *emphasis*")).toBe("•bold and *emphasis*");
+  });
+
+  it("drops a Markdown-style star list in plain text too (a spoken * loses a word's timing)", () => {
+    expect(spoken("Items:\n* first\n* second")).toBe("Items:\n first\n second");
+  });
+
+  it("maps the text after a marker back to the source", () => {
+    const st = toSpeakable("• feat");
+    expect(findViolation(st)).toBeNull();
+    const at = st.speakable.indexOf("feat");
+    const segment = st.segments.find((s) => s.spokenStart <= at && at < s.spokenEnd);
+    expect(segment && segment.sourceStart + (at - segment.spokenStart)).toBe(2);
+  });
+
+  it("leaves a bullet glued to the word before it alone", () => {
+    expect(spoken("Add• Merge")).toBe("Add• Merge");
+  });
+
+  it("treats non-breaking spaces like spaces around a mid-line bullet", () => {
+    expect(spoken("Add units\u00a0•\u00a0Merge")).toBe("Add units\u00a0.\u00a0Merge");
+  });
+
+  it("doesn't speak a bullet before a line break or at the end of the text", () => {
+    expect(spoken("end •")).toBe("end .");
+    expect(spoken("a •\nb")).toBe("a .\nb");
+    expect(spoken("•\nnext")).toBe("\nnext");
+  });
+
+  it("keeps a dash that follows inline Markdown instead of starting a line", () => {
+    const md = (source: string) => toSpeakable(source, { format: "markdown" }).speakable;
+    expect(md("`npm` - the package manager")).toBe("N P M - the package manager");
+    expect(md("**Note** - read this")).toBe("Note - read this");
+  });
+
+  it("leaves code lines alone: a diff's minus stays", () => {
+    const code = toSpeakable("```diff\n- old\n+ new\n```", { format: "markdown" }).speakable;
+    expect(code).toContain("- old");
+    expect(code).toContain("+ new");
   });
 });
 

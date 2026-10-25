@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "vitest run",
+    "test": "vitest run --passWithNoTests",
     "typecheck": "tsc --noEmit",
     "speakable": "tsx scripts/prepare.ts"
   },
@@ -17,6 +17,7 @@
     "vitest": "^5.0.3"
   },
   "dependencies": {
-    "@voisynk/core": "*"
+    "@voisynk/core": "*",
+    "@voisynk/browser": "*"
   }
 }

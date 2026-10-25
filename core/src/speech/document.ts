@@ -5,7 +5,9 @@ import { placeWords } from "../timing/place";
 import { cutPiece, FIRST_PIECE, MAX_PIECE, nextSize, SAYABLE } from "./pieces";
 import type { SpeechDocument, SpeechDocumentStatus, SpeechEngine, SpeechPiece } from "./types";
 
-export interface DocumentOptions {
+/** How to make a speech document: the voice to read in, and how to read the source. */
+export interface SpeechDocumentOptions {
+  /** A voice name the engine knows. */
   voice: string;
   /** How to read the source. Default "text". */
   format?: SourceFormat;
@@ -32,7 +34,7 @@ function message(err: unknown): string {
  * pieces already made and goes on after them; at the end of the text, making goes back to the earliest
  * unmade text. `need()` starts a new run at the sentence holding an offset.
  */
-export function createSpeechDocument(engine: SpeechEngine, source: string, options: DocumentOptions): SpeechDocument {
+export function createSpeechDocument(engine: SpeechEngine, source: string, options: SpeechDocumentOptions): SpeechDocument {
   const speakable = toSpeakable(source, { format: options.format });
   const text = speakable.speakable;
   if (!SAYABLE.test(text)) throw new Error("Nothing to read.");

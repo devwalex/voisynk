@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { sentenceStarts } from "./sentences";
+import { sentenceBoundaries, sentenceStartsAt } from "./sentences";
 import { toSpeakable } from "./speakable/build";
 import type { MappedWord } from "../words";
 
@@ -15,12 +15,15 @@ function wordsOf(text: string): MappedWord[] {
   }));
 }
 
+/** Where sentences start in `text`, for these words. */
+const sentenceStarts = (text: string, words: readonly MappedWord[]) => sentenceStartsAt(sentenceBoundaries(text), words);
+
 /** The first word of each sentence, for readable assertions. */
 function firstWords(text: string, words = wordsOf(text)): string[] {
   return sentenceStarts(text, words).map((i) => words[i].text);
 }
 
-describe("sentenceStarts", () => {
+describe("sentenceStartsAt", () => {
   it("splits sentences on one line", () => {
     expect(firstWords("It works. Really? Yes!")).toEqual(["It", "Really?", "Yes!"]);
   });

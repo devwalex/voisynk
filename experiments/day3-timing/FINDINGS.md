@@ -314,12 +314,51 @@ Spec: `docs/superpowers/specs/2026-10-17-fast-first-audio-design.md`.
 - **Clicking a word ahead buffers for a few seconds.** Cause: the engine makes one piece at a time and can't abandon one it has started, so a click waits for the rest of the piece in flight, then the clicked sentence. On the CPU, full-size pieces (about 380 characters) took 3–6 s each. Option: cap pieces at about 250 characters (worst wait about 3 s on the CPU), at the cost of more joins.
 - **Long sentences are split mid-way.** Cause: a sentence longer than the piece's size limit (100 characters at the start of a run, after a click, a voice switch or a heading) is cut at its last comma, else its last space. Examples: "…for the Hacktoberfest Open-Source AI" | "Challenge…" (at a space); "Like most Spring Getting Started guides," | "you can start … steps that are" | "already familiar to you." (one sentence cut twice). Options: keep sentences whole up to 400 characters, cutting inside only longer ones (a long first sentence then delays first audio, about 2.5–3 s on the CPU for 200 characters); or cut at commas only, never at a plain space below 400.
 
+## 7h. Desktop app prototype
+
+Spec: `docs/superpowers/specs/2026-10-18-desktop-app-design.md` (updated with these). Found by using the macOS app from 2026-10-19 to 2026-10-23.
+
+**Fixed in the prototype:**
+- **A memory leak made readings slow after a pause.** The engine reached 14 GB in a day, almost all of it swapped out, so the first request after a pause took 4–16 s. Cause: PyTorch kept each request's Apple GPU buffers for reuse, and every text has its own length, so they were almost never reused (about +45 MB a request). Emptying the MPS cache after each synthesis keeps the engine at about 2 GB.
+- **An idle engine is paged out anyway.** Even at 2 GB, macOS paged the engine out within minutes on a Mac under memory pressure: 3.6 s and 1.3 s for the first request after 12 and 20 idle minutes. A keep-warm (one short word after each 3 idle minutes) brings that to 0.8 s and 0.6 s.
+- **Bullets broke highlighting.** Kokoro dropped word timings for a piece when it was given "•", "◦" or "*" to say, and the engine failed the request. Core now silences line-start bullets and turns inline bullets into a pause; the engine returns audio without timings as `words: []` instead of failing.
+- **"constructor" was read as "function Object() { [native code] }".** Core's lookup tables inherited JavaScript's built-in properties. Present since sub-project 1.
+- **Selected text ran paragraphs together** ("perception.The three steps", read as "perception dot The") in apps whose Accessibility text drops the line breaks. The helper now takes the text from the app's own copy.
+- **OCR kept wrapped lines apart,** which Core reads as separate sentences. Lines of a paragraph are now joined, with list items kept on their own lines.
+
+**Tried and dropped:** a breathing glow on the text while speech was on its way. Most waits are 1–1.5 s, one breath, so it looked like a flash of yellow; on text without sentence ends it covered most of the panel. The ring around play stays. (WebKit doesn't repaint a CSS Custom Highlight for a CSS-animated variable, only for one a script sets.)
+
+**Open, for reading quality (D):**
+- **A new reading waits behind the old one's piece in flight.** The engine finishes the previous reading's current piece first: up to about 4 s on the CPU (already a §7g gap; seen often in the panel).
+- **Text copied from Chrome can start with "￼"** (U+FFFC, where images or icons sit). It should be dropped from the speakable text.
+- **Squares inside a line and "·"** (`▪■□` between words, "Home · About") are still spoken; no sign yet that Kokoro loses timings on them, as it did on "•".
+
+**Found by reviewing the implementation (2026-10-24), fixed on the branch:** the reviews ran each task's code against its edge cases, and fixed among others:
+- the app could freeze for good (the engine's status was announced while its lock was held, and the tray's update waits for the main thread), and two restarts at once could leave an extra 2 GB engine running
+- the engine's 5 s kill reached only `uv`, orphaning the Python engine (it now runs in its own process group)
+- pressing ⌥Space twice quickly could lose the user's clipboard (overlapping helper runs); one pick at a time now
+- after an engine restart (a new port), the open reading broke with "start it with uv run server.py" advice; it now carries on in place
+- the experiment page could no longer synthesize: browsers send `Origin` on every POST, and the Vite proxy passed it on (the proxy now drops it)
+- "constructor" as a code fence's language was still read as code (a missed table); a dash after inline Markdown was silenced
+- a slow app's late ⌘C copy could overwrite the clipboard after the restore (the helper waits up to 1.5 s when a selection is reported)
+
+**Known gaps from the reviews, kept for later:**
+- **Packaging (B):** no Content Security Policy yet (`csp: null`), every window has the same permissions, and the file dialog runs in the page, not in Rust. The app shows text only as plain text, never as HTML, which limits the risk meanwhile.
+- **⌘C is posted by key position:** on Dvorak or Colemak, the helper sends another shortcut, and falls back to the Accessibility text.
+- **VS Code and JetBrains copy the whole line** when nothing is selected, so "Nothing selected" doesn't show there. Skipping the copy when Accessibility reports an empty selection needs testing app by app first.
+- **When Accessibility fails outright** (common in Chromium and Electron apps), the copy waits only 0.5 s; a copy that lands later isn't restored.
+- **Restoring the clipboard counts as a change,** so a password manager's timed clear may not happen, and clipboard-history apps record the copied text.
+- **Text in two columns,** picked together, is read line across line.
+- **The picker doesn't cancel when another app takes focus** (Esc then can't reach it; a click anywhere on it, or ⌥⇧Space, does). Whether macOS takes focus from it as it appears needs a live test first.
+- **Recording a shortcut:** the current global shortcuts stay live (pressing one runs it); a shortcut that fails to register at start-up shows only in the terminal; two saves within one round trip can still undo each other.
+- **After an engine restart,** every window holding a reading speaks it again at once, the hidden panel included.
+
 ## 8. Changes to TECHNICAL_DECISION.md
 
 - **§4 (TTS engine decision):** choose **Kokoro** as the first engine. It provides native word timings, so the MVP doesn't need an aligner.
 - **§7 (Alignment engine):** keep the boundary, but defer building any aligner.
 - **New, under Text Processing:** a **speakable-text layer** with source-range mapping is required for technical text (code, file names, URLs, symbols). Built and validated in §7a. It should move into `core/text/` with the next Core work.
   - **Done (2026-10-13):** the speakable layer and sentences now live in `core/src/text/`, and word mapping, lookup and seeking in `core/src/timing/`, as the `@voisynk/core` package. The page uses Core's `buildTimeline` facade. The speakable output for all 7 inputs is byte-identical, and the word ranges for all 42 sample × voice files are identical.
-- **§10–§12 (reading state, playback controls, events):** built as Core's Reader (`core/src/reader/`, 2026-10-14). The page drives all playback through it, via an `<audio>` adapter (`web/src/htmlAudio.ts`). One change from §12: UIs observe **state snapshots** (`getState`/`subscribe`) instead of named events such as `wordChanged`. A word change is a new snapshot whose `currentWord` differs. Known gap: the Reader has no unload command, so after a sample fails to load, the previous audio stays loaded (stopped) behind the error. Play, Space and ←/→ then still play that hidden sample, and the page's error stays on screen. **Closed (2026-10-16):** the page now calls `reader.unload()` before each new text and after any failure (§7f).
+- **§10–§12 (reading state, playback controls, events):** built as Core's Reader (`core/src/reader/`, 2026-10-14). The page drives all playback through it, via an `<audio>` adapter (`web/src/htmlAudio.ts`, now `interfaces/browser/src/htmlAudio.ts`). One change from §12: UIs observe **state snapshots** (`getState`/`subscribe`) instead of named events such as `wordChanged`. A word change is a new snapshot whose `currentWord` differs. Known gap: the Reader has no unload command, so after a sample fails to load, the previous audio stays loaded (stopped) behind the error. Play, Space and ←/→ then still play that hidden sample, and the page's error stays on screen. **Closed (2026-10-16):** the page now calls `reader.unload()` before each new text and after any failure (§7f).
 - **Reading in pieces (2026-10-17):** Core cuts text into pieces and the Reader starts after the first one, so first audio takes about a second instead of 8–20 s. See TECHNICAL_DECISION.md §21.
 - **Speech engine (2026-10-15):** Kokoro runs as a local Python HTTP engine behind Core's `SpeechEngine`, with lazy loading, a disk cache and an optional idle exit. See TECHNICAL_DECISION.md §20 for the numbers, and for the packaging decision (frozen Python sidecar or ONNX) that is still open.
