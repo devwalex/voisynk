@@ -5,6 +5,7 @@
 mod catalog;
 mod engine;
 mod helper;
+mod paths;
 mod placement;
 mod settings;
 
