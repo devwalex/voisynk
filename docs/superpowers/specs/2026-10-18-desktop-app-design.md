@@ -122,7 +122,8 @@ experiments/day3-timing/web/      # imports the browser adapters from @voisynk/b
   - **A corner:** 16 points in from that corner of the display's work area (not under the menu bar or the Dock).
   - The panel is always kept within the display, horizontally and vertically.
 - **The engine** (`engine.rs`):
-  - **Start:** at app start, in `<repo>/adapters/speech/kokoro`, run `uv run server.py --port 0 --device <setting> --allow-origin <the app's window origin> --exit-with <the app's process id> --keep-warm 3`.
+  - **Start:** at app start, in `<repo>/adapters/speech/kokoro`, run `uv run server.py --port 0 --device <setting> --allow-origin <the app's window origin> --exit-with <the app's process id> --keep-warm 3`, with `--offline` after `run` when the engine's environment (`.venv`) exists.
+    - `--offline`: without it, `uv` re-checks `en_core_web_sm` (a direct-URL package on GitHub) whenever its cached answer expires, and a slow GitHub made a start fail after 80 s. Installed, the engine needs no network. A fresh clone's first start (no `.venv`) runs online to download the packages, and so does the one automatic retry, so a changed `uv.lock` that needs new packages still starts.
     - The origin is `http://localhost:1420` while developing with the Vite dev server, and `tauri://localhost` for a built app.
     - `--exit-with`: if the app crashes or is killed, the engine (about 2 GB) doesn't stay behind.
     - `--keep-warm 3`: macOS pages an idle engine out of memory, and the next reading waited 1.3–3.6 s for it to come back.

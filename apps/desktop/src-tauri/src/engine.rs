@@ -2,6 +2,8 @@
 //! It follows the engine's log for its address and readiness, restarts it once if it exits on its own, and
 //! stops it with SIGTERM (then SIGKILL after 5 s) when the app quits or the device changes; if the app dies
 //! without quitting, the engine notices (--exit-with) and exits by itself.
+//! Once the engine is installed (its .venv exists), `uv run --offline` starts it, so a start never waits for the
+//! network; a fresh clone's first start, and the one automatic retry, run online and can download packages.
 //!
 //! Locks: `lifecycle` is held for the whole of a start or a stop, so two can't interleave and leave an engine
 //! running that nobody tracks. `inner` is taken after `lifecycle` (never the other way round) and held only for
@@ -162,7 +164,7 @@ impl Engine {
         }
         self.halt();
         self.inner.lock().unwrap().restarts = 0;
-        self.spawn(&device());
+        self.spawn(&device(), false);
     }
 
     /// Stop the engine for good, when the app quits: a start or restart still waiting for `lifecycle` then does
@@ -174,6 +176,7 @@ impl Engine {
     }
 
     /// Restart the engine after it exited on its own, unless it was started or stopped since then, or the app quit.
+    /// This retry runs online, so it can download what an offline start lacked.
     fn respawn(&self, device: &str, generation: u64) {
         let _lifecycle = self.lifecycle.lock().unwrap();
         let (current, closed) = {
@@ -181,7 +184,7 @@ impl Engine {
             (inner.generation, inner.closed)
         };
         if current == generation && !closed {
-            self.spawn(device);
+            self.spawn(device, true);
         }
     }
 
@@ -200,10 +203,15 @@ impl Engine {
         self.publish(change);
     }
 
-    /// Start an engine on `device`, and the threads that follow it. Called with `lifecycle` held and no engine running.
-    fn spawn(&self, device: &str) {
+    /// Start an engine on `device`, and the threads that follow it: offline when it's installed, unless `retrying`
+    /// (see `uv_offline`). Called with `lifecycle` held and no engine running; `inner` isn't held yet.
+    fn spawn(&self, device: &str, retrying: bool) {
+        let offline = uv_offline(self.engine_dir().join(".venv").is_dir(), retrying);
         let spawned = match find_uv() {
-            Some(uv) => self.command(&uv, device).spawn().map_err(|err| format!("Could not start the speech engine: {err}")),
+            Some(uv) => {
+                self.note(start_note(offline));
+                self.command(&uv, device, offline).spawn().map_err(|err| format!("Could not start the speech engine: {err}"))
+            }
             None => Err("Install uv to run the speech engine: https://docs.astral.sh/uv/".to_string()),
         };
         let mut inner = self.inner.lock().unwrap();
@@ -233,16 +241,24 @@ impl Engine {
         self.watch(device.to_string(), generation);
     }
 
-    /// `uv run server.py …` for `device`, in a process group of its own.
-    fn command(&self, uv: &Path, device: &str) -> Command {
+    /// The engine's project, which `uv run` runs in: adapters/speech/kokoro.
+    fn engine_dir(&self) -> PathBuf {
+        self.repo.join("adapters/speech/kokoro")
+    }
+
+    /// `uv run [--offline] server.py …` for `device`, in a process group of its own.
+    fn command(&self, uv: &Path, device: &str, offline: bool) -> Command {
         let app_pid = std::process::id().to_string();
         let mut command = Command::new(uv);
         command
+            // --offline: uv uses its cache and checks nothing online. Without it, uv re-checks en_core_web_sm (a
+            // direct-URL package on GitHub) whenever its cached answer expires, and a slow GitHub failed the start.
+            .args(uv_run_args(offline))
             // --exit-with: if the app crashes or is killed, the engine (about 2 GB) doesn't stay behind.
             // --keep-warm: macOS pages an idle engine out, and the next reading would wait seconds for it.
-            .args(["run", "server.py", "--port", "0", "--device", device, "--allow-origin", &self.origin, "--exit-with", &app_pid])
+            .args(["--port", "0", "--device", device, "--allow-origin", &self.origin, "--exit-with", &app_pid])
             .args(["--keep-warm", KEEP_WARM_MINUTES])
-            .current_dir(self.repo.join("adapters/speech/kokoro"))
+            .current_dir(self.engine_dir())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -374,6 +390,26 @@ pub fn after_exit(restarts: u32) -> AfterExit {
     if restarts == 0 { AfterExit::Restart } else { AfterExit::Fail }
 }
 
+/// Whether `uv run` starts the engine offline: when its environment (.venv) exists, except for the automatic retry.
+pub fn uv_offline(venv_exists: bool, retrying: bool) -> bool {
+    venv_exists && !retrying
+}
+
+/// `uv`'s arguments up to the engine's own: `run [--offline] server.py`.
+pub fn uv_run_args(offline: bool) -> &'static [&'static str] {
+    if offline { &["run", "--offline", "server.py"] } else { &["run", "server.py"] }
+}
+
+/// The engine log's note on how the engine is being started, in the style of the windows' headers (without their
+/// time: the engine's own lines around it carry one).
+pub fn start_note(offline: bool) -> &'static str {
+    if offline {
+        "── Starting the speech engine (offline: uv checks nothing online) ──"
+    } else {
+        "── Starting the speech engine (online: uv may download packages) ──"
+    }
+}
+
 /// Move the log at `path` to `<path>.1` (replacing an older one) when it's over `limit` bytes, so a new one starts.
 fn rotate_log(path: &Path, limit: u64) {
     if fs::metadata(path).is_ok_and(|meta| meta.len() > limit) {
@@ -392,6 +428,26 @@ mod tests {
         assert_eq!(after_exit(0), AfterExit::Restart);
         assert_eq!(after_exit(1), AfterExit::Fail);
         assert_eq!(after_exit(7), AfterExit::Fail);
+    }
+
+    #[test]
+    fn starts_offline_once_the_engine_is_installed() {
+        assert!(uv_offline(true, false)); // installed: no network needed
+        assert!(!uv_offline(false, false)); // a fresh clone's first start downloads the packages
+        assert!(!uv_offline(true, true)); // the automatic retry goes online (e.g. uv.lock needs new packages)
+        assert!(!uv_offline(false, true));
+    }
+
+    #[test]
+    fn puts_offline_right_after_run() {
+        assert_eq!(uv_run_args(true), ["run", "--offline", "server.py"]);
+        assert_eq!(uv_run_args(false), ["run", "server.py"]);
+    }
+
+    #[test]
+    fn notes_how_the_engine_was_started() {
+        assert_eq!(start_note(true), "── Starting the speech engine (offline: uv checks nothing online) ──");
+        assert_eq!(start_note(false), "── Starting the speech engine (online: uv may download packages) ──");
     }
 
     #[test]

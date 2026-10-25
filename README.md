@@ -39,7 +39,7 @@ uv run python -m unittest                    # the engine's tests (no model need
 
 ### The desktop app (macOS 15.2 or later)
 
-It needs [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Xcode's Swift. The app starts the speech engine itself.
+It needs [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Xcode's Swift. The app starts the speech engine itself. Its first start needs the internet to download the engine's packages; later starts don't.
 
 ```bash
 (cd adapters/macos && swift build -c release)   # the macOS helper; swift test runs its tests
