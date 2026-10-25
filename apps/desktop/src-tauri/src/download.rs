@@ -62,7 +62,7 @@ pub fn hex(bytes: &[u8]) -> String {
 
 /// Download `file` to `dest`, calling `on_progress` with the bytes of it on disk so far. `cancelled` is asked every
 /// 200 ms; a cancelled download keeps its `.part` file for next time. Passing trouble (a dropped connection, a stall, a
-/// 5xx) is retried up to 3 times, each resuming from the `.part` file. curl is a separate process, so a caller that is
+/// 5xx) is retried up to 3 times in a row without progress, each resuming from the `.part` file. curl is a separate process, so a caller that is
 /// quitting must cancel and wait for `fetch` to return, or curl outlives the app.
 pub fn fetch(file: &FileEntry, dest: &Path, on_progress: &mut dyn FnMut(u64), cancelled: &dyn Fn() -> bool) -> Result<(), Stop> {
     let part = part_path(dest);
@@ -76,14 +76,21 @@ pub fn fetch(file: &FileEntry, dest: &Path, on_progress: &mut dyn FnMut(u64), ca
     }
     let (mut retries, mut restarted) = (0, false);
     while size() < file.size {
-        match curl(file, &part, size() > 0, on_progress, cancelled) {
+        let before = size();
+        match curl(file, &part, before > 0, on_progress, cancelled) {
             Ok(()) => break,
             // The server can't continue a download (it ignored the Range request): start over, once.
             Err(Curl::NoResume) if !restarted => {
                 restarted = true;
                 fs::remove_file(&part).map_err(couldnt_save)?;
             }
-            Err(err) if retries < RETRIES && err.is_passing() => {
+            Err(err) if err.is_passing() => {
+                if size() > before {
+                    retries = 0; // it got somewhere: the retries are for a link that's making no headway
+                }
+                if retries >= RETRIES {
+                    return Err(err.stop(file));
+                }
                 retries += 1;
                 pause(cancelled)?;
             }
@@ -240,6 +247,8 @@ mod tests {
         CutAfter(usize),
         /// Cuts the first connection after this many bytes; honours Range on every later one.
         CutFirst(usize),
+        /// Cuts the first connection after this many bytes; every later one honours Range but sends nothing.
+        CutThenNothing(usize),
         /// 503 to everything.
         Unavailable,
         /// 1 KB every 50 ms.
@@ -275,12 +284,13 @@ mod tests {
                     seen.push(range.clone());
                     seen.len() - 1
                 };
-                let honours = matches!(mode, Mode::Ranges | Mode::CutAfter(_) | Mode::CutFirst(_));
+                let honours = matches!(mode, Mode::Ranges | Mode::CutAfter(_) | Mode::CutFirst(_) | Mode::CutThenNothing(_));
                 let from = range.trim_end_matches('-').parse::<usize>().ok().filter(|_| honours);
                 let start = from.unwrap_or(0);
                 let end = match mode {
                     Mode::CutAfter(n) => (start + n).min(body.len()),
-                    Mode::CutFirst(n) if connection == 0 => n,
+                    Mode::CutFirst(n) | Mode::CutThenNothing(n) if connection == 0 => n,
+                    Mode::CutThenNothing(_) => start,
                     _ => body.len(),
                 };
                 let _ = match mode {
@@ -347,17 +357,17 @@ mod tests {
     fn continues_a_download_that_stopped() {
         let (body, dir) = (body(), scratch("resume"));
         let dest = dir.join("voices/af_heart.pt");
-        // Every connection ends after 10 000 bytes; fetch resumes after each, 4 attempts in all, then gives up.
-        let cut = serve(body.clone(), Mode::CutAfter(10_000));
+        // The first connection ends after 10 000 bytes and later ones send nothing: fetch tries 4 times, then gives up.
+        let cut = serve(body.clone(), Mode::CutThenNothing(10_000));
         let stopped = fetch(&entry(&cut.url, &body), &dest, &mut |_| {}, &never).unwrap_err();
         assert_eq!(stopped, Stop::Failed("The download of voices/af_heart.pt stopped before the end: check your internet connection.".into()));
-        assert_eq!(*cut.ranges.lock().unwrap(), ["", "10000-", "20000-", "30000-"]);
-        assert_eq!(fs::metadata(part_path(&dest)).unwrap().len(), 40_000);
+        assert_eq!(*cut.ranges.lock().unwrap(), ["", "10000-", "10000-", "10000-"]);
+        assert_eq!(fs::metadata(part_path(&dest)).unwrap().len(), 10_000);
 
         let server = serve(body.clone(), Mode::Ranges);
         fetch(&entry(&server.url, &body), &dest, &mut |_| {}, &never).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), body);
-        assert_eq!(*server.ranges.lock().unwrap(), ["40000-"]);
+        assert_eq!(*server.ranges.lock().unwrap(), ["10000-"]);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -369,6 +379,17 @@ mod tests {
         fetch(&entry(&server.url, &body), &dest, &mut |_| {}, &never).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), body);
         assert_eq!(*server.ranges.lock().unwrap(), ["", "10000-"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_retrying_while_it_makes_progress() {
+        let (body, dir) = (body(), scratch("progress"));
+        let dest = dir.join("voices/af_heart.pt");
+        let server = serve(body.clone(), Mode::CutAfter(10_000)); // every connection ends early, but adds 10 000 bytes
+        fetch(&entry(&server.url, &body), &dest, &mut |_| {}, &never).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), body);
+        assert_eq!(server.ranges.lock().unwrap().len(), 7);
         fs::remove_dir_all(dir).unwrap();
     }
 
