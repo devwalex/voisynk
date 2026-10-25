@@ -2,8 +2,10 @@
 //! It follows the engine's log for its address and readiness, restarts it once if it exits on its own, and
 //! stops it with SIGTERM (then SIGKILL after 5 s) when the app quits or the device changes; if the app dies
 //! without quitting, the engine notices (--exit-with) and exits by itself.
-//! Once the engine is installed (its .venv exists), `uv run --offline` starts it, so a start never waits for the
-//! network; a fresh clone's first start, and the one automatic retry, run online and can download packages.
+//! Once the engine is installed (its .venv exists; a partial one fails offline, and the online retry completes it),
+//! `uv run --offline` starts it, so a start never waits for the network. A fresh clone's first start, and the one
+//! automatic retry after uv itself failed (before the engine printed its address), run online and can download
+//! packages; a retry after the engine crashed stays offline.
 //!
 //! Locks: `lifecycle` is held for the whole of a start or a stop, so two can't interleave and leave an engine
 //! running that nobody tracks. `inner` is taken after `lifecycle` (never the other way round) and held only for
@@ -176,15 +178,16 @@ impl Engine {
     }
 
     /// Restart the engine after it exited on its own, unless it was started or stopped since then, or the app quit.
-    /// This retry runs online, so it can download what an offline start lacked.
-    fn respawn(&self, device: &str, generation: u64) {
+    /// After `uv_failure` (an exit before the engine printed its address) the retry runs online, so it can download
+    /// what an offline start lacked; after a crash it follows the .venv rule.
+    fn respawn(&self, device: &str, generation: u64, uv_failure: bool) {
         let _lifecycle = self.lifecycle.lock().unwrap();
         let (current, closed) = {
             let inner = self.inner.lock().unwrap();
             (inner.generation, inner.closed)
         };
         if current == generation && !closed {
-            self.spawn(device, true);
+            self.spawn(device, uv_failure);
         }
     }
 
@@ -203,10 +206,11 @@ impl Engine {
         self.publish(change);
     }
 
-    /// Start an engine on `device`, and the threads that follow it: offline when it's installed, unless `retrying`
-    /// (see `uv_offline`). Called with `lifecycle` held and no engine running; `inner` isn't held yet.
-    fn spawn(&self, device: &str, retrying: bool) {
-        let offline = uv_offline(self.engine_dir().join(".venv").is_dir(), retrying);
+    /// Start an engine on `device`, and the threads that follow it: offline when it's installed, unless this retries
+    /// after uv itself failed (see `uv_offline`). Called with `lifecycle` held and no engine running; `inner` isn't
+    /// held yet.
+    fn spawn(&self, device: &str, retrying_after_uv_failure: bool) {
+        let offline = uv_offline(self.engine_dir().join(".venv").is_dir(), retrying_after_uv_failure);
         let spawned = match find_uv() {
             Some(uv) => {
                 self.note(start_note(offline));
@@ -322,8 +326,9 @@ impl Engine {
             match after_exit(inner.restarts) {
                 AfterExit::Restart => {
                     inner.restarts += 1;
+                    let uv_failure = uv_failed(inner.url.is_some());
                     drop(inner);
-                    engine.respawn(&device, generation);
+                    engine.respawn(&device, generation, uv_failure);
                 }
                 AfterExit::Fail => {
                     let lines: Vec<String> = inner.last_lines.iter().cloned().collect();
@@ -390,9 +395,16 @@ pub fn after_exit(restarts: u32) -> AfterExit {
     if restarts == 0 { AfterExit::Restart } else { AfterExit::Fail }
 }
 
-/// Whether `uv run` starts the engine offline: when its environment (.venv) exists, except for the automatic retry.
-pub fn uv_offline(venv_exists: bool, retrying: bool) -> bool {
-    venv_exists && !retrying
+/// Whether `uv run` starts the engine offline: when its environment (.venv) exists, except for the automatic retry
+/// after uv itself failed (it may need to download packages).
+pub fn uv_offline(venv_exists: bool, retrying_after_uv_failure: bool) -> bool {
+    venv_exists && !retrying_after_uv_failure
+}
+
+/// Whether an exit nobody asked for was uv's (or the install's) rather than the engine's: the engine hadn't printed
+/// its address yet.
+pub fn uv_failed(printed_address: bool) -> bool {
+    !printed_address
 }
 
 /// `uv`'s arguments up to the engine's own: `run [--offline] server.py`.
@@ -436,6 +448,17 @@ mod tests {
         assert!(!uv_offline(false, false)); // a fresh clone's first start downloads the packages
         assert!(!uv_offline(true, true)); // the automatic retry goes online (e.g. uv.lock needs new packages)
         assert!(!uv_offline(false, true));
+    }
+
+    #[test]
+    fn retries_online_only_after_uv_itself_failed() {
+        // No address yet: uv (or the install) failed, and the retry goes online to download what's missing.
+        assert!(uv_failed(false));
+        assert!(!uv_offline(true, uv_failed(false)));
+        // The engine had printed its address, so it crashed while running: the retry stays offline.
+        assert!(!uv_failed(true));
+        assert!(uv_offline(true, uv_failed(true)));
+        assert!(!uv_offline(false, uv_failed(true))); // no .venv: online, as for any start
     }
 
     #[test]
