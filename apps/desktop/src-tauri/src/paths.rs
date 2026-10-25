@@ -55,7 +55,7 @@ impl Paths {
 }
 
 /// The data folder: ~/Library/Application Support/Voisynk, or "Voisynk Dev" when running from the repository.
-pub fn data_dir(home: &Path, development: bool) -> PathBuf {
+fn data_dir(home: &Path, development: bool) -> PathBuf {
     home.join("Library/Application Support").join(if development { "Voisynk Dev" } else { "Voisynk" })
 }
 
@@ -65,7 +65,7 @@ fn uv_cache(home: &Path) -> PathBuf {
 
 /// uv on the PATH, or in the places its installers use (an app started from Finder gets a short PATH).
 fn find_uv(home: &Path, path_var: Option<&OsStr>) -> Option<PathBuf> {
-    let mut places: Vec<PathBuf> = path_var.map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+    let mut places: Vec<PathBuf> = path_var.map(|p| std::env::split_paths(p).filter(|dir| dir.is_absolute()).collect()).unwrap_or_default();
     places.extend([home.join(".local/bin"), home.join(".cargo/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
     places.into_iter().map(|dir| dir.join("uv")).find(|path| path.is_file())
 }
@@ -113,6 +113,8 @@ mod tests {
         assert_eq!(find_uv(&home, None), Some(home.join(".local/bin/uv")));
         touch(&bin.join("uv"));
         assert_eq!(find_uv(&home, Some(bin.as_os_str())), Some(bin.join("uv")));
+        // Empty and relative PATH entries are ignored, not searched in the current directory.
+        assert_eq!(find_uv(&home, Some(std::ffi::OsString::from(":relative-dir").as_os_str())), Some(home.join(".local/bin/uv")));
         fs::remove_dir_all(home).unwrap();
         fs::remove_dir_all(bin).unwrap();
     }
@@ -132,6 +134,8 @@ mod tests {
         assert_eq!(paths.uv.as_ref().unwrap(), &executables.join("uv"));
         assert_eq!(paths.catalog(), resources.join("engines/catalog.json"));
         assert_eq!(paths.data, home.join("Library/Application Support/Voisynk"));
+        assert_eq!(paths.uv_cache, home.join("Library/Caches/Voisynk/uv"));
+        assert_eq!(paths.engines, resources.join("engines"));
         fs::remove_dir_all(app).unwrap();
         fs::remove_dir_all(home).unwrap();
     }
