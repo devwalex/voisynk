@@ -1,8 +1,6 @@
 """Tests for server.py with a fake synthesizer: no model, no network. Run: uv run python -m unittest -v"""
 
 import argparse
-import contextlib
-import io
 import http.client
 import json
 import logging
@@ -661,12 +659,12 @@ class LocalFilesTest(unittest.TestCase):
     def test_the_server_refuses_a_folder_with_files_missing(self) -> None:
         empty = self.dir / "empty"
         empty.mkdir()
-        stderr = io.StringIO()
-        with mock.patch.object(sys, "argv", ["server.py", "--models-dir", str(empty)]), contextlib.redirect_stderr(stderr):
-            with self.assertRaises(SystemExit) as raised:
-                server.main()
-        self.assertEqual(raised.exception.code, 2)
-        self.assertIn("config.json", stderr.getvalue())
+        result = subprocess.run(
+            [sys.executable, str(Path(server.__file__)), "--models-dir", str(empty)],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("config.json", result.stderr)
 
     def test_turns_the_hub_offline_and_hands_kokoro_the_voice_files(self) -> None:
         os.environ.pop("HF_HUB_OFFLINE", None)
