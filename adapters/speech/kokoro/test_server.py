@@ -627,5 +627,63 @@ class QuietPhonemizerTest(unittest.TestCase):
             logging.getLogger("phonemizer").warning("words count mismatch on 100.0%% of the lines (1/1)")
 
 
+class LocalFilesTest(unittest.TestCase):
+    """--models-dir: the model, its config and the voices come from a folder (the desktop app's setup), never the Hub."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="voisynk-models-"))
+        (self.dir / "voices").mkdir()
+        for name in ["config.json", kokoro_engine.MODEL_FILE, "voices/af_heart.pt", "voices/bf_emma.pt"]:
+            (self.dir / name).write_bytes(b"x")
+        # use_local_files changes the engine's state and the environment: undo both after each test.
+        patches = [mock.patch.object(kokoro_engine, "_models_dir", None), mock.patch.dict(os.environ)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_needs_every_file_and_names_the_first_one_missing(self) -> None:
+        (self.dir / "voices/bf_emma.pt").unlink()
+        with self.assertRaisesRegex(ValueError, r"voices/bf_emma\.pt is missing"):
+            kokoro_engine.use_local_files(self.dir, VOICES)
+        self.assertIsNone(kokoro_engine._models_dir)
+
+    def test_turns_the_hub_offline_and_hands_kokoro_the_voice_files(self) -> None:
+        os.environ.pop("HF_HUB_OFFLINE", None)
+        kokoro_engine.use_local_files(self.dir, VOICES)
+        self.assertEqual(os.environ["HF_HUB_OFFLINE"], "1")
+        self.assertEqual(kokoro_engine._voice_file("af_heart"), str(self.dir / "voices/af_heart.pt"))
+
+    def test_without_a_folder_kokoro_gets_the_voice_name(self) -> None:
+        self.assertEqual(kokoro_engine._voice_file("af_heart"), "af_heart")
+
+    def test_builds_the_model_from_the_local_files(self) -> None:
+        kokoro_engine.use_local_files(self.dir, VOICES)
+        fake = mock.Mock()
+        with mock.patch.dict(sys.modules, {"kokoro": fake}), mock.patch.object(
+            kokoro_engine, "_espeak_fixed", True
+        ), mock.patch.object(kokoro_engine, "_model", None), mock.patch.object(
+            kokoro_engine, "_pipelines", {}
+        ), mock.patch.object(kokoro_engine, "_device", "cpu"):
+            kokoro_engine._pipeline_for("af_heart")
+        fake.KModel.assert_called_once_with(
+            repo_id=kokoro_engine.REPO_ID,
+            config=str(self.dir / "config.json"),
+            model=str(self.dir / kokoro_engine.MODEL_FILE),
+        )
+
+    def test_synthesis_speaks_with_the_voice_file(self) -> None:
+        kokoro_engine.use_local_files(self.dir, VOICES)
+        heard: list[str] = []
+
+        def pipeline(_text, voice):
+            heard.append(voice)
+            return iter(())
+
+        with mock.patch.object(kokoro_engine, "_pipeline_for", return_value=pipeline), tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(kokoro_engine.SynthesisError):  # no audio from the stand-in pipeline
+                kokoro_engine.synthesize("Hello.", "bf_emma", Path(tmp) / "out.wav")
+        self.assertEqual(heard, [str(self.dir / "voices/bf_emma.pt")])
+
+
 if __name__ == "__main__":
     unittest.main()
