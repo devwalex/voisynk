@@ -9,6 +9,7 @@ mod helper;
 mod paths;
 mod placement;
 mod settings;
+mod setup;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};

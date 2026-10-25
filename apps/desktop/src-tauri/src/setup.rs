@@ -1,0 +1,397 @@
+//! Installing an engine into the data folder (engines/<id>): its Python environment (`uv sync` from the engine's
+//! uv.lock, with a Python that uv downloads) and its files (the catalog's, each checked against its sha256).
+//! installed.json records what an install was made from, so an update that changes either sets the engine up again.
+//! It's written last, so an interrupted setup simply runs again; setup.lock keeps two copies of the app from setting
+//! up at once.
+
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::catalog::{EngineEntry, Environment, Platform};
+use crate::download::{self, hex, Stop};
+use crate::paths::Paths;
+
+/// One engine's install: where its code is, and where setup puts its environment and files.
+#[derive(Clone, Debug)]
+pub struct Install {
+    pub name: String,
+    pub platform: Platform,
+    /// The engine's code: pyproject.toml, uv.lock, server.py, …
+    pub source: PathBuf,
+    /// The data folder's engines/<id>.
+    pub home: PathBuf,
+    /// uv's Python installs, shared by the engines.
+    pub python: PathBuf,
+    pub uv: Result<PathBuf, String>,
+    pub uv_cache: PathBuf,
+}
+
+/// What an install was made from: the sha256 of the engine's uv.lock and of its file list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Record {
+    pub lock: String,
+    pub files: String,
+}
+
+/// What setup has to do.
+#[derive(Debug, PartialEq)]
+pub enum Needs {
+    Nothing,
+    /// Install the files that are missing, and the environment too if `environment`.
+    Setup { environment: bool },
+}
+
+/// Which step setup is on, for the windows.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Step {
+    Environment,
+    Files,
+}
+
+/// What setup needs from the app.
+pub trait Host {
+    /// Run `command` to its end with its output in the engine log: Ok(true) if it succeeded. Stopped early (the
+    /// app is quitting, or the engine was restarted), it's Err(Stop::Cancelled).
+    fn run(&self, command: Command) -> Result<bool, Stop>;
+    /// The step under way; for the files, `done` of `total` bytes.
+    fn progress(&self, step: Step, done: u64, total: u64);
+    fn cancelled(&self) -> bool;
+    /// A line for the engine log.
+    fn note(&self, line: &str);
+}
+
+impl Install {
+    pub fn new(paths: &Paths, engine: &EngineEntry, platform: &Platform) -> Install {
+        Install {
+            name: engine.name.clone(),
+            platform: platform.clone(),
+            source: paths.engines.join(&engine.source),
+            home: paths.data.join("engines").join(&engine.id),
+            python: paths.data.join("python"),
+            uv: paths.uv.clone(),
+            uv_cache: paths.uv_cache.clone(),
+        }
+    }
+
+    /// The engine's Python environment.
+    pub fn env(&self) -> PathBuf {
+        self.home.join("env")
+    }
+
+    /// The engine's downloaded files.
+    pub fn files(&self) -> PathBuf {
+        self.home.join("files")
+    }
+
+    /// The Python that runs the engine.
+    pub fn interpreter(&self) -> PathBuf {
+        self.env().join("bin/python")
+    }
+
+    fn record_path(&self) -> PathBuf {
+        self.home.join("installed.json")
+    }
+
+    /// What this app's copy of the engine would record once installed.
+    pub fn wanted(&self) -> io::Result<Record> {
+        let lock = fs::read(self.source.join("uv.lock"))?;
+        let files = serde_json::to_vec(&self.platform.files).map_err(io::Error::other)?;
+        Ok(Record { lock: hex(&Sha256::digest(lock)), files: hex(&Sha256::digest(files)) })
+    }
+
+    /// What the last finished setup recorded, if any.
+    pub fn recorded(&self) -> Option<Record> {
+        serde_json::from_slice(&fs::read(self.record_path()).ok()?).ok()
+    }
+
+    /// Whether this engine was ever set up here (an update then isn't a first launch).
+    pub fn ever_installed(&self) -> bool {
+        self.record_path().is_file()
+    }
+
+    pub fn needs(&self) -> io::Result<Needs> {
+        Ok(needs(self.recorded().as_ref(), &self.wanted()?))
+    }
+
+    /// For Repair: forget the environment, so the next setup installs it again (the files are kept: they're checked).
+    pub fn forget_environment(&self) -> io::Result<()> {
+        for result in [fs::remove_file(self.record_path()), fs::remove_dir_all(self.env())] {
+            match result {
+                Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What setup has to do, given what was `recorded` and what's `wanted`.
+pub fn needs(recorded: Option<&Record>, wanted: &Record) -> Needs {
+    match recorded {
+        Some(recorded) if recorded == wanted => Needs::Nothing,
+        Some(recorded) if recorded.lock == wanted.lock => Needs::Setup { environment: false },
+        _ => Needs::Setup { environment: true },
+    }
+}
+
+/// `uv sync` of the engine's uv.lock into its environment, with a Python uv downloads into the data folder (never
+/// Homebrew's or the system's, which can change under it). The engine's folder isn't written to: inside the app it
+/// is part of the signed bundle. The packages are compiled to bytecode here, in setup: else the engine's first start
+/// compiles them, and its first model load took over a minute instead of seconds.
+pub fn uv_sync(install: &Install, uv: &Path) -> Command {
+    let mut command = Command::new(uv);
+    command
+        .args(["sync", "--frozen", "--no-dev", "--compile-bytecode", "--python-preference", "only-managed"])
+        .args(["--no-progress", "--color", "never"])
+        .current_dir(&install.source)
+        .env("UV_PROJECT_ENVIRONMENT", install.env())
+        .env("UV_PYTHON_INSTALL_DIR", &install.python)
+        .env("UV_CACHE_DIR", &install.uv_cache);
+    command
+}
+
+/// Set the engine up: its environment if its uv.lock changed (or it was never installed), then any file that's
+/// missing or damaged, then installed.json.
+pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
+    let failed = |what: &str, err: io::Error| Stop::Failed(format!("Couldn't {what}: {err}"));
+    fs::create_dir_all(&install.home).map_err(|err| failed("make the engine's folder", err))?;
+    let lock = File::create(install.home.join("setup.lock")).map_err(|err| failed("make the setup lock", err))?;
+    if lock.try_lock().is_err() {
+        host.note("── Waiting for another copy of Voisynk to finish setting up ──");
+        lock.lock().map_err(|err| failed("wait for the setup lock", err))?;
+    }
+    // Checked under the lock: another copy may have just finished.
+    let wanted = install.wanted().map_err(|err| failed("read the engine's uv.lock", err))?;
+    let environment = match needs(install.recorded().as_ref(), &wanted) {
+        Needs::Nothing => return Ok(()),
+        Needs::Setup { environment } => environment,
+    };
+    host.note(&format!("── Setting up {} ──", install.name));
+    if environment {
+        match install.platform.environment {
+            Environment::UvLock => {
+                host.progress(Step::Environment, 0, 0);
+                let uv = install.uv.clone().map_err(Stop::Failed)?;
+                if !host.run(uv_sync(install, &uv))? {
+                    return Err(Stop::Failed("Couldn't install the speech engine's packages. The log has uv's messages.".into()));
+                }
+            }
+        }
+    }
+    let files = install.files();
+    let missing: Vec<_> = install.platform.files.iter().filter(|file| !download::is_present(&files.join(&file.path), &file.sha256)).collect();
+    let total: u64 = missing.iter().map(|file| file.size).sum();
+    let mut done = 0;
+    for file in missing {
+        host.progress(Step::Files, done, total);
+        download::fetch(file, &files.join(&file.path), &mut |bytes| host.progress(Step::Files, done + bytes, total), &|| host.cancelled())?;
+        done += file.size;
+    }
+    let record = serde_json::to_vec_pretty(&wanted).map_err(|err| failed("record the install", io::Error::other(err)))?;
+    let temporary = install.home.join("installed.json.tmp");
+    fs::write(&temporary, record).and_then(|_| fs::rename(&temporary, install.record_path())).map_err(|err| failed("record the install", err))?;
+    host.note(&format!("── {} is set up ──", install.name));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::FileEntry;
+    use std::cell::RefCell;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("voisynk-setup-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// An install in `dir`: the engine's code in source/ (with a uv.lock), two files to fetch from served/ (file://).
+    fn install(dir: &Path) -> Install {
+        fs::create_dir_all(dir.join("source")).unwrap();
+        fs::write(dir.join("source/uv.lock"), "version = 1\n").unwrap();
+        fs::create_dir_all(dir.join("served/voices")).unwrap();
+        let file = |path: &str, body: &[u8]| {
+            fs::write(dir.join("served").join(path), body).unwrap();
+            FileEntry {
+                url: format!("file://{}", dir.join("served").join(path).display()),
+                path: path.into(),
+                size: body.len() as u64,
+                sha256: hex(&Sha256::digest(body)),
+            }
+        };
+        let files = vec![file("config.json", b"{}"), file("voices/af_heart.pt", &[7; 5000])];
+        Install {
+            name: "Kokoro".into(),
+            platform: Platform { environment: Environment::UvLock, files, run: vec!["server.py".into()] },
+            source: dir.join("source"),
+            home: dir.join("data/engines/kokoro"),
+            python: dir.join("data/python"),
+            uv: Ok(PathBuf::from("/bin/uv")),
+            uv_cache: dir.join("cache/uv"),
+        }
+    }
+
+    /// A Host that records what setup asks of it; `run` doesn't run anything, it answers `uv_succeeds`.
+    #[derive(Default)]
+    struct Fake {
+        uv_succeeds: bool,
+        cancel: bool,
+        runs: RefCell<Vec<String>>,
+        progress: RefCell<Vec<(Step, u64, u64)>>,
+        notes: RefCell<Vec<String>>,
+    }
+
+    impl Host for Fake {
+        fn run(&self, command: Command) -> Result<bool, Stop> {
+            let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+            self.runs.borrow_mut().push(args.join(" "));
+            Ok(self.uv_succeeds)
+        }
+        fn progress(&self, step: Step, done: u64, total: u64) {
+            self.progress.borrow_mut().push((step, done, total));
+        }
+        fn cancelled(&self) -> bool {
+            self.cancel
+        }
+        fn note(&self, line: &str) {
+            self.notes.borrow_mut().push(line.into());
+        }
+    }
+
+    fn uv_works() -> Fake {
+        Fake { uv_succeeds: true, ..Fake::default() }
+    }
+
+    #[test]
+    fn knows_what_an_install_needs() {
+        let wanted = Record { lock: "l".into(), files: "f".into() };
+        assert_eq!(needs(None, &wanted), Needs::Setup { environment: true });
+        assert_eq!(needs(Some(&wanted), &wanted), Needs::Nothing);
+        let new_lock = Record { lock: "old".into(), files: "f".into() };
+        assert_eq!(needs(Some(&new_lock), &wanted), Needs::Setup { environment: true });
+        let new_files = Record { lock: "l".into(), files: "old".into() };
+        assert_eq!(needs(Some(&new_files), &wanted), Needs::Setup { environment: false });
+    }
+
+    #[test]
+    fn records_the_lock_and_the_file_list() {
+        let dir = scratch("record");
+        let mut install = install(&dir);
+        let first = install.wanted().unwrap();
+        assert_eq!(first.lock, hex(&Sha256::digest(b"version = 1\n")));
+        fs::write(dir.join("source/uv.lock"), "version = 2\n").unwrap();
+        assert_ne!(install.wanted().unwrap().lock, first.lock);
+        install.platform.files.pop();
+        assert_ne!(install.wanted().unwrap().files, first.files);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn syncs_the_lock_into_the_data_folder_with_uvs_own_python() {
+        let dir = scratch("uv");
+        let install = install(&dir);
+        let command = uv_sync(&install, Path::new("/bin/uv"));
+        assert_eq!(command.get_program(), "/bin/uv");
+        let args: Vec<_> = command.get_args().collect();
+        let expected = ["sync", "--frozen", "--no-dev", "--compile-bytecode", "--python-preference", "only-managed", "--no-progress", "--color", "never"];
+        assert_eq!(args, expected);
+        assert_eq!(command.get_current_dir(), Some(dir.join("source").as_path()));
+        let envs: Vec<_> = command.get_envs().map(|(key, value)| (key.to_owned(), value.map(|v| v.to_owned()))).collect();
+        for (key, value) in [("UV_PROJECT_ENVIRONMENT", install.env()), ("UV_PYTHON_INSTALL_DIR", install.python.clone()), ("UV_CACHE_DIR", install.uv_cache.clone())] {
+            assert!(envs.contains(&(key.into(), Some(value.into_os_string()))), "{key}");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sets_up_an_engine_once() {
+        let dir = scratch("once");
+        let install = install(&dir);
+        assert!(!install.ever_installed());
+        let host = uv_works();
+        set_up(&install, &host).unwrap();
+        assert_eq!(host.runs.borrow().len(), 1);
+        assert_eq!(fs::read(install.files().join("voices/af_heart.pt")).unwrap(), [7; 5000]);
+        assert_eq!(install.recorded(), Some(install.wanted().unwrap()));
+        assert!(install.ever_installed());
+        let progress = host.progress.borrow();
+        assert_eq!(progress.first(), Some(&(Step::Environment, 0, 0)));
+        assert_eq!(progress.last(), Some(&(Step::Files, 5002, 5002)));
+        assert!(progress.iter().all(|&(_, done, total)| done <= total));
+        assert_eq!(*host.notes.borrow(), ["── Setting up Kokoro ──", "── Kokoro is set up ──"]);
+
+        let again = uv_works();
+        set_up(&install, &again).unwrap();
+        assert!(again.runs.borrow().is_empty() && again.progress.borrow().is_empty());
+        assert_eq!(install.needs().unwrap(), Needs::Nothing);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_lock_installs_the_environment_again_but_not_the_files() {
+        let dir = scratch("update");
+        let install = install(&dir);
+        set_up(&install, &uv_works()).unwrap();
+        fs::write(dir.join("source/uv.lock"), "version = 2\n").unwrap();
+        fs::remove_dir_all(dir.join("served")).unwrap(); // a download would now fail
+        let host = uv_works();
+        set_up(&install, &host).unwrap();
+        assert_eq!(host.runs.borrow().len(), 1);
+        assert_eq!(*host.progress.borrow(), [(Step::Environment, 0, 0)]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replaces_a_damaged_file() {
+        let dir = scratch("damaged");
+        let mut install = install(&dir);
+        set_up(&install, &uv_works()).unwrap();
+        fs::write(install.files().join("config.json"), "{broken").unwrap();
+        fs::remove_file(dir.join("served/voices/af_heart.pt")).unwrap(); // only config.json may be fetched
+        install.platform.run.push("--changed".into()); // not part of the record: still nothing to do
+        assert_eq!(install.needs().unwrap(), Needs::Nothing);
+        fs::remove_file(install.record_path()).unwrap();
+        set_up(&install, &uv_works()).unwrap();
+        assert_eq!(fs::read_to_string(install.files().join("config.json")).unwrap(), "{}");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_or_cancelled_setup_records_nothing() {
+        let dir = scratch("failed");
+        let install = install(&dir);
+        let err = set_up(&install, &Fake::default()).unwrap_err();
+        assert_eq!(err, Stop::Failed("Couldn't install the speech engine's packages. The log has uv's messages.".into()));
+        assert!(!install.ever_installed());
+
+        let cancelled = Fake { uv_succeeds: true, cancel: true, ..Fake::default() };
+        assert_eq!(set_up(&install, &cancelled), Err(Stop::Cancelled));
+        assert!(!install.ever_installed());
+
+        let mut no_uv = install.clone();
+        no_uv.uv = Err("Install uv to set up the speech engine: https://docs.astral.sh/uv/".into());
+        assert_eq!(set_up(&no_uv, &uv_works()), Err(Stop::Failed("Install uv to set up the speech engine: https://docs.astral.sh/uv/".into())));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn repair_forgets_the_environment_but_keeps_the_files() {
+        let dir = scratch("repair");
+        let install = install(&dir);
+        set_up(&install, &uv_works()).unwrap();
+        fs::create_dir_all(install.env().join("bin")).unwrap();
+        install.forget_environment().unwrap();
+        assert!(!install.env().exists() && !install.ever_installed());
+        assert!(install.files().join("config.json").is_file());
+        install.forget_environment().unwrap(); // nothing left to forget: fine
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
