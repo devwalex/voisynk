@@ -2,7 +2,7 @@
 //! the app can install and run. For each platform an engine names how its Python environment is installed, the
 //! files to download (pinned, with their sizes and sha256), and the arguments that run it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path};
 
@@ -81,20 +81,30 @@ pub fn load(path: &Path) -> Result<Catalog, String> {
 pub fn parse(text: &str) -> Result<Catalog, String> {
     let catalog: Catalog = serde_json::from_str(text).map_err(|err| format!("The engine catalog is malformed: {err}"))?;
     for engine in &catalog.engines {
+        let id = &engine.id;
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase() || b == b'-') {
+            return Err(format!("The engine catalog's engine id {id:?} isn't a plain folder name (a-z, 0-9, -)"));
+        }
         inside(&engine.source)?;
-        for file in engine.platforms.values().flat_map(|platform| &platform.files) {
-            inside(&file.path)?;
-            if file.sha256.len() != 64 || !file.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
-                return Err(format!("The engine catalog's sha256 for {} isn't 64 lowercase hex digits", file.path));
+        for platform in engine.platforms.values() {
+            let mut seen = BTreeSet::new();
+            for file in &platform.files {
+                inside(&file.path)?;
+                if !seen.insert(file.path.as_str()) {
+                    return Err(format!("The engine catalog lists {} twice", file.path));
+                }
+                if file.sha256.len() != 64 || !file.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+                    return Err(format!("The engine catalog's sha256 for {} isn't 64 lowercase hex digits", file.path));
+                }
             }
         }
     }
     Ok(catalog)
 }
 
-/// `path` names something inside its folder: relative, not empty, and with no "..".
+/// `path` names something inside its folder: relative, not empty, no "..", and not ending in a slash.
 fn inside(path: &str) -> Result<(), String> {
-    let ok = !path.is_empty() && Path::new(path).components().all(|part| matches!(part, Component::Normal(_)));
+    let ok = !path.is_empty() && !path.ends_with('/') && Path::new(path).components().all(|part| matches!(part, Component::Normal(_)));
     if ok { Ok(()) } else { Err(format!("The engine catalog's path {path:?} leaves its folder")) }
 }
 
@@ -147,11 +157,33 @@ mod tests {
 
     #[test]
     fn refuses_paths_that_leave_their_folder() {
-        for bad in ["../evil", "/etc/passwd", "voices/../../x", "", "./x"] {
+        for bad in ["../evil", "/etc/passwd", "voices/../../x", "", "./x", "voices/"] {
             let err = parse(&with_file_path(bad)).unwrap_err();
             assert!(err.contains("leaves its folder"), "{bad}: {err}");
         }
         assert!(parse(&with_file_path("voices/af_heart.pt")).is_ok());
+    }
+
+    #[test]
+    fn refuses_a_source_that_leaves_its_folder() {
+        let bad = with_file_path("f").replace(r#""source":"x""#, r#""source":"../x""#);
+        assert!(parse(&bad).unwrap_err().contains("leaves its folder"));
+    }
+
+    #[test]
+    fn refuses_an_engine_id_that_is_not_a_plain_folder_name() {
+        for bad in ["../x", "", "Kokoro"] {
+            let text = with_file_path("f").replace(r#""id":"x""#, &format!(r#""id":{bad:?}"#));
+            let err = parse(&text).unwrap_err();
+            assert!(err.contains("plain folder name"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_file_listed_twice_in_one_platform() {
+        let one = format!(r#"{{"url":"https://example.com/f","path":"f","size":1,"sha256":"{}"}}"#, "a".repeat(64));
+        let text = with_file_path("f").replace(&one, &format!("{one},{one}"));
+        assert!(parse(&text).unwrap_err().contains("twice"));
     }
 
     #[test]
