@@ -71,6 +71,8 @@ def use_local_files(models_dir: Path, voices: list[str]) -> None:
     Raises ValueError naming the first file that's missing. Call before the first synthesis.
     """
     global _models_dir
+    if "," in str(models_dir):
+        raise ValueError(f"{models_dir} can't be used: Kokoro reads a comma in a voice's path as a list of voices")
     for name in ["config.json", MODEL_FILE, *(f"voices/{voice}.pt" for voice in voices)]:
         if not (models_dir / name).is_file():
             raise ValueError(f"{models_dir / name} is missing")

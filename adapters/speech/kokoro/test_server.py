@@ -1,10 +1,13 @@
 """Tests for server.py with a fake synthesizer: no model, no network. Run: uv run python -m unittest -v"""
 
 import argparse
+import contextlib
+import io
 import http.client
 import json
 import logging
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -635,6 +638,7 @@ class LocalFilesTest(unittest.TestCase):
         (self.dir / "voices").mkdir()
         for name in ["config.json", kokoro_engine.MODEL_FILE, "voices/af_heart.pt", "voices/bf_emma.pt"]:
             (self.dir / name).write_bytes(b"x")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
         # use_local_files changes the engine's state and the environment: undo both after each test.
         patches = [mock.patch.object(kokoro_engine, "_models_dir", None), mock.patch.dict(os.environ)]
         for patch in patches:
@@ -646,6 +650,23 @@ class LocalFilesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"voices/bf_emma\.pt is missing"):
             kokoro_engine.use_local_files(self.dir, VOICES)
         self.assertIsNone(kokoro_engine._models_dir)
+
+    def test_refuses_a_folder_with_a_comma_in_its_path(self) -> None:
+        comma_dir = self.dir / "a,b"
+        comma_dir.mkdir()
+        with self.assertRaisesRegex(ValueError, "comma"):
+            kokoro_engine.use_local_files(comma_dir, VOICES)
+        self.assertIsNone(kokoro_engine._models_dir)
+
+    def test_the_server_refuses_a_folder_with_files_missing(self) -> None:
+        empty = self.dir / "empty"
+        empty.mkdir()
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "argv", ["server.py", "--models-dir", str(empty)]), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as raised:
+                server.main()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("config.json", stderr.getvalue())
 
     def test_turns_the_hub_offline_and_hands_kokoro_the_voice_files(self) -> None:
         os.environ.pop("HF_HUB_OFFLINE", None)
@@ -663,7 +684,9 @@ class LocalFilesTest(unittest.TestCase):
             kokoro_engine, "_espeak_fixed", True
         ), mock.patch.object(kokoro_engine, "_model", None), mock.patch.object(
             kokoro_engine, "_pipelines", {}
-        ), mock.patch.object(kokoro_engine, "_device", "cpu"):
+        ), mock.patch.object(kokoro_engine, "_device", "cpu"), mock.patch.object(
+            kokoro_engine, "pick_device", return_value="cpu"
+        ):
             kokoro_engine._pipeline_for("af_heart")
         fake.KModel.assert_called_once_with(
             repo_id=kokoro_engine.REPO_ID,
