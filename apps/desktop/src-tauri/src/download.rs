@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
@@ -20,6 +20,12 @@ const CURL: &str = "curl";
 
 /// How often progress is reported and a cancel is noticed.
 const POLL: Duration = Duration::from_millis(200);
+
+/// How many times a download is retried after passing trouble, each time resuming from the `.part` file.
+const RETRIES: u32 = 3;
+
+/// How long to wait before a retry (short under test).
+const RETRY_DELAY: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(2) };
 
 /// Why a download didn't finish.
 #[derive(Debug, PartialEq)]
@@ -55,34 +61,53 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 /// Download `file` to `dest`, calling `on_progress` with the bytes of it on disk so far. `cancelled` is asked every
-/// 200 ms; a cancelled download keeps its `.part` file for next time.
+/// 200 ms; a cancelled download keeps its `.part` file for next time. Passing trouble (a dropped connection, a stall, a
+/// 5xx) is retried up to 3 times, each resuming from the `.part` file. curl is a separate process, so a caller that is
+/// quitting must cancel and wait for `fetch` to return, or curl outlives the app.
 pub fn fetch(file: &FileEntry, dest: &Path, on_progress: &mut dyn FnMut(u64), cancelled: &dyn Fn() -> bool) -> Result<(), Stop> {
     let part = part_path(dest);
     let couldnt_save = |err: io::Error| Stop::Failed(format!("Couldn't save {}: {err}", file.path));
+    let size = || fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
     if let Some(dir) = dest.parent() {
         fs::create_dir_all(dir).map_err(couldnt_save)?;
     }
-    let mut have = fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
-    if have > file.size {
+    if size() > file.size {
         fs::remove_file(&part).map_err(couldnt_save)?; // not this file: start over
-        have = 0;
     }
-    if have < file.size {
-        match curl(file, &part, have > 0, on_progress, cancelled) {
+    let (mut retries, mut restarted) = (0, false);
+    while size() < file.size {
+        match curl(file, &part, size() > 0, on_progress, cancelled) {
+            Ok(()) => break,
             // The server can't continue a download (it ignored the Range request): start over, once.
-            Err(Curl::NoResume) => {
+            Err(Curl::NoResume) if !restarted => {
+                restarted = true;
                 fs::remove_file(&part).map_err(couldnt_save)?;
-                curl(file, &part, false, on_progress, cancelled).map_err(|err| err.stop(file))?;
             }
-            other => other.map_err(|err| err.stop(file))?,
+            Err(err) if retries < RETRIES && err.is_passing() => {
+                retries += 1;
+                pause(cancelled)?;
+            }
+            Err(err) => return Err(err.stop(file)),
         }
     }
-    on_progress(fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0));
+    on_progress(size());
     if !is_present(&part, &file.sha256) {
         let _ = fs::remove_file(&part);
         return Err(Stop::Failed(format!("The download of {} was damaged (its checksum didn't match). Try again.", file.path)));
     }
     fs::rename(&part, dest).map_err(couldnt_save)
+}
+
+/// Wait `RETRY_DELAY`, noticing a cancel.
+fn pause(cancelled: &dyn Fn() -> bool) -> Result<(), Stop> {
+    let started = Instant::now();
+    while started.elapsed() < RETRY_DELAY {
+        if cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        thread::sleep(POLL.min(RETRY_DELAY - started.elapsed().min(RETRY_DELAY)));
+    }
+    Ok(())
 }
 
 /// `<dest>.part`.
@@ -103,6 +128,15 @@ enum Curl {
 }
 
 impl Curl {
+    /// Whether trying again (resuming) may help: a dropped or stalled connection, or a server that's busy.
+    fn is_passing(&self) -> bool {
+        match self {
+            Curl::Exit { code: 18 | 28 | 52 | 55 | 56, .. } => true,
+            Curl::Exit { code: 22, status, .. } => matches!(status, 408 | 429 | 500..=599),
+            _ => false,
+        }
+    }
+
     fn stop(self, file: &FileEntry) -> Stop {
         let host = host(&file.url);
         let message = match self {
@@ -113,7 +147,11 @@ impl Curl {
             Curl::Exit { code: 6, .. } => format!("Couldn't find {host}: check your internet connection."),
             Curl::Exit { code: 7 | 28 | 35 | 52 | 55 | 56, .. } => format!("Couldn't reach {host}: check your internet connection."),
             Curl::Exit { code: 18, .. } => format!("The download of {} stopped before the end: check your internet connection.", file.path),
-            Curl::Exit { code, message, .. } => format!("Couldn't download {} (curl exit {code}: {message}).", file.path),
+            Curl::Exit { code: 23, .. } => format!("Couldn't save {}: is the disk full?", file.path),
+            Curl::Exit { code, message, .. } => {
+                let message = message.strip_prefix("curl: (").and_then(|rest| rest.split_once(") ")).map_or(message.as_str(), |(_, text)| text);
+                format!("Couldn't download {} (curl exit {code}: {message}).", file.path)
+            }
         };
         Stop::Failed(message)
     }
@@ -133,8 +171,9 @@ fn curl(file: &FileEntry, part: &Path, resume: bool, on_progress: &mut dyn FnMut
     let mut command = Command::new(CURL);
     command
         .args(["--location", "--fail", "--silent", "--show-error", "--connect-timeout", "20"])
-        // Give up on a stalled connection (under 1 KB/s for a minute), and retry what curl counts as passing trouble.
-        .args(["--speed-limit", "1024", "--speed-time", "60", "--retry", "3", "--retry-delay", "2"])
+        // Give up on a stalled connection (under 1 KB/s for a minute); `fetch` retries, resuming from the `.part` file
+        // (curl's own --retry would start the file again).
+        .args(["--speed-limit", "1024", "--speed-time", "60"])
         .args(["--write-out", "%{http_code}", "--output"])
         .arg(part);
     if resume {
@@ -143,8 +182,14 @@ fn curl(file: &FileEntry, part: &Path, resume: bool, on_progress: &mut dyn FnMut
     let mut child = command.arg(&file.url).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(Curl::Io)?;
     let (stdout, stderr) = (collect(child.stdout.take()), collect(child.stderr.take()));
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(Curl::Io)? {
-            break status;
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Curl::Io(err));
+            }
         }
         on_progress(fs::metadata(part).map(|meta| meta.len()).unwrap_or(0));
         if cancelled() {
@@ -191,8 +236,12 @@ mod tests {
         Ranges,
         /// Always the whole body with 200.
         IgnoresRanges,
-        /// Promises the whole body, sends this many bytes, and hangs up.
+        /// Honours Range, but every response stops after this many body bytes and hangs up.
         CutAfter(usize),
+        /// Cuts the first connection after this many bytes; honours Range on every later one.
+        CutFirst(usize),
+        /// 503 to everything.
+        Unavailable,
         /// 1 KB every 50 ms.
         Slow,
         NotFound,
@@ -221,31 +270,38 @@ mod tests {
                         range = value.to_string();
                     }
                 }
-                seen.lock().unwrap().push(range.clone());
-                let from = range.trim_end_matches('-').parse::<usize>().ok().filter(|_| matches!(mode, Mode::Ranges));
-                let _ = match (mode, from) {
-                    (Mode::NotFound, _) => stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
-                    (_, Some(from)) => {
-                        let head = format!(
-                            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len() - 1,
-                            body.len(),
-                            body.len() - from
-                        );
-                        stream.write_all(head.as_bytes()).and_then(|_| stream.write_all(&body[from..]))
-                    }
-                    (_, None) => {
-                        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                        let sent = match mode {
-                            Mode::CutAfter(n) => &body[..n],
-                            _ => &body[..],
+                let connection = {
+                    let mut seen = seen.lock().unwrap();
+                    seen.push(range.clone());
+                    seen.len() - 1
+                };
+                let honours = matches!(mode, Mode::Ranges | Mode::CutAfter(_) | Mode::CutFirst(_));
+                let from = range.trim_end_matches('-').parse::<usize>().ok().filter(|_| honours);
+                let start = from.unwrap_or(0);
+                let end = match mode {
+                    Mode::CutAfter(n) => (start + n).min(body.len()),
+                    Mode::CutFirst(n) if connection == 0 => n,
+                    _ => body.len(),
+                };
+                let _ = match mode {
+                    Mode::NotFound => stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    Mode::Unavailable => stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    _ => {
+                        let head = match from {
+                            Some(from) => format!(
+                                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len() - 1,
+                                body.len(),
+                                body.len() - from
+                            ),
+                            None => format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()),
                         };
                         stream.write_all(head.as_bytes()).and_then(|_| match mode {
-                            Mode::Slow => sent.chunks(1024).try_for_each(|chunk| {
+                            Mode::Slow => body[start..end].chunks(1024).try_for_each(|chunk| {
                                 thread::sleep(Duration::from_millis(50));
                                 stream.write_all(chunk)
                             }),
-                            _ => stream.write_all(sent),
+                            _ => stream.write_all(&body[start..end]),
                         })
                     }
                 };
@@ -291,15 +347,38 @@ mod tests {
     fn continues_a_download_that_stopped() {
         let (body, dir) = (body(), scratch("resume"));
         let dest = dir.join("voices/af_heart.pt");
+        // Every connection ends after 10 000 bytes; fetch resumes after each, 4 attempts in all, then gives up.
         let cut = serve(body.clone(), Mode::CutAfter(10_000));
         let stopped = fetch(&entry(&cut.url, &body), &dest, &mut |_| {}, &never).unwrap_err();
         assert_eq!(stopped, Stop::Failed("The download of voices/af_heart.pt stopped before the end: check your internet connection.".into()));
-        assert_eq!(fs::metadata(part_path(&dest)).unwrap().len(), 10_000);
+        assert_eq!(*cut.ranges.lock().unwrap(), ["", "10000-", "20000-", "30000-"]);
+        assert_eq!(fs::metadata(part_path(&dest)).unwrap().len(), 40_000);
 
         let server = serve(body.clone(), Mode::Ranges);
         fetch(&entry(&server.url, &body), &dest, &mut |_| {}, &never).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), body);
-        assert_eq!(*server.ranges.lock().unwrap(), ["10000-"]);
+        assert_eq!(*server.ranges.lock().unwrap(), ["40000-"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn retries_a_dropped_connection_from_where_it_stopped() {
+        let (body, dir) = (body(), scratch("retry"));
+        let dest = dir.join("voices/af_heart.pt");
+        let server = serve(body.clone(), Mode::CutFirst(10_000));
+        fetch(&entry(&server.url, &body), &dest, &mut |_| {}, &never).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), body);
+        assert_eq!(*server.ranges.lock().unwrap(), ["", "10000-"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn gives_up_after_three_retries() {
+        let dir = scratch("unavailable");
+        let server = serve(Vec::new(), Mode::Unavailable);
+        let err = fetch(&entry(&server.url, b"x"), &dir.join("voices/af_heart.pt"), &mut |_| {}, &never).unwrap_err();
+        assert_eq!(err, Stop::Failed("127.0.0.1 answered 503 for voices/af_heart.pt.".into()));
+        assert_eq!(server.ranges.lock().unwrap().len(), 4);
         fs::remove_dir_all(dir).unwrap();
     }
 
