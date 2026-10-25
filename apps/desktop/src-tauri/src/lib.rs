@@ -3,6 +3,7 @@
 //! helper, owns the menu-bar icon, the windows, the global shortcuts and the settings.
 
 mod catalog;
+mod download;
 mod engine;
 mod helper;
 mod paths;
