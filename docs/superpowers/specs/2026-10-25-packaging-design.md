@@ -147,6 +147,7 @@ Steps:
    - `UV_PROJECT_ENVIRONMENT=…/engines/kokoro/env`
    - `UV_PYTHON_INSTALL_DIR=…/python`
    - `UV_CACHE_DIR=~/Library/Caches/Voisynk/uv`
+   - `UV_CONFIG_FILE=/dev/null`, so the user's uv settings (`~/.config/uv/uv.toml`) don't apply. `UV_NO_CONFIG` would also drop the engine's `.python-version` pin.
 
    This step is skipped when the lock's hash hasn't changed. `uv sync` against the same lock only fills in what's missing, so redoing it after an interruption is safe. uv's own progress isn't machine-readable, so this step reports no byte count. uv runs as the engine's child process, so a restart or quit during setup stops it. `--compile-bytecode` (about 3 s) means the engine never writes bytecode into its environment later.
 3. **Files:** for each catalog file not already present with the right sha256, curl downloads it to `<path>.part`, resuming with an HTTP `Range` request if a `.part` file exists. Then its sha256 is checked and it's renamed into place. A mismatch deletes the `.part` file and fails the step. Progress is the `.part` file's size, read every 200 ms and summed across all the files; the windows get it at most four times a second.

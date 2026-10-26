@@ -166,7 +166,10 @@ pub fn uv_sync(install: &Install, uv: &Path) -> Command {
         .current_dir(&install.source)
         .env("UV_PROJECT_ENVIRONMENT", install.env())
         .env("UV_PYTHON_INSTALL_DIR", &install.python)
-        .env("UV_CACHE_DIR", &install.uv_cache);
+        .env("UV_CACHE_DIR", &install.uv_cache)
+        // Not the user's uv settings (~/.config/uv/uv.toml: `python-downloads = "never"`, say, would break setup).
+        // An empty config file rather than UV_NO_CONFIG, which would also drop the engine's .python-version pin.
+        .env("UV_CONFIG_FILE", "/dev/null");
     command
 }
 
@@ -348,6 +351,7 @@ mod tests {
         for (key, value) in [("UV_PROJECT_ENVIRONMENT", install.env()), ("UV_PYTHON_INSTALL_DIR", install.python.clone()), ("UV_CACHE_DIR", install.uv_cache.clone())] {
             assert!(envs.contains(&(key.into(), Some(value.into_os_string()))), "{key}");
         }
+        assert!(envs.contains(&("UV_CONFIG_FILE".into(), Some("/dev/null".into()))), "UV_CONFIG_FILE");
         fs::remove_dir_all(dir).unwrap();
     }
 
