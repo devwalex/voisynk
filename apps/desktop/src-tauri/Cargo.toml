@@ -1,6 +1,6 @@
 [package]
 name = "voisynk-desktop"
-version = "0.0.0"
+version = "0.1.0"
 description = "Voisynk: reads text from anywhere aloud, highlighting each word."
 edition = "2021"
 

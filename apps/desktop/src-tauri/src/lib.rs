@@ -767,6 +767,19 @@ mod tests {
     }
 
     #[test]
+    fn bundles_every_file_the_engine_runs_from() {
+        let bundle: serde_json::Value = serde_json::from_str(include_str!("../tauri.bundle.json")).unwrap();
+        let resources = bundle["bundle"]["resources"].as_object().unwrap();
+        for (source, target) in resources {
+            assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join(source).is_file(), "{source} is missing");
+            assert!(target.as_str().unwrap().starts_with("engines/"), "{target}");
+        }
+        for needed in ["engines/catalog.json", "engines/kokoro/server.py", "engines/kokoro/uv.lock", "engines/kokoro/.python-version"] {
+            assert!(resources.values().any(|target| target == needed), "{needed} isn't bundled");
+        }
+    }
+
+    #[test]
     fn opens_only_text_and_markdown_files() {
         for path in ["/Users/x/notes.txt", "README.md", "/a/b/Guide.Markdown", "SHOUT.TXT", "x.MD"] {
             assert!(is_text_file(Path::new(path)), "{path}");

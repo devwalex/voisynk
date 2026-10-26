@@ -1,12 +1,13 @@
 {
   "name": "@voisynk/desktop",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "tauri": "tauri",
+    "package": "scripts/package.sh",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
