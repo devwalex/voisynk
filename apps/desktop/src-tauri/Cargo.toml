@@ -24,3 +24,8 @@ sha2 = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSResponder"] }
+
+# A debug build (tauri dev) hashes the model files (330 MB) at every setup: about 14 s with sha2 unoptimized, 1 s
+# optimized. sha2 does the work itself; optimizing digest or cpufeatures too changes nothing.
+[profile.dev.package.sha2]
+opt-level = 3
