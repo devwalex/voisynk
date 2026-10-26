@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "settings",
+  "description": "Settings: the settings, the engine's status and controls, and the permissions.",
+  "windows": [
+    "settings"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-engine-status",
+    "allow-restart-engine",
+    "allow-repair-engine",
+    "allow-show-log",
+    "allow-get-settings",
+    "allow-update-settings",
+    "allow-permissions",
+    "allow-open-permission-settings"
+  ]
+}

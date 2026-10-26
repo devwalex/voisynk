@@ -1,0 +1,19 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "welcome",
+  "description": "The Welcome window: setup's progress and controls, and the permissions.",
+  "windows": [
+    "welcome"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-hide",
+    "allow-engine-status",
+    "allow-restart-engine",
+    "allow-repair-engine",
+    "allow-show-log",
+    "allow-get-settings",
+    "allow-permissions",
+    "allow-open-permission-settings"
+  ]
+}

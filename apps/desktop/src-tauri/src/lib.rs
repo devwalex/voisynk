@@ -696,6 +696,32 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The app's commands each window's capability allows (core:… permissions left out).
+    fn allowed(capability: &str) -> Vec<String> {
+        let json: serde_json::Value = serde_json::from_str(capability).unwrap();
+        let permissions = json["permissions"].as_array().unwrap().iter().filter_map(|p| p.as_str());
+        let mut commands: Vec<String> = permissions.filter_map(|p| p.strip_prefix("allow-")).map(|c| c.replace('-', "_")).collect();
+        commands.sort();
+        commands
+    }
+
+    #[test]
+    fn each_window_may_call_only_the_commands_it_uses() {
+        let reading = ["engine_status", "get_settings", "log_note", "repair_engine", "restart_engine", "show_log", "update_settings"];
+        let with = |extra: &[&str]| {
+            let mut all: Vec<String> = reading.iter().chain(extra).map(|c| c.to_string()).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(allowed(include_str!("../capabilities/panel.json")), with(&["open_permission_settings"]));
+        assert_eq!(allowed(include_str!("../capabilities/reader.json")), with(&["open_text_file"]));
+        assert_eq!(allowed(include_str!("../capabilities/picker.json")), ["picker_done"]);
+        let settings = allowed(include_str!("../capabilities/settings.json"));
+        assert!(settings.contains(&"permissions".to_string()) && !settings.contains(&"picker_done".to_string()));
+        let welcome = allowed(include_str!("../capabilities/welcome.json"));
+        assert!(!welcome.contains(&"update_settings".to_string()) && !welcome.contains(&"open_text_file".to_string()));
+    }
+
     #[test]
     fn opens_only_text_and_markdown_files() {
         for path in ["/Users/x/notes.txt", "README.md", "/a/b/Guide.Markdown", "SHOUT.TXT", "x.MD"] {
