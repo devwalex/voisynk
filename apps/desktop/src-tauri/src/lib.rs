@@ -94,7 +94,7 @@ fn app_paths(app: &AppHandle) -> Paths {
 
 /// The engine to set up and run: the catalog's first, for this Mac.
 fn engine_install(paths: &Paths) -> Result<Install, String> {
-    let catalog = catalog::load(&paths.catalog())?;
+    let catalog = catalog::load(&paths.catalog()).map_err(|err| format!("{err}. Install Voisynk again."))?;
     let engine = catalog.default_engine().ok_or("The engine catalog lists no engine.")?;
     let platform = engine.platform(&catalog::this_platform()).ok_or("Voisynk's voice isn't available on this Mac yet.")?;
     Ok(Install::new(paths, engine, platform))
@@ -341,7 +341,7 @@ fn repair_engine(app: AppHandle) {
 #[tauri::command]
 fn show_log() {
     if let Some(path) = engine::log_path() {
-        let _ = std::process::Command::new("open").arg(path).status();
+        let _ = std::process::Command::new("open").arg(path).spawn();
     }
 }
 

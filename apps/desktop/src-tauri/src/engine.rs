@@ -190,7 +190,7 @@ impl Engine {
         }
         self.halt();
         self.inner.lock().unwrap().restarts = 0;
-        self.begin(&device());
+        self.begin(&device(), false);
     }
 
     /// Repair: stop the engine, forget its environment (the downloaded files are kept), and set it up again.
@@ -200,14 +200,17 @@ impl Engine {
             return;
         }
         self.halt();
+        // Read before forgetting (which removes installed.json), so setup shows as an update.
+        let mut was_installed = false;
         if let Ok(install) = &self.install {
+            was_installed = install.ever_installed();
             self.note("── Repairing the speech engine: its environment is installed again ──");
             if let Err(err) = install.forget_environment() {
                 return self.report(EngineStatus::InstallFailed { error: format!("Couldn't remove the old environment: {err}") });
             }
         }
         self.inner.lock().unwrap().restarts = 0;
-        self.begin(&device());
+        self.begin(&device(), was_installed);
     }
 
     /// Stop the engine (or setup) for good, when the app quits: a start or restart still waiting for `lifecycle`
@@ -259,14 +262,15 @@ impl Engine {
     }
 
     /// Set the engine up if it needs it, else start it. Called with `lifecycle` held and nothing running.
-    fn begin(&self, device: &str) {
+    /// `was_installed`: an earlier install existed even if installed.json is gone (Repair has just forgotten it).
+    fn begin(&self, device: &str, was_installed: bool) {
         let install = match &self.install {
             Ok(install) => install,
             Err(error) => return self.report(EngineStatus::Failed { error: error.clone() }),
         };
         match install.needs() {
             Ok(Needs::Nothing) => self.spawn(install, device),
-            Ok(Needs::Setup { .. }) => self.set_up(install, device),
+            Ok(Needs::Setup { .. }) => self.set_up(install, device, was_installed || install.ever_installed()),
             Err(err) => self.report(EngineStatus::InstallFailed {
                 error: format!("Couldn't read the speech engine's uv.lock ({err}). Install Voisynk again."),
             }),
@@ -274,12 +278,12 @@ impl Engine {
     }
 
     /// Set the engine up on a thread of its own, then start it, unless it was started, stopped or repaired meanwhile.
-    /// Called with `lifecycle` held.
-    fn set_up(&self, install: &Install, device: &str) {
-        let update = install.ever_installed();
+    /// Called with `lifecycle` held. `update`: an earlier install existed.
+    fn set_up(&self, install: &Install, device: &str, update: bool) {
         let generation = {
             let mut inner = self.inner.lock().unwrap();
             inner.generation += 1;
+            inner.last_lines.clear(); // from here on, only setup's (uv's) lines: a failure shows the last of them
             inner.generation
         };
         self.report(EngineStatus::Installing { step: Step::Environment, done: 0, total: 0, update });
@@ -298,6 +302,7 @@ impl Engine {
                     engine.note(&format!("── Setup failed: {error} ──"));
                     let mut inner = engine.inner.lock().unwrap();
                     if inner.generation == generation && !inner.closed {
+                        let error = setup_failure(error, &inner.last_lines);
                         let change = inner.set_status(EngineStatus::InstallFailed { error });
                         drop(inner);
                         engine.publish(change);
@@ -322,7 +327,7 @@ impl Engine {
         self.note("── Starting the speech engine ──");
         let spawned = engine_command(install, device, &self.origin, std::process::id())
             .spawn()
-            .map_err(|err| format!("Could not start the speech engine: {err}. Repair installs it again."));
+            .map_err(|err| format!("Couldn't start the speech engine: {err}. Repair installs it again."));
         let mut inner = self.inner.lock().unwrap();
         inner.generation += 1;
         inner.url = None;
@@ -585,6 +590,20 @@ pub fn after_exit(restarts: u32) -> AfterExit {
     if restarts == 0 { AfterExit::Restart } else { AfterExit::Fail }
 }
 
+/// Setup's failure message for the windows. When uv couldn't install the packages, uv's last line or two (from
+/// `last_lines`, kept since setup began) say why; the log has the rest.
+pub fn setup_failure(error: String, last_lines: &VecDeque<String>) -> String {
+    if error != setup::PACKAGES_FAILED {
+        return error;
+    }
+    let said: Vec<&str> = last_lines.iter().map(|line| line.trim()).filter(|line| !line.is_empty()).collect();
+    if said.is_empty() {
+        return error;
+    }
+    let said = said[said.len().saturating_sub(2)..].join(" ");
+    format!("Couldn't install the speech engine's packages: {}. The log has the rest.", said.trim_end_matches('.'))
+}
+
 /// The menu bar's line about the engine.
 pub fn menu_label(status: &EngineStatus) -> String {
     match status {
@@ -664,6 +683,18 @@ mod tests {
         assert!(throttle.admit(Step::Files, 20, 100, at(260)));
         assert!(!throttle.admit(Step::Files, 30, 100, at(300)));
         assert!(throttle.admit(Step::Files, 100, 100, at(310))); // the end of a step
+    }
+
+    #[test]
+    fn says_what_uv_said_when_the_packages_failed() {
+        let lines = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect::<VecDeque<_>>();
+        let uv = lines(&["Resolved 80 packages", "error: Failed to fetch `torch`", "  Caused by: no network.", "   "]);
+        assert_eq!(
+            setup_failure(setup::PACKAGES_FAILED.into(), &uv),
+            "Couldn't install the speech engine's packages: error: Failed to fetch `torch` Caused by: no network. The log has the rest."
+        );
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["", " "])), setup::PACKAGES_FAILED);
+        assert_eq!(setup_failure("Couldn't download x".into(), &uv), "Couldn't download x");
     }
 
     #[test]

@@ -131,7 +131,7 @@ impl Install {
             match lock.try_lock() {
                 Ok(()) => break,
                 Err(TryLockError::WouldBlock) if attempt < 49 => std::thread::sleep(Duration::from_millis(20)),
-                Err(TryLockError::WouldBlock) => return Err(io::Error::new(io::ErrorKind::WouldBlock, "another copy of Voisynk is setting the engine up")),
+                Err(TryLockError::WouldBlock) => return Err(io::Error::new(io::ErrorKind::WouldBlock, "a setup is still finishing: try Repair again in a moment")),
                 Err(TryLockError::Error(err)) => return Err(err),
             }
         }
@@ -169,6 +169,9 @@ pub fn uv_sync(install: &Install, uv: &Path) -> Command {
         .env("UV_CACHE_DIR", &install.uv_cache);
     command
 }
+
+/// Why setup failed when `uv sync` did (the engine adds uv's last words: see engine::setup_failure).
+pub const PACKAGES_FAILED: &str = "Couldn't install the speech engine's packages. The log has uv's messages.";
 
 /// Set the engine up: its environment if its uv.lock changed (or it was never installed), then any file that's
 /// missing or damaged, then installed.json.
@@ -209,7 +212,7 @@ pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
                 host.progress(Step::Environment, 0, 0);
                 let uv = install.uv.clone().map_err(Stop::Failed)?;
                 if !host.run(uv_sync(install, &uv))? {
-                    return Err(Stop::Failed("Couldn't install the speech engine's packages. The log has uv's messages.".into()));
+                    return Err(Stop::Failed(PACKAGES_FAILED.into()));
                 }
                 cancelled()?;
             }
@@ -406,7 +409,7 @@ mod tests {
         let dir = scratch("failed");
         let install = install(&dir);
         let err = set_up(&install, &Fake::default()).unwrap_err();
-        assert_eq!(err, Stop::Failed("Couldn't install the speech engine's packages. The log has uv's messages.".into()));
+        assert_eq!(err, Stop::Failed(PACKAGES_FAILED.into()));
         assert!(!install.ever_installed());
 
         let cancelled = Fake { uv_succeeds: true, cancel: true.into(), ..Fake::default() };
@@ -520,6 +523,7 @@ mod tests {
         let lock = hold_lock(&install);
         let err = install.forget_environment().unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(err.to_string(), "a setup is still finishing: try Repair again in a moment");
         assert!(install.env().exists() && install.ever_installed());
         drop(lock);
         install.forget_environment().unwrap();
