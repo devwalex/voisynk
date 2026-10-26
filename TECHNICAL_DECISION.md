@@ -896,3 +896,23 @@ The first real interface is a **macOS menu-bar app** (Tauri v2 + React, as §13 
 **Closed from §21:** the idle slowdown (the keep-warm).
 
 **Still open:** a new reading still waits behind the previous reading's piece in flight; text copied from some pages starts with U+FFFC (FINDINGS §7h). Packaging (no Python install), the cache's size and format, and reading quality are the next sub-projects.
+
+---
+
+# 23. Packaging (2026-10-25)
+
+Voisynk now installs from a `.dmg` (`npm run package -w apps/desktop`) and runs on an Apple Silicon Mac with no Python, no `uv` and no copy of the repository. Spec: `docs/superpowers/specs/2026-10-25-packaging-design.md`.
+
+- **A small app, set up on first launch (closing the §20 question):** the app (61 MB; the `.dmg` 28 MB) carries the engine's code and `uv.lock`, the Swift helper and a pinned `uv`. Its first launch installs the engine into `~/Library/Application Support/Voisynk`: a Python that uv downloads, the locked packages, and the model and voices from one pinned Hugging Face revision, each file checked against its sha256. About 1.2 GB, under 4 minutes on the development Mac from an empty cache; offline after that. App updates stay small; the engine is set up again only when its `uv.lock` or file list changes (`installed.json` records both).
+- **PyTorch stays (not ONNX):** the frozen-Python-vs-ONNX choice became "PyTorch, installed by uv", because the engine is downloaded once rather than shipped with every update, and the other models users may later choose between are PyTorch-only too. Running Kokoro on onnxruntime, still with misaki, is the likely route to Intel and older Macs.
+- **An engine catalog** (`adapters/speech/catalog.json`) lists the engines, each with its own environment and files per platform (`macos-arm64`), ready for the model picker. Kokoro is the only entry.
+- **The engine runs with its own Python** (`env/bin/python`), so a start never touches the network; the `uv run --offline` workaround from §22 is gone.
+- **Signing:** a self-signed "Voisynk Local" certificate keeps macOS's Accessibility and Screen Recording grants across updates (an ad-hoc signature changes every build). Developer ID and notarization later need only another identity.
+- **Lessons from the prototype:**
+  - Python wrote `__pycache__` into the signed bundle's resources and broke its seal: the engine runs with `PYTHONDONTWRITEBYTECODE=1`, its packages' bytecode compiled at setup.
+  - The first start after setup loads the model in about a minute (4 s later), as macOS checks the new libraries; the Welcome window says so.
+  - Tauri's `.dmg` bundler scripts Finder and timed out; `hdiutil` makes the disk image.
+  - Tauri checks `externalBin` on every build, so the bundle settings live in `tauri.bundle.json`, merged in only when packaging.
+- **Tightened (from §22's review):** a strict CSP for the built app, one capability per window allowing only its own commands, and the reader's Open… dialog run from Rust.
+
+**Still open:** Developer ID, notarization and auto-update for other people's Macs; Intel, Windows and Linux; the cache's size and format (C) and reading quality (D) are next.
