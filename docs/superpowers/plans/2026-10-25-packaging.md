@@ -34,6 +34,28 @@
 
 ---
 
+## What changed while executing (2026-10-25/26)
+
+The tasks below ran as written; each was then reviewed for spec compliance and code quality, and the reviews' fixes went in as their own commits on `feature/packaging`. So the code blocks here are the starting point, and the branch holds the reviewed versions. The spec and §23 are updated to match.
+
+| Task | As planned | Review fixes | Tests at the end of the task |
+| --- | --- | --- | --- |
+| 1 Engine `--models-dir` | 27a58b4 | 0e40073, 215649d: an isolation test no longer drops torch/numpy from sys.modules; a models folder with a comma in its path is refused (Kokoro splits voices on commas); temp folders cleaned; a test that the server exits naming a missing file, run as its own process | engine 65 |
+| 2 Engine catalog | 439b515 | ebb16a0: engine ids must be plain folder names (setup and Repair use them as folders); duplicate file paths and a trailing slash refused; a test for a bad `source` | Rust 41 |
+| 3 Paths | c35ce91 | 9ee63b6: relative or empty PATH entries ignored when finding uv; `data_dir` private; the packaged test checks the uv cache and engines folder | Rust 44 |
+| 4 Downloads | 66e6815 | b76bd54: a too-big `.part` is downloaded again (it was reported damaged); d8e781a: retries in Rust, resuming from the `.part` each time (the downloader's own `--retry` truncated it and skipped dropped connections), a disk-full message, the child killed when `try_wait` fails, the caller must cancel and wait before quitting; d27d2b7: a download that keeps making progress keeps retrying | Rust 57 |
+| 5 Setup | 8bf7a15 | cb5ce59: a cancel is noticed after taking the lock, after uv and before recording (a stale setup could record an install Repair had just removed); Repair takes the setup lock; the wait for the lock is cancellable; lock errors told apart; tests for the lock, the files-only path and cancels; fc18222: Repair gives a just-released lock about a second (a starting child process can hold it briefly) | Rust 70 |
+| 6 Engine set up, then run | bad37df | 9178d66: quitting during setup cancels it and waits (up to 3 s, outside the lifecycle lock) so no download outlives the app; 6567022, c15a858: Repair reads as an update; a failed `uv sync` shows uv's last lines; a busy Repair says so plainly; catalog errors say "Install Voisynk again."; Show log doesn't block the main thread | Rust 70 |
+| 7 Open… in Rust | 7662780 | 951d284, e2361cd: the dialog attaches to the reader window (unattached, it could sit on the hidden panel); Rust decides markdown or text; the refusal names an alias's target; the test covers the 5 MB limit | Rust 71 |
+| 8 Setup in every window, Welcome | f6983c9 | c782717, ecbfeb5: live regions announce the step, not every megabyte (the count sits outside, and in the progress bar's aria-valuetext); the panel's setup line has no percentage; Settings listens before asking, words setup like the panel (with "updating"), and offers no restart during setup; the status line wraps; Welcome shows failed calls and clears a stale one; unused helpers removed | desktop 42 |
+| 9 Capabilities, CSP | 0eeb487 | 229a0c7: the test pins every window's commands and window permissions exactly, and checks every command is declared in build.rs | Rust 73 |
+| 10 `npm run package` | 85cdc41 | 4b3368f: the script checks the signing identity before building; the version comes from the built app; the README's certificate lasts 10 years and names the output folders; the resource test compares the bundle with the engine's folder | Rust 74 |
+| 11 Docs | d5d2460 | this commit: the spec, §23 and this section after the reviews | |
+
+**So the counts in the steps below are the plan's, not the branch's:** at the end, engine 65, Rust 74, desktop 42, Core 339, browser 12, Swift 16.
+
+---
+
 ## File map
 
 | File | Task | Responsibility |
@@ -51,7 +73,7 @@
 | `apps/desktop/{scripts/package.sh,src-tauri/tauri.bundle.json}`, `README.md` | 10 | `npm run package`: a signed Voisynk.app and its `.dmg` |
 | `docs/superpowers/specs/2026-10-25-packaging-design.md`, `TECHNICAL_DECISION.md` | 11 | the spec and §23 |
 
-Test counts: engine 58 → 63 (Task 1); Rust 32 → 38 → 41 → 50 → 58 → 57 → 58 → 58 → 59 → 60 (Tasks 2–10; Task 6 drops five tests of the uv-run logic it removes); desktop 32 → 42 (Task 8). Core 339, browser 12 and Swift 16 don't change.
+Test counts: engine 58 → 63 (Task 1); Rust 32 → 38 → 41 → 50 → 58 → 57 → 58 → 58 → 59 → 60 (Tasks 2–10; Task 6 drops four tests of the uv-run logic it removes); desktop 32 → 42 (Task 8). Core 339, browser 12 and Swift 16 don't change.
 
 ---
 
@@ -3395,7 +3417,7 @@ pub fn run() {
 (cd apps/desktop/src-tauri && cargo test 2>&1 | grep -E 'test result: ok. [1-9]|^warning')
 ```
 
-Expected (57: the five uv-run tests are gone, three new ones came; and no warnings now):
+Expected (57: the four uv-run tests are gone, three new ones came; and no warnings now):
 
 ```text
 test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s

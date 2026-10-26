@@ -914,5 +914,9 @@ Voisynk now installs from a `.dmg` (`npm run package -w apps/desktop`) and runs 
   - Tauri's `.dmg` bundler scripts Finder and timed out; `hdiutil` makes the disk image.
   - Tauri checks `externalBin` on every build, so the bundle settings live in `tauri.bundle.json`, merged in only when packaging.
 - **Tightened (from §22's review):** a strict CSP for the built app, one capability per window allowing only its own commands, and the reader's Open… dialog run from Rust.
+- **From the reviews:**
+  - Downloads retry in Rust, resuming from the `.part` file each time, until 3 retries in a row make no progress: curl's own `--retry` started the file over and didn't retry a dropped connection.
+  - Quitting during setup cancels it and waits up to 3 s for it to end, so no download outlives the app and writes into the `.part` file the next launch resumes. Setup also checks for a cancel just before it records the install, and Repair takes `setup.lock`, so a cancelled setup never records an install that Repair has just removed.
+  - A screen reader hears setup's steps, not every megabyte: the panel's line has no percentage, and the Welcome window's count sits outside its live region (and in the progress bar's `aria-valuetext`).
 
 **Still open:** Developer ID, notarization and auto-update for other people's Macs; Intel, Windows and Linux; the cache's size and format (C) and reading quality (D) are next.
