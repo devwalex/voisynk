@@ -46,6 +46,7 @@ export interface ReadPayload {
 export interface OpenedFile {
   name: string;
   text: string;
+  format: "text" | "markdown";
 }
 
 /** A box in points. */

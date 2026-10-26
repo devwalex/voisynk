@@ -16,10 +16,9 @@ export function ReaderWindow() {
     try {
       const file = await commands.openTextFile();
       if (!file) return;
-      const fileFormat: SourceFormat = /\.(md|markdown)$/i.test(file.name) ? "markdown" : "text";
       setText(file.text);
-      setFormat(fileFormat);
-      reading.open(file.text, fileFormat, `the file ${file.name}`);
+      setFormat(file.format);
+      reading.open(file.text, file.format, `the file ${file.name}`);
     } catch (err) {
       setProblem(message(err));
     }

@@ -482,13 +482,24 @@ fn is_text_file(path: &Path) -> bool {
         .is_some_and(|extension| ["txt", "md", "markdown"].iter().any(|ok| extension.eq_ignore_ascii_case(ok)))
 }
 
+/// "markdown" for a .md or .markdown file, else "text".
+fn text_format(path: &Path) -> &'static str {
+    let markdown = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown"));
+    if markdown { "markdown" } else { "text" }
+}
+
 /// A text or Markdown file for the reader (an alias is followed first, so its target must be one too), up to 5 MB.
-fn read_text_file(path: &Path) -> Result<String, String> {
+/// Returns its text and its format, decided by the file it resolves to.
+fn read_text_file(path: &Path) -> Result<(String, &'static str), String> {
     let shown = path.display();
     let couldnt = |err: std::io::Error| format!("Couldn't read {shown}: {err}");
     let real = std::fs::canonicalize(path).map_err(couldnt)?;
     if !is_text_file(&real) {
-        return Err(format!("Voisynk opens .txt, .md and .markdown files, so it can't open {shown}"));
+        let points = if real != path { format!(" (it points to {})", real.display()) } else { String::new() };
+        return Err(format!("Voisynk opens .txt, .md and .markdown files, so it can't open {shown}{points}"));
     }
     let file = std::fs::File::open(&real).map_err(couldnt)?;
     let size = file.metadata().map_err(couldnt)?.len();
@@ -497,7 +508,7 @@ fn read_text_file(path: &Path) -> Result<String, String> {
     }
     let mut text = String::new();
     file.take(TEXT_FILE_LIMIT).read_to_string(&mut text).map_err(couldnt)?;
-    Ok(text)
+    Ok((text, text_format(&real)))
 }
 
 /// The file the user picked in the reader's Open… dialog.
@@ -505,18 +516,19 @@ fn read_text_file(path: &Path) -> Result<String, String> {
 struct OpenedFile {
     name: String,
     text: String,
+    format: &'static str,
 }
 
 /// Show the Open… dialog for a text or Markdown file and read the one picked (None when cancelled). A window never
 /// names a path itself, so it can read only a file the user picked.
 #[tauri::command(async)]
-fn open_text_file(app: AppHandle) -> Result<Option<OpenedFile>, String> {
-    let picked = app.dialog().file().set_title("Open a text or Markdown file").add_filter("Text", &["txt", "md", "markdown"]).blocking_pick_file();
+fn open_text_file(window: WebviewWindow) -> Result<Option<OpenedFile>, String> {
+    let picked = window.dialog().file().set_parent(&window).set_title("Open a text or Markdown file").add_filter("Text", &["txt", "md", "markdown"]).blocking_pick_file();
     let Some(picked) = picked else { return Ok(None) };
     let path = picked.into_path().map_err(|err| format!("Couldn't open that file: {err}"))?;
-    let text = read_text_file(&path)?;
+    let (text, format) = read_text_file(&path)?;
     let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(Some(OpenedFile { name, text }))
+    Ok(Some(OpenedFile { name, text, format }))
 }
 
 // MARK: - start-up
@@ -655,14 +667,20 @@ mod tests {
     #[test]
     fn reads_a_picked_text_file_but_nothing_else() {
         let dir = std::env::temp_dir().join(format!("voisynk-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("notes.md"), "# Hi").unwrap();
-        assert_eq!(read_text_file(&dir.join("notes.md")).unwrap(), "# Hi");
+        assert_eq!(read_text_file(&dir.join("notes.md")).unwrap(), ("# Hi".to_string(), "markdown"));
+        std::fs::write(dir.join("plain.txt"), "Hi").unwrap();
+        assert_eq!(read_text_file(&dir.join("plain.txt")).unwrap(), ("Hi".to_string(), "text"));
+        std::fs::write(dir.join("big.txt"), vec![b'a'; TEXT_FILE_LIMIT as usize + 1]).unwrap();
+        assert!(read_text_file(&dir.join("big.txt")).unwrap_err().contains("too big to open"));
         std::fs::write(dir.join("secret.key"), "x").unwrap();
         assert!(read_text_file(&dir.join("secret.key")).unwrap_err().contains("opens .txt, .md and .markdown"));
         // An alias named like a text file is followed to what it points at.
         std::os::unix::fs::symlink(dir.join("secret.key"), dir.join("looks.txt")).unwrap();
-        assert!(read_text_file(&dir.join("looks.txt")).unwrap_err().contains("can't open"));
+        let refusal = read_text_file(&dir.join("looks.txt")).unwrap_err();
+        assert!(refusal.contains("can't open") && refusal.contains("it points to") && refusal.contains("secret.key"), "{refusal}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
