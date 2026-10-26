@@ -104,6 +104,7 @@ export function SettingsWindow() {
       </div>
     ) : null;
   }
+  const settingUp = engine.state === "installing";
   return (
     <div className="settings-page">
       <h2>Shortcuts</h2>
@@ -162,12 +163,24 @@ export function SettingsWindow() {
       <h2>Speech engine</h2>
       <div className="settings-row">
         <label htmlFor="device">Runs on</label>
-        <select id="device" value={settings.device} onChange={(e) => save({ device: e.target.value as Settings["device"] })}>
+        {/* Changing it restarts the engine, which would cancel and restart the setup: it waits until the voice is set up. */}
+        <select
+          id="device"
+          value={settings.device}
+          disabled={settingUp}
+          aria-describedby={settingUp ? "device-hint" : undefined}
+          onChange={(e) => save({ device: e.target.value as Settings["device"] })}
+        >
           <option value="auto">Auto</option>
           <option value="cpu">CPU</option>
           <option value="mps">Apple GPU</option>
         </select>
       </div>
+      {settingUp && (
+        <p id="device-hint" className="settings-hint">
+          This can be changed once the voice is set up.
+        </p>
+      )}
       <div className="settings-row">
         <span>
           Status: {engineSummary(engine)}
