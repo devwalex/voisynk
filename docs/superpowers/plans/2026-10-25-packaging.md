@@ -50,7 +50,8 @@ The tasks below ran as written; each was then reviewed for spec compliance and c
 | 8 Setup in every window, Welcome | f6983c9 | c782717, ecbfeb5: live regions announce the step, not every megabyte (the count sits outside, and in the progress bar's aria-valuetext); the panel's setup line has no percentage; Settings listens before asking, words setup like the panel (with "updating"), and offers no restart during setup; the status line wraps; Welcome shows failed calls and clears a stale one; unused helpers removed | desktop 42 |
 | 9 Capabilities, CSP | 0eeb487 | 229a0c7: the test pins every window's commands and window permissions exactly, and checks every command is declared in build.rs | Rust 73 |
 | 10 `npm run package` | 85cdc41 | 4b3368f: the script checks the signing identity before building; the version comes from the built app; the README's certificate lasts 10 years and names the output folders; the resource test compares the bundle with the engine's folder | Rust 74 |
-| 11 Docs | d5d2460 | this commit: the spec, §23 and this section after the reviews | |
+| 11 Docs | d5d2460 | 603db5b: the spec, §23 and this section after the reviews | |
+| Final review | | 31d326c…cdce9b3: sha2 optimized in debug builds (setup under `tauri dev` hashed for 16 s); the device can't be changed while setup runs; `tauri dev` writes its own log (`Logs/Voisynk Dev`); setup ignores the user's uv config (`UV_CONFIG_FILE=/dev/null`, which keeps the `.python-version` pin that `UV_NO_CONFIG` drops); wording | Rust 74 |
 
 **So the counts in the steps below are the plan's, not the branch's:** at the end, engine 65, Rust 74, desktop 42, Core 339, browser 12, Swift 16.
 
