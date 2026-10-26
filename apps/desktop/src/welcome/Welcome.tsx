@@ -12,7 +12,8 @@ import { commands, message, type EngineStatus, type Settings } from "../tauri";
 export function Welcome() {
   const [engine, setEngine] = useState<EngineStatus>({ state: "starting" });
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [loadProblem, setLoadProblem] = useState<string | null>(null);
+  const [statusProblem, setStatusProblem] = useState<string | null>(null);
+  const [settingsProblem, setSettingsProblem] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -22,6 +23,7 @@ export function Welcome() {
       listen<EngineStatus>("engine-status", (event) => {
         heard = true;
         setEngine(event.payload);
+        setStatusProblem(null);
       }),
       listen<Settings>("settings-changed", (event) => setSettings(event.payload)),
     ];
@@ -29,10 +31,10 @@ export function Welcome() {
     void Promise.all(stops)
       .then(() => commands.engineStatus())
       .then((status) => live && !heard && setEngine(status))
-      .catch((err) => live && setLoadProblem(`Couldn't get the voice's status: ${message(err)}`));
+      .catch((err) => live && setStatusProblem(`Couldn't get the voice's status: ${message(err)}`));
     commands.getSettings().then(
       (saved) => live && setSettings(saved),
-      (err) => live && setLoadProblem(`Couldn't load the settings: ${message(err)}`),
+      (err) => live && setSettingsProblem(`Couldn't load the settings: ${message(err)}`),
     );
     return () => {
       live = false;
@@ -57,9 +59,9 @@ export function Welcome() {
       <div role="status">
         <p className={problem ? "settings-problem" : undefined}>{welcomeLine(engine, keys)}</p>
       </div>
-      {loadProblem && (
+      {(statusProblem ?? settingsProblem) && (
         <p className="settings-problem" role="alert">
-          {loadProblem}
+          {statusProblem ?? settingsProblem}
         </p>
       )}
       {/* The count is outside the live region: it changes up to four times a second. */}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { engineSummary, megabytes, setupCount, setupPercent, setupStep, welcomeLine } from "./setup";
+import { engineSummary, megabytes, setupCount, welcomeLine } from "./setup";
 
 const environment = { state: "installing", step: "environment", done: 0, total: 0, update: false } as const;
 const files = { state: "installing", step: "files", done: 312_400_000, total: 330_355_142, update: false } as const;
@@ -11,20 +11,9 @@ describe("setup progress", () => {
     expect(megabytes(0)).toBe("0 MB");
   });
 
-  it("has a percentage only while the files download", () => {
-    expect(setupPercent(environment)).toBeNull();
-    expect(setupPercent(files)).toBe(94);
-    expect(setupPercent({ ...files, done: 0, total: 0 })).toBeNull();
-  });
-
   it("counts the download, once it has begun", () => {
     expect(setupCount(environment)).toBeNull();
     expect(setupCount(files)).toBe("312 of 330 MB");
-  });
-
-  it("names the step", () => {
-    expect(setupStep(environment)).toBe("Installing the speech engine…");
-    expect(setupStep(files)).toBe("Downloading the voice: 312 of 330 MB");
   });
 });
 

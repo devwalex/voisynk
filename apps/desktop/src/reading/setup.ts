@@ -12,20 +12,9 @@ export function megabytes(bytes: number): string {
   return `${wholeMegabytes(bytes)} MB`;
 }
 
-/** How far the download is, in whole percent; null while the environment installs (uv reports no count). */
-export function setupPercent(engine: Installing): number | null {
-  return engine.step === "files" && engine.total > 0 ? Math.floor((engine.done * 100) / engine.total) : null;
-}
-
 /** How much of the download is done, such as "312 of 330 MB"; null while the environment installs. */
 export function setupCount(engine: Installing): string | null {
   return engine.step === "files" ? `${wholeMegabytes(engine.done)} of ${megabytes(engine.total)}` : null;
-}
-
-/** Setup's step in words, with the count when there is one. */
-export function setupStep(engine: Installing): string {
-  const count = setupCount(engine);
-  return count === null ? "Installing the speech engine…" : `Downloading the voice: ${count}`;
 }
 
 /** What the Welcome window says about the voice, without the changing count (a screen reader reads this line out each time it
