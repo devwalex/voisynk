@@ -206,7 +206,12 @@ impl Engine {
             was_installed = install.ever_installed();
             self.note("── Repairing the speech engine: its environment is installed again ──");
             if let Err(err) = install.forget_environment() {
-                return self.report(EngineStatus::InstallFailed { error: format!("Couldn't remove the old environment: {err}") });
+                // Busy: a setup (perhaps this app's own, cancelled just now) still holds setup.lock, and says so itself.
+                let error = match err.kind() {
+                    std::io::ErrorKind::WouldBlock => err.to_string(),
+                    _ => format!("Couldn't remove the old environment: {err}"),
+                };
+                return self.report(EngineStatus::InstallFailed { error });
             }
         }
         self.inner.lock().unwrap().restarts = 0;

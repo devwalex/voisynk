@@ -131,7 +131,7 @@ impl Install {
             match lock.try_lock() {
                 Ok(()) => break,
                 Err(TryLockError::WouldBlock) if attempt < 49 => std::thread::sleep(Duration::from_millis(20)),
-                Err(TryLockError::WouldBlock) => return Err(io::Error::new(io::ErrorKind::WouldBlock, "a setup is still finishing: try Repair again in a moment")),
+                Err(TryLockError::WouldBlock) => return Err(io::Error::new(io::ErrorKind::WouldBlock, "A setup is still finishing: try Repair again in a moment.")),
                 Err(TryLockError::Error(err)) => return Err(err),
             }
         }
@@ -523,7 +523,7 @@ mod tests {
         let lock = hold_lock(&install);
         let err = install.forget_environment().unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
-        assert_eq!(err.to_string(), "a setup is still finishing: try Repair again in a moment");
+        assert_eq!(err.to_string(), "A setup is still finishing: try Repair again in a moment.");
         assert!(install.env().exists() && install.ever_installed());
         drop(lock);
         install.forget_environment().unwrap();
