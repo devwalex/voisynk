@@ -1,7 +1,11 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { commands, message, type EngineStatus, type PanelPosition, type Permissions, type Settings, type Shortcuts } from "../tauri";
+import { EngineActions } from "../reading/EngineActions";
+import { engineSummary } from "../reading/setup";
+import { settingsActions } from "../reading/statusLine";
+import { commands, message, type EngineStatus, type PanelPosition, type Settings, type Shortcuts } from "../tauri";
 import { recordKey, shortcutLabel } from "./accelerator";
+import { PermissionList } from "./PermissionList";
 
 const POSITIONS: { value: PanelPosition; label: string }[] = [
   { value: "text", label: "Next to the text" },
@@ -23,8 +27,6 @@ export function SettingsWindow() {
   // What's on screen, at once: two quick changes each build on the one before, not on the last render.
   const latest = useRef<Settings | null>(null);
   const [engine, setEngine] = useState<EngineStatus>({ state: "starting" });
-  const [permissions, setPermissions] = useState<Permissions | null>(null);
-  const [permissionProblem, setPermissionProblem] = useState<string | null>(null);
   const [recording, setRecording] = useState<keyof Shortcuts | null>(null);
   const recordingButton = useRef<HTMLButtonElement | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -35,27 +37,14 @@ export function SettingsWindow() {
     setSettings(next);
   }
 
-  function refreshPermissions() {
-    commands.permissions().then(
-      (next) => {
-        setPermissions(next);
-        setPermissionProblem(null);
-      },
-      (err) => setPermissionProblem(message(err)),
-    );
-  }
-
   useEffect(() => {
     commands.getSettings().then(show, (err) => setProblem(`Couldn't load the settings: ${message(err)}`));
     void commands.engineStatus().then(setEngine);
-    refreshPermissions();
-    window.addEventListener("focus", refreshPermissions); // after granting one in System Settings
     const stops = [
       listen<Settings>("settings-changed", (event) => show(event.payload)),
       listen<EngineStatus>("engine-status", (event) => setEngine(event.payload)),
     ];
     return () => {
-      window.removeEventListener("focus", refreshPermissions);
       for (const stop of stops) void stop.then((unlisten) => unlisten());
     };
   }, []);
@@ -170,12 +159,12 @@ export function SettingsWindow() {
       </div>
       <div className="settings-row">
         <span>
-          Status: {engine.state}
-          {engine.state === "failed" && <span className="settings-problem"> · {engine.error}</span>}
+          Status: {engineSummary(engine)}
+          {(engine.state === "failed" || engine.state === "installFailed") && <span className="settings-problem"> · {engine.error}</span>}
         </span>
-        <button type="button" onClick={() => void commands.restartEngine()}>
-          Restart engine
-        </button>
+        <span className="welcome-actions">
+          <EngineActions actions={settingsActions(engine)} />
+        </span>
       </div>
       <div className="settings-row">
         <label>
@@ -185,33 +174,7 @@ export function SettingsWindow() {
       </div>
 
       <h2>Permissions</h2>
-      {[
-        { code: "accessibility", label: "Accessibility (read selected text)", granted: permissions?.accessibility },
-        { code: "screen-recording", label: "Screen Recording (pick from screen)", granted: permissions?.screenRecording },
-      ].map(({ code, label, granted }) => (
-        <div className="settings-row" key={code}>
-          <span>
-            {granted === undefined ? (
-              <span className="settings-soft">Checking…</span>
-            ) : (
-              <span role="img" aria-label={granted ? "Granted" : "Not granted"}>
-                {granted ? "✓" : "✗"}
-              </span>
-            )}{" "}
-            {label}
-          </span>
-          {granted === false && (
-            <button type="button" onClick={() => void commands.openPermissionSettings(code)}>
-              Open Settings
-            </button>
-          )}
-        </div>
-      ))}
-      {permissionProblem && (
-        <p className="settings-problem" role="alert">
-          {permissionProblem}
-        </p>
-      )}
+      <PermissionList />
       {problem && (
         <p className="settings-problem" role="alert">
           {problem}

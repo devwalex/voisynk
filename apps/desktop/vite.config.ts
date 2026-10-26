@@ -14,6 +14,7 @@ export default defineConfig({
         reader: resolve(import.meta.dirname, "reader.html"),
         picker: resolve(import.meta.dirname, "picker.html"),
         settings: resolve(import.meta.dirname, "settings.html"),
+        welcome: resolve(import.meta.dirname, "welcome.html"),
       },
     },
   },

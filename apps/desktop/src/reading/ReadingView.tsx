@@ -1,8 +1,8 @@
 import { voiceLabel } from "@voisynk/browser";
 import { spokenOffsetOf, type Range as TextRange } from "@voisynk/core";
 import { useEffect, useRef, useState } from "react";
-import { commands } from "../tauri";
-import { offersRestart, statusLine } from "./statusLine";
+import { EngineActions } from "./EngineActions";
+import { engineActions, statusLine } from "./statusLine";
 import { caretAt, clickedOffset, wordAround } from "./text";
 import type { Reading } from "./useReading";
 
@@ -48,9 +48,9 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
   const textBox = useRef<HTMLDivElement>(null);
   const [clicked, setClicked] = useState<TextRange | null>(null);
   const source = state.document?.speakable.source ?? reading.pending ?? "";
-  // Speech is on its way: the engine is starting with text to read, the first words are being made, or the
+  // Speech is on its way: the engine is starting (or being set up) with text to read, the first words are being made, or the
   // reading moved ahead of what's ready.
-  const startingUp = engine.state === "starting" && reading.pending !== null;
+  const startingUp = (engine.state === "starting" || engine.state === "installing") && reading.pending !== null;
   const waiting = startingUp || state.status === "loading" || state.status === "buffering";
   const slow = useSlow(waiting, SLOW_AFTER_MS);
 
@@ -110,9 +110,8 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
 
   const status = statusLine(reading, slow);
   const playing = state.status === "playing" || state.status === "buffering";
-  const engineDown = engine.state === "failed" || engine.state === "stopped";
+  const engineDown = engine.state === "failed" || engine.state === "stopped" || engine.state === "installFailed";
   const problem = engineDown || reading.error !== null || state.error !== null;
-  const restart = offersRestart(reading);
   return (
     <div className="reading">
       <div className="reading-text" ref={textBox} style={{ maxHeight: maxTextHeight }} onClick={onTextClick}>
@@ -123,11 +122,7 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
         {status && (
           <p className={`reading-status${problem ? " problem" : ""}`}>
             {status}
-            {restart && (
-              <button type="button" onClick={() => void commands.restartEngine()}>
-                Restart engine
-              </button>
-            )}
+            <EngineActions actions={engineActions(reading)} />
           </p>
         )}
       </div>

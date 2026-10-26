@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "What Voisynk's windows may do.",
-  "windows": ["panel", "reader", "picker", "settings"],
+  "windows": ["panel", "reader", "picker", "settings", "welcome"],
   "permissions": [
     "core:default",
     "core:window:allow-hide",

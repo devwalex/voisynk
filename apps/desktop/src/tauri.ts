@@ -1,7 +1,13 @@
 // The app's side of the window ↔ app boundary: typed wrappers for the commands and events in src-tauri/src/lib.rs.
 import { invoke } from "@tauri-apps/api/core";
 
+/** Setup's steps: installing the engine's Python environment, then downloading its files. */
+export type SetupStep = "environment" | "files";
+
 export type EngineStatus =
+  /** Setting the engine up; for the files, `done` of `total` bytes. `update`: an earlier install existed. */
+  | { state: "installing"; step: SetupStep; done: number; total: number; update: boolean }
+  | { state: "installFailed"; error: string }
   | { state: "starting" }
   | { state: "ready"; url: string }
   | { state: "stopped" }
@@ -59,7 +65,12 @@ export interface Rect {
 
 export const commands = {
   engineStatus: () => invoke<EngineStatus>("engine_status"),
+  /** Restarts the engine, or retries a setup that failed. */
   restartEngine: () => invoke<void>("restart_engine"),
+  /** Installs the engine's environment again, then starts it. */
+  repairEngine: () => invoke<void>("repair_engine"),
+  /** Opens the engine log in Console. */
+  showLog: () => invoke<void>("show_log"),
   logNote: (text: string) => invoke<void>("log_note", { text }),
   getSettings: () => invoke<Settings>("get_settings"),
   /** Rejects with a message when a change couldn't be applied; "settings-changed" then carries what was saved. */

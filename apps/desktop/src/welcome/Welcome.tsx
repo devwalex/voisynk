@@ -1,0 +1,76 @@
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useEffect, useState } from "react";
+import { EngineActions } from "../reading/EngineActions";
+import { welcomeLine } from "../reading/setup";
+import { engineActions } from "../reading/statusLine";
+import { shortcutLabel } from "../settings/accelerator";
+import { PermissionList } from "../settings/PermissionList";
+import { commands, type EngineStatus, type Settings } from "../tauri";
+
+/** The first launch: the voice being set up, and the two permissions to grant meanwhile. */
+export function Welcome() {
+  const [engine, setEngine] = useState<EngineStatus>({ state: "starting" });
+  const [settings, setSettings] = useState<Settings | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    // An event heard is at least as new as the first fetch's answer, which then mustn't overwrite it.
+    let heard = false;
+    const stops = [
+      listen<EngineStatus>("engine-status", (event) => {
+        heard = true;
+        setEngine(event.payload);
+      }),
+      listen<Settings>("settings-changed", (event) => setSettings(event.payload)),
+    ];
+    // Listen first, then ask: a change in between is then heard rather than lost.
+    void Promise.all(stops)
+      .then(() => commands.engineStatus())
+      .then((status) => live && !heard && setEngine(status));
+    void commands.getSettings().then((saved) => live && setSettings(saved));
+    return () => {
+      live = false;
+      for (const stop of stops) void stop.then((unlisten) => unlisten());
+    };
+  }, []);
+
+  const keys = settings && {
+    read: shortcutLabel(settings.shortcuts.readSelection),
+    pick: shortcutLabel(settings.shortcuts.pickFromScreen),
+  };
+  const busy = engine.state === "installing" || engine.state === "starting";
+  const problem = engine.state === "installFailed" || engine.state === "failed" || engine.state === "stopped";
+  return (
+    <div className="settings-page welcome-page">
+      <h1>Welcome to Voisynk</h1>
+      <p>Voisynk reads text from anywhere aloud, highlighting each word as it's spoken.</p>
+
+      <h2>Setting up the voice</h2>
+      {/* Always there, so a screen reader announces each step. */}
+      <div role="status">
+        <p className={problem ? "settings-problem" : undefined}>{welcomeLine(engine, keys)}</p>
+      </div>
+      {busy &&
+        (engine.state === "installing" && engine.step === "files" ? (
+          <progress value={engine.done} max={engine.total} aria-label="Download" />
+        ) : (
+          <progress aria-label="Setting up" />
+        ))}
+      {busy && <p className="settings-soft">This happens once. You can close this window: setup carries on.</p>}
+      <div className="welcome-actions">
+        <EngineActions actions={engineActions({ engine, error: null, state: { error: null } })} />
+      </div>
+
+      <h2>Permissions</h2>
+      <p className="settings-soft">Voisynk needs these to read the text you select, and the text you pick on the screen.</p>
+      <PermissionList />
+
+      <div className="welcome-done">
+        <button type="button" onClick={() => void getCurrentWindow().hide()}>
+          {engine.state === "ready" ? "Done" : "Close"}
+        </button>
+      </div>
+    </div>
+  );
+}

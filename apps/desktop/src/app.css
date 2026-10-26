@@ -78,3 +78,9 @@ body.picker { background: transparent; }
 .settings-problem { color: var(--problem); font-size: 13px; }
 .settings-refusal { margin: -4px 0 8px; text-align: right; }
 .settings-soft { color: var(--text-soft); }
+
+/* Welcome */
+.welcome-page h1 { font-size: 20px; margin: 4px 0 6px; }
+.welcome-page progress { width: 100%; }
+.welcome-actions { display: flex; gap: 8px; }
+.welcome-done { display: flex; justify-content: flex-end; margin-top: 18px; }

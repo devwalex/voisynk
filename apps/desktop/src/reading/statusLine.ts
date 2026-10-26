@@ -1,15 +1,26 @@
 import type { ReaderState } from "@voisynk/core";
+import type { EngineStatus } from "../tauri";
+import { setupPercent } from "./setup";
 import type { Reading } from "./useReading";
 
 /** What the app says when the engine reports ready but doesn't answer (instead of the experiment's "start it by hand"). */
 export const UNREACHABLE = "The speech engine isn't answering. Restart it below.";
 
+/** What can be done about the engine: retry its setup, restart it, repair it (install it again), or open its log. */
+export type EngineAction = "retry" | "restart" | "repair" | "log";
+
 /** What the status line looks at. */
 type Seen = Pick<Reading, "engine" | "error"> & { state: Pick<ReaderState, "error"> };
 
-/** The status line: problems (the engine first, then the text, then the Reader), else a word on a slow wait. */
+/** The status line: setup and problems (the engine first, then the text, then the Reader), else a word on a slow wait. */
 export function statusLine(reading: Seen, slow: boolean): string | null {
   const { engine, state, error } = reading;
+  if (engine.state === "installing") {
+    const percent = setupPercent(engine);
+    const doing = engine.update ? "Updating the voice" : "Voisynk is still setting up the voice";
+    return percent === null ? `${doing}…` : `${doing} (${percent}%)…`;
+  }
+  if (engine.state === "installFailed") return engine.error;
   if (engine.state === "stopped") return "The speech engine is stopped.";
   if (engine.state === "failed") return engine.error;
   if (error) return error;
@@ -18,7 +29,17 @@ export function statusLine(reading: Seen, slow: boolean): string | null {
   return null;
 }
 
-/** Whether the status line offers "Restart engine": the engine is down, or up but not answering. */
-export function offersRestart({ engine, error, state }: Seen): boolean {
-  return engine.state === "stopped" || engine.state === "failed" || error === UNREACHABLE || state.error === UNREACHABLE;
+/** The buttons the status line offers: for a failed setup or engine, a stopped engine, or one that isn't answering. */
+export function engineActions({ engine, error, state }: Seen): EngineAction[] {
+  if (engine.state === "installFailed") return ["retry", "log"];
+  if (engine.state === "failed") return ["restart", "repair", "log"];
+  if (engine.state === "stopped" || error === UNREACHABLE || state.error === UNREACHABLE) return ["restart"];
+  return [];
+}
+
+/** The buttons Settings offers: always a restart (Retry after a failed setup) and the log; Repair after a failure. */
+export function settingsActions(engine: EngineStatus): EngineAction[] {
+  if (engine.state === "installFailed") return ["retry", "log"];
+  if (engine.state === "failed") return ["restart", "repair", "log"];
+  return ["restart", "log"];
 }

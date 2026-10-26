@@ -167,6 +167,12 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
         .resizable(false)
         .visible(false)
         .build()?;
+    WebviewWindowBuilder::new(app, "welcome", WebviewUrl::App("welcome.html".into()))
+        .title("Welcome to Voisynk")
+        .inner_size(520.0, 560.0)
+        .resizable(false)
+        .visible(false)
+        .build()?;
     Ok(())
 }
 
@@ -634,6 +640,10 @@ pub fn run() {
                         eprintln!("Voisynk: couldn't register the shortcut {key}: {err}");
                     }
                 }
+            }
+            // The first launch: setup starts with the engine, and the Welcome window shows it and the permissions.
+            if engine.first_run() {
+                show_and_focus(&handle, "welcome");
             }
             engine.start(&settings.device);
             Ok(())

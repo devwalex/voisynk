@@ -143,6 +143,11 @@ impl Engine {
         }
     }
 
+    /// Whether the engine has never been set up here: the first launch, which shows the Welcome window.
+    pub fn first_run(&self) -> bool {
+        self.install.as_ref().is_ok_and(|install| !install.ever_installed())
+    }
+
     /// Add `text` to the engine log, between the engine's own lines (e.g. where a new reading starts).
     pub fn note(&self, text: &str) {
         if let Some(log) = &self.log {
