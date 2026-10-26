@@ -346,10 +346,8 @@ fn repair_engine(app: AppHandle) {
 
 /// Open the engine log (setup's and the engine's lines) in Console.
 #[tauri::command]
-fn show_log() {
-    if let Some(path) = engine::log_path() {
-        let _ = std::process::Command::new("open").arg(path).spawn();
-    }
+fn show_log(app: AppHandle) {
+    let _ = std::process::Command::new("open").arg(&app.state::<AppState>().paths.log).spawn();
 }
 
 /// The most of a window's note the engine log takes: 4 KB.
@@ -623,7 +621,7 @@ pub fn run() {
             create_windows(&handle)?;
             let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
             let paths = app_paths(&handle);
-            let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin());
+            let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin(), &paths.log);
             app.manage(AppState {
                 paths,
                 engine: engine.clone(),

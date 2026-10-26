@@ -1,6 +1,7 @@
-//! Where things are: the engine catalog and the engines' code, the macOS helper, uv, and the data folder.
-//! Run from the repository (`tauri dev`), they come from the repository and the data folder is "Voisynk Dev", so a
-//! development copy and an installed Voisynk never share an engine. Packaged, they come from inside Voisynk.app.
+//! Where things are: the engine catalog and the engines' code, the macOS helper, uv, the data folder and the log.
+//! Run from the repository (`tauri dev`), they come from the repository and the data folder and the log's folder are
+//! "Voisynk Dev", so a development copy and an installed Voisynk never share an engine or its log. Packaged, they come
+//! from inside Voisynk.app.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,8 @@ pub struct Paths {
     pub data: PathBuf,
     /// Caches/Voisynk/uv: uv's download cache, safe to delete.
     pub uv_cache: PathBuf,
+    /// Logs/Voisynk/engine.log (or "Voisynk Dev"): setup's and the engine's output, and the app's notes.
+    pub log: PathBuf,
 }
 
 impl Paths {
@@ -30,7 +33,14 @@ impl Paths {
             .ok_or_else(|| "The macOS helper isn't built. Run: cd adapters/macos && swift build".to_string());
         let uv = find_uv(home, path_var)
             .ok_or_else(|| "Install uv to set up the speech engine: https://docs.astral.sh/uv/".to_string());
-        Paths { engines: repo.join("adapters/speech"), helper, uv, data: data_dir(home, true), uv_cache: uv_cache(home) }
+        Paths {
+            engines: repo.join("adapters/speech"),
+            helper,
+            uv,
+            data: data_dir(home, true),
+            uv_cache: uv_cache(home),
+            log: log_file(home, true),
+        }
     }
 
     /// Running from Voisynk.app: the helper and uv beside the app's executable (Contents/MacOS), the engines in
@@ -46,6 +56,7 @@ impl Paths {
             uv: bundled("uv"),
             data: data_dir(home, false),
             uv_cache: uv_cache(home),
+            log: log_file(home, false),
         }
     }
 
@@ -57,6 +68,11 @@ impl Paths {
 /// The data folder: ~/Library/Application Support/Voisynk, or "Voisynk Dev" when running from the repository.
 fn data_dir(home: &Path, development: bool) -> PathBuf {
     home.join("Library/Application Support").join(if development { "Voisynk Dev" } else { "Voisynk" })
+}
+
+/// The engine log: ~/Library/Logs/Voisynk/engine.log, or in "Voisynk Dev" when running from the repository.
+fn log_file(home: &Path, development: bool) -> PathBuf {
+    home.join("Library/Logs").join(if development { "Voisynk Dev" } else { "Voisynk" }).join("engine.log")
 }
 
 fn uv_cache(home: &Path) -> PathBuf {
@@ -96,6 +112,7 @@ mod tests {
         assert_eq!(paths.catalog(), repo.join("adapters/speech/catalog.json"));
         assert_eq!(paths.data, home.join("Library/Application Support/Voisynk Dev"));
         assert_eq!(paths.uv_cache, home.join("Library/Caches/Voisynk/uv"));
+        assert_eq!(paths.log, home.join("Library/Logs/Voisynk Dev/engine.log"));
         assert!(paths.helper.unwrap_err().contains("swift build"));
 
         touch(&repo.join("adapters/macos/.build/debug/voisynk-mac"));
@@ -135,6 +152,7 @@ mod tests {
         assert_eq!(paths.catalog(), resources.join("engines/catalog.json"));
         assert_eq!(paths.data, home.join("Library/Application Support/Voisynk"));
         assert_eq!(paths.uv_cache, home.join("Library/Caches/Voisynk/uv"));
+        assert_eq!(paths.log, home.join("Library/Logs/Voisynk/engine.log"));
         assert_eq!(paths.engines, resources.join("engines"));
         fs::remove_dir_all(app).unwrap();
         fs::remove_dir_all(home).unwrap();

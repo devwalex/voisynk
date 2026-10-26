@@ -13,7 +13,7 @@
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -111,7 +111,7 @@ pub struct Engine {
     lifecycle: Arc<Mutex<()>>,
     /// The version of the last status emitted; locked only in `publish`.
     emitted: Arc<Mutex<u64>>,
-    /// ~/Library/Logs/Voisynk/engine.log: setup's and the engine's output, and the app's notes on what is read.
+    /// The engine log (`Paths::log`): setup's and the engine's output, and the app's notes on what is read.
     log: Option<Arc<Mutex<File>>>,
     /// The setup threads that may still be running (a cancelled one can outlast the next one's start by a moment),
     /// so quitting can wait for them (`shutdown`). Nothing else is locked under it.
@@ -119,8 +119,8 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// `origin`: the app's window origin, which the engine must allow (--allow-origin).
-    pub fn new(app: AppHandle, install: Result<Install, String>, origin: String) -> Self {
+    /// `origin`: the app's window origin, which the engine must allow (--allow-origin). `log`: the engine log.
+    pub fn new(app: AppHandle, install: Result<Install, String>, origin: String, log: &Path) -> Self {
         let inner = Inner {
             child: None,
             status: EngineStatus::Stopped,
@@ -138,7 +138,7 @@ impl Engine {
             inner: Arc::new(Mutex::new(inner)),
             lifecycle: Arc::new(Mutex::new(())),
             emitted: Arc::new(Mutex::new(0)),
-            log: open_log(),
+            log: open_log(log),
             setup_threads: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -572,17 +572,11 @@ fn terminate(mut child: Child) {
     let _ = child.wait();
 }
 
-/// ~/Library/Logs/Voisynk/engine.log.
-pub fn log_path() -> Option<PathBuf> {
-    Some(Path::new(&std::env::var_os("HOME")?).join("Library/Logs/Voisynk/engine.log"))
-}
-
-/// The engine log, appended to (None if it can't be opened: logging is best effort). Over 10 MB, it becomes
+/// The engine log at `path`, appended to (None if it can't be opened: logging is best effort). Over 10 MB, it becomes
 /// engine.log.1 and a new one starts.
-fn open_log() -> Option<Arc<Mutex<File>>> {
-    let path = log_path()?;
+fn open_log(path: &Path) -> Option<Arc<Mutex<File>>> {
     fs::create_dir_all(path.parent()?).ok()?;
-    rotate_log(&path, LOG_LIMIT);
+    rotate_log(path, LOG_LIMIT);
     let file = OpenOptions::new().create(true).append(true).open(path).ok()?;
     Some(Arc::new(Mutex::new(file)))
 }
@@ -645,6 +639,7 @@ fn rotate_log(path: &Path, limit: u64) {
 mod tests {
     use super::*;
     use crate::catalog::{Environment, Platform};
+    use std::path::PathBuf;
 
     fn install() -> Install {
         Install {

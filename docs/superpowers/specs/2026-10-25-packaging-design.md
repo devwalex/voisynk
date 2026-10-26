@@ -61,7 +61,7 @@ What setup creates, per user:
 
 Measured on the development Mac (the prototype, from an empty uv cache): `python/` 73 MB, `env/` 1.0 GB, `files/` 323 MB, and the uv cache 844 MB.
 
-The speech cache (`~/Library/Caches/voisynk/speech`) and the engine log (`~/Library/Logs/Voisynk/engine.log`) don't change.
+The speech cache (`~/Library/Caches/voisynk/speech`) doesn't change, and neither does the engine log (`~/Library/Logs/Voisynk/engine.log`), except that `tauri dev` now writes its own, in `~/Library/Logs/Voisynk Dev/engine.log`.
 
 **A note for C (storage and cache):** uv's cache is `~/Library/Caches/Voisynk/uv`, but the speech cache is `~/Library/Caches/voisynk/speech`. The case differs. On the default disk, which ignores case, both are in the same folder; on a case-sensitive disk they are two folders.
 
@@ -179,8 +179,9 @@ Steps:
 | Helper | `<repo>/adapters/macos/.build/{release,debug}/voisynk-mac` | `MacOS/voisynk-mac` |
 | `uv` | on the PATH (absolute entries only), or where uv's installers put it | `MacOS/uv` |
 | Data folder | `Application Support/Voisynk Dev` | `Application Support/Voisynk` |
+| Engine log | `Logs/Voisynk Dev/engine.log` | `Logs/Voisynk/engine.log` |
 
-`tauri dev` runs the same setup as the packaged app, so it tests it, and the two never share or fight over one environment. `$VOISYNK_REPO` still overrides the repo under `tauri dev`. The repo's own `adapters/speech/kokoro/.venv` is still what the experiment and running `server.py` by hand use. The app no longer uses it.
+`tauri dev` runs the same setup as the packaged app, so it tests it, and the two never share or fight over one environment or one log. `$VOISYNK_REPO` still overrides the repo under `tauri dev`. The repo's own `adapters/speech/kokoro/.venv` is still what the experiment and running `server.py` by hand use. The app no longer uses it.
 
 ## What the user sees
 
