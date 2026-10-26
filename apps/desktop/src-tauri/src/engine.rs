@@ -65,6 +65,9 @@ const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 /// How often setup's progress reaches the windows at most.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 
+/// How long quitting waits for a cancelled setup to end (a download notices within 200 ms).
+const SETUP_STOP_WAIT: Duration = Duration::from_secs(3);
+
 struct Inner {
     /// The engine, or uv while setup installs the environment.
     child: Option<Child>,
@@ -110,6 +113,9 @@ pub struct Engine {
     emitted: Arc<Mutex<u64>>,
     /// ~/Library/Logs/Voisynk/engine.log: setup's and the engine's output, and the app's notes on what is read.
     log: Option<Arc<Mutex<File>>>,
+    /// The setup threads that may still be running (a cancelled one can outlast the next one's start by a moment),
+    /// so quitting can wait for them (`shutdown`). Nothing else is locked under it.
+    setup_threads: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
 }
 
 impl Engine {
@@ -133,6 +139,7 @@ impl Engine {
             lifecycle: Arc::new(Mutex::new(())),
             emitted: Arc::new(Mutex::new(0)),
             log: open_log(),
+            setup_threads: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -204,11 +211,23 @@ impl Engine {
     }
 
     /// Stop the engine (or setup) for good, when the app quits: a start or restart still waiting for `lifecycle`
-    /// then does nothing, so no engine starts after this one has stopped.
+    /// then does nothing, so no engine starts after this one has stopped. Waits up to 3 s for setup to end.
     pub fn shutdown(&self) {
-        let _lifecycle = self.lifecycle.lock().unwrap();
-        self.inner.lock().unwrap().closed = true;
-        self.halt();
+        {
+            let _lifecycle = self.lifecycle.lock().unwrap();
+            self.inner.lock().unwrap().closed = true;
+            self.halt();
+        }
+        // halt cancelled setup (and stopped uv), but the app exits as soon as this returns, and a download's curl is
+        // a process of its own: it would outlive the app and keep writing its .part while the next launch starts on
+        // it. So wait for setup to notice the cancel (within 200 ms), kill curl and end. Not under `lifecycle`: a
+        // setup that just succeeded takes it to start the engine (and then sees `closed`, and starts nothing).
+        // At most 3 s, so quitting can't hang.
+        let threads = std::mem::take(&mut *self.setup_threads.lock().unwrap());
+        let deadline = Instant::now() + SETUP_STOP_WAIT;
+        while threads.iter().any(|handle| !handle.is_finished()) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Restart the engine after it exited on its own, unless it was started or stopped since then, or the app quit.
@@ -248,7 +267,9 @@ impl Engine {
         match install.needs() {
             Ok(Needs::Nothing) => self.spawn(install, device),
             Ok(Needs::Setup { .. }) => self.set_up(install, device),
-            Err(err) => self.report(EngineStatus::InstallFailed { error: format!("Couldn't read the speech engine's uv.lock: {err}") }),
+            Err(err) => self.report(EngineStatus::InstallFailed {
+                error: format!("Couldn't read the speech engine's uv.lock ({err}). Install Voisynk again."),
+            }),
         }
     }
 
@@ -263,7 +284,7 @@ impl Engine {
         };
         self.report(EngineStatus::Installing { step: Step::Environment, done: 0, total: 0, update });
         let (engine, install, device) = (self.clone(), install.clone(), device.to_string());
-        thread::spawn(move || {
+        let setup_thread = thread::spawn(move || {
             let host = SetupHost { engine: &engine, generation, update, throttle: Mutex::new(Throttle::default()) };
             match setup::set_up(&install, &host) {
                 Ok(()) => {
@@ -284,6 +305,9 @@ impl Engine {
                 }
             }
         });
+        let mut threads = self.setup_threads.lock().unwrap();
+        threads.retain(|handle| !handle.is_finished());
+        threads.push(setup_thread);
     }
 
     /// Whether `generation` is still the current one and the app hasn't quit.
