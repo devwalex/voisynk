@@ -156,8 +156,8 @@ pub fn needs(recorded: Option<&Record>, wanted: &Record) -> Needs {
 
 /// `uv sync` of the engine's uv.lock into its environment, with a Python uv downloads into the data folder (never
 /// Homebrew's or the system's, which can change under it). The engine's folder isn't written to: inside the app it
-/// is part of the signed bundle. The packages are compiled to bytecode here, in setup: else the engine's first start
-/// compiles them, and its first model load took over a minute instead of seconds.
+/// is part of the signed bundle. The packages are compiled to bytecode here, in setup (about 3 s), so the engine, which
+/// runs with PYTHONDONTWRITEBYTECODE, never has to compile them at each start.
 pub fn uv_sync(install: &Install, uv: &Path) -> Command {
     let mut command = Command::new(uv);
     command
