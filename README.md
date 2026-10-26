@@ -59,12 +59,14 @@ macOS asks for Accessibility (to read the selection) and Screen Recording (to re
 APPLE_SIGNING_IDENTITY="Voisynk Local" npm run package -w apps/desktop
 ```
 
-This builds `Voisynk.app` and `Voisynk_0.1.0_aarch64.dmg` (Apple Silicon) in `apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/`, with the helper, a pinned `uv` and the engine's code inside the app. Install it by dragging Voisynk.app into Applications, and update it by dragging the new one over it: the settings, the installed engine and the speech cache live outside the app, and stay. On its first launch the app downloads the speech engine into `~/Library/Application Support/Voisynk` (about 1.2 GB) and works offline after that. uv's download cache, `~/Library/Caches/Voisynk/uv`, is safe to delete.
+This builds `Voisynk.app` and `Voisynk_0.1.0_aarch64.dmg` (Apple Silicon) in `apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/`, as `macos/Voisynk.app` and `dmg/Voisynk_0.1.0_aarch64.dmg`, with the helper, a pinned `uv` and the engine's code inside the app. Install it by dragging Voisynk.app into Applications, and update it by dragging the new one over it: the settings, the installed engine and the speech cache live outside the app, and stay. On its first launch the app downloads the speech engine into `~/Library/Application Support/Voisynk` (about 1.2 GB) and works offline after that. uv's download cache, `~/Library/Caches/Voisynk/uv`, is safe to delete.
 
 The app is signed with a certificate of your own, so that macOS keeps its Accessibility and Screen Recording permissions from one build to the next. Make it once, in Keychain Access:
 1. Keychain Access → Certificate Assistant → Create a Certificate…
-2. Name: `Voisynk Local`; Identity Type: Self-Signed Root; Certificate Type: Code Signing. Create.
+2. Name: `Voisynk Local`; Identity Type: Self-Signed Root; Certificate Type: Code Signing; tick "Let me override defaults" and set the validity period to 3650 days (a certificate expires after a year by default, and a new one makes macOS ask for the permissions again). Create.
 3. Open the new certificate, and under Trust set Code Signing to Always Trust.
+
+The first build asks for keychain access to the certificate: choose Always Allow.
 
 `APPLE_SIGNING_IDENTITY="-"` signs ad-hoc instead: the app works, but macOS asks for its permissions again after every update.
 

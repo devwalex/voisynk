@@ -774,6 +774,23 @@ mod tests {
             assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join(source).is_file(), "{source} is missing");
             assert!(target.as_str().unwrap().starts_with("engines/"), "{target}");
         }
+        let engine_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../adapters/speech/kokoro");
+        let mut real: Vec<String> = std::fs::read_dir(&engine_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.path().is_file())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with("test_"))
+            .map(|name| format!("engines/kokoro/{name}"))
+            .collect();
+        let mut bundled: Vec<String> = resources
+            .values()
+            .map(|target| target.as_str().unwrap().to_string())
+            .filter(|target| target.starts_with("engines/kokoro/"))
+            .collect();
+        real.sort();
+        bundled.sort();
+        assert_eq!(bundled, real, "the bundle and adapters/speech/kokoro differ");
         for needed in ["engines/catalog.json", "engines/kokoro/server.py", "engines/kokoro/uv.lock", "engines/kokoro/.python-version"] {
             assert!(resources.values().any(|target| target == needed), "{needed} isn't bundled");
         }

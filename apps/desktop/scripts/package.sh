@@ -23,6 +23,10 @@ fi
 if [ "$APPLE_SIGNING_IDENTITY" = "-" ]; then
   echo "Ad-hoc signing: macOS will ask for the permissions again after each update." >&2
 fi
+if [ "$APPLE_SIGNING_IDENTITY" != "-" ] && ! security find-identity -v -p codesigning | grep -qF "\"$APPLE_SIGNING_IDENTITY\""; then
+  echo "No valid code-signing identity \"$APPLE_SIGNING_IDENTITY\" in the keychain: see the README (Building Voisynk.app)." >&2
+  exit 1
+fi
 mkdir -p "$binaries"
 
 echo "── The macOS helper"
@@ -51,7 +55,7 @@ echo "── The disk image"
 # hdiutil rather than Tauri's dmg bundler, which lays its window out by scripting Finder (and times out without
 # the Automation permission). ditto keeps the app's signature intact.
 bundle="$desktop/src-tauri/target/$TARGET/release/bundle"
-version="$(node -p "require('$desktop/src-tauri/tauri.conf.json').version")"
+version="$(plutil -extract CFBundleShortVersionString raw "$bundle/macos/Voisynk.app/Contents/Info.plist")"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 ditto "$bundle/macos/Voisynk.app" "$stage/Voisynk.app"
