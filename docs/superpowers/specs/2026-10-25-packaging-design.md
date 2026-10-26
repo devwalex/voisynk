@@ -142,7 +142,7 @@ Rust runs setup in the background whenever `installed.json` doesn't match what t
 `installed.json` records the sha256 of the bundled `uv.lock` and of the catalog entry's file list. A difference in either means the install is stale.
 
 Steps:
-1. **Take `setup.lock`**, so two copies of the app never set up at once. A second copy waits and shows the same progress. The wait notices a cancel (a restart or quit) every 200 ms. With the lock taken, setup checks `installed.json` again: another copy may have just finished.
+1. **Take `setup.lock`**, so two copies of the app never set up at once. A second copy waits, showing that the voice is being set up, and starts once the other copy has finished. The wait notices a cancel (a restart or quit) every 200 ms. With the lock taken, setup checks `installed.json` again: another copy may have just finished.
 2. **Environment** (`"uv-lock"`): run the bundled `uv sync --frozen --no-dev --compile-bytecode --python-preference only-managed --no-progress --color never` in the engine's source folder, with:
    - `UV_PROJECT_ENVIRONMENT=…/engines/kokoro/env`
    - `UV_PYTHON_INSTALL_DIR=…/python`
@@ -262,7 +262,7 @@ Launch at login works from the installed app (it needs a built bundle).
 | `uv sync` fails | uv's last two lines, with Retry; the log has the rest. |
 | Repair while a setup holds `setup.lock` | Nothing is removed: "A setup is still finishing: try Repair again in a moment." |
 | Environment broken later (for example `python/` deleted) | The engine fails to start, as today. The failure offers Repair. |
-| A second copy of the app | Waits on `setup.lock` and shows the same progress. |
+| A second copy of the app | Waits on `setup.lock`, showing that the voice is being set up, and starts once the other copy has finished. |
 | No catalog entry for this platform | "Voisynk's voice isn't available on this Mac yet". No setup runs. |
 | The engine crashes after setup | The existing restart and give-up logic, unchanged. |
 
