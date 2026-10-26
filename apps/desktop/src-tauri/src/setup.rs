@@ -121,15 +121,19 @@ impl Install {
     }
 
     /// For Repair: forget the environment, so the next setup installs it again (the files are kept: they're checked).
-    /// Never waits: if a setup is running (setup.lock is held), it's an error and nothing is removed. A missing engine
+    /// Waits only about a second for setup.lock: if a setup is running, it's an error and nothing is removed. (A lock
+    /// that was just released can linger briefly in a process another thread is starting, so one try isn't enough.) A missing engine
     /// folder is made, so there's always a lock file to take.
     pub fn forget_environment(&self) -> io::Result<()> {
         fs::create_dir_all(&self.home)?;
         let lock = File::create(self.home.join("setup.lock"))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(io::Error::new(io::ErrorKind::WouldBlock, "another copy of Voisynk is setting the engine up")),
-            Err(TryLockError::Error(err)) => return Err(err),
+        for attempt in 0..50 {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) if attempt < 49 => std::thread::sleep(Duration::from_millis(20)),
+                Err(TryLockError::WouldBlock) => return Err(io::Error::new(io::ErrorKind::WouldBlock, "another copy of Voisynk is setting the engine up")),
+                Err(TryLockError::Error(err)) => return Err(err),
+            }
         }
         for result in [fs::remove_file(self.record_path()), fs::remove_dir_all(self.env())] {
             match result {
@@ -178,7 +182,7 @@ pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
             Ok(()) => break,
             Err(TryLockError::WouldBlock) => {
                 if !waiting {
-                    host.note("── Waiting for another copy of Voisynk to finish setting up ──");
+                    host.note("── Waiting for another setup to finish ──");
                     waiting = true;
                 }
                 if host.cancelled() {
@@ -465,7 +469,7 @@ mod tests {
         let host = uv_works();
         std::thread::scope(|scope| {
             let waiter = scope.spawn(|| set_up(&install, &host));
-            wait_for_note(&host, "Waiting for another copy");
+            wait_for_note(&host, "Waiting for another setup");
             fs::write(install.record_path(), serde_json::to_vec(&install.wanted().unwrap()).unwrap()).unwrap();
             drop(lock);
             assert_eq!(waiter.join().unwrap(), Ok(()));
