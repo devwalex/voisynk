@@ -498,7 +498,8 @@ fn read_text_file(path: &Path) -> Result<(String, &'static str), String> {
     let couldnt = |err: std::io::Error| format!("Couldn't read {shown}: {err}");
     let real = std::fs::canonicalize(path).map_err(couldnt)?;
     if !is_text_file(&real) {
-        let points = if real != path { format!(" (it points to {})", real.display()) } else { String::new() };
+        let is_alias = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+        let points = if is_alias { format!(" (it points to {})", real.display()) } else { String::new() };
         return Err(format!("Voisynk opens .txt, .md and .markdown files, so it can't open {shown}{points}"));
     }
     let file = std::fs::File::open(&real).map_err(couldnt)?;
@@ -677,6 +678,7 @@ mod tests {
         assert!(read_text_file(&dir.join("big.txt")).unwrap_err().contains("too big to open"));
         std::fs::write(dir.join("secret.key"), "x").unwrap();
         assert!(read_text_file(&dir.join("secret.key")).unwrap_err().contains("opens .txt, .md and .markdown"));
+        assert!(!read_text_file(&dir.join("secret.key")).unwrap_err().contains("points to"));
         // An alias named like a text file is followed to what it points at.
         std::os::unix::fs::symlink(dir.join("secret.key"), dir.join("looks.txt")).unwrap();
         let refusal = read_text_file(&dir.join("looks.txt")).unwrap_err();
