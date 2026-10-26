@@ -30,11 +30,13 @@ use tauri_plugin_store::StoreExt;
 
 use engine::{Engine, EngineStatus};
 use helper::{Capture, HelperError, Permissions, Selection};
+use paths::Paths;
 use placement::{place, Rect};
 use settings::Settings;
+use setup::Install;
 
 struct AppState {
-    repo: PathBuf,
+    paths: Paths,
     engine: Engine,
     settings: Mutex<Settings>,
     /// A reading is under way (reading a selection, or picking from the screen and reading it): another press is
@@ -72,11 +74,30 @@ struct ReadPayload {
     source: String,
 }
 
-/// The repository the app runs the engine and helper from: $VOISYNK_REPO, else the one it was built from.
+/// The repository `tauri dev` runs the engine and helper from: $VOISYNK_REPO, else the one it was built from.
 fn repo_dir() -> PathBuf {
     std::env::var_os("VOISYNK_REPO")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.."))
+}
+
+/// Where the engines, the helper, uv and the data folder are: in the repository under `tauri dev`, else in the app.
+fn app_paths(app: &AppHandle) -> Paths {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    if tauri::is_dev() {
+        return Paths::development(&repo_dir(), &home, std::env::var_os("PATH").as_deref());
+    }
+    let executables = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let resources = app.path().resource_dir().unwrap_or_default();
+    Paths::packaged(&executables, &resources, &home)
+}
+
+/// The engine to set up and run: the catalog's first, for this Mac.
+fn engine_install(paths: &Paths) -> Result<Install, String> {
+    let catalog = catalog::load(&paths.catalog())?;
+    let engine = catalog.default_engine().ok_or("The engine catalog lists no engine.")?;
+    let platform = engine.platform(&catalog::this_platform()).ok_or("Voisynk's voice isn't available on this Mac yet.")?;
+    Ok(Install::new(paths, engine, platform))
 }
 
 /// The origin of the app's windows, which the engine must allow.
@@ -237,8 +258,8 @@ fn read_selection(app: AppHandle) {
     let Some(reading) = begin_reading(&app) else { return };
     thread::spawn(move || {
         let _reading = reading;
-        let repo = app.state::<AppState>().repo.clone();
-        match helper::run::<Selection>(&repo, &["selection"]) {
+        let helper = app.state::<AppState>().paths.helper.clone();
+        match helper::run::<Selection>(&helper, &["selection"]) {
             Ok(selection) => read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected"),
             Err(error) => report(&app, error),
         }
@@ -305,6 +326,23 @@ fn restart_engine_in_background(app: &AppHandle) {
 #[tauri::command]
 fn restart_engine(app: AppHandle) {
     restart_engine_in_background(&app);
+}
+
+/// Repair: install the engine's environment again, then start it (on a worker thread, as a restart).
+#[tauri::command]
+fn repair_engine(app: AppHandle) {
+    thread::spawn(move || {
+        let state = app.state::<AppState>();
+        state.engine.repair_with(|| state.settings.lock().unwrap().device.clone());
+    });
+}
+
+/// Open the engine log (setup's and the engine's lines) in Console.
+#[tauri::command]
+fn show_log() {
+    if let Some(path) = engine::log_path() {
+        let _ = std::process::Command::new("open").arg(path).status();
+    }
 }
 
 /// The most of a window's note the engine log takes: 4 KB.
@@ -392,8 +430,8 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
 /// Which permissions the helper has (async: it runs the helper, off the main thread).
 #[tauri::command(async)]
 fn permissions(app: AppHandle) -> Result<Permissions, HelperError> {
-    let repo = app.state::<AppState>().repo.clone();
-    helper::run::<Permissions>(&repo, &["permissions"])
+    let helper = app.state::<AppState>().paths.helper.clone();
+    helper::run::<Permissions>(&helper, &["permissions"])
 }
 
 /// Open System Settings at the pane for `code` ("accessibility" or "screen-recording").
@@ -424,9 +462,9 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
     thread::spawn(move || {
         let _reading = reading;
         thread::sleep(Duration::from_millis(150)); // let the overlay leave the screen before capturing it
-        let repo = app.state::<AppState>().repo.clone();
+        let helper = app.state::<AppState>().paths.helper.clone();
         let arg = format!("{},{},{},{}", area.x, area.y, area.width, area.height);
-        match helper::run::<Capture>(&repo, &["capture-text", "--rect", &arg]) {
+        match helper::run::<Capture>(&helper, &["capture-text", "--rect", &arg]) {
             Ok(capture) => read_in_panel(&app, capture.text, "Screen".into(), Some(area), "No text found"),
             Err(error) => report(&app, error),
         }
@@ -475,15 +513,6 @@ fn save_settings(app: &AppHandle, settings: &Settings) {
     }
 }
 
-fn engine_label(status: &EngineStatus) -> String {
-    match status {
-        EngineStatus::Starting => "Engine: starting…".into(),
-        EngineStatus::Ready { .. } => "Engine: ready".into(),
-        EngineStatus::Stopped => "Engine: stopped".into(),
-        EngineStatus::Failed { .. } => "Engine: failed (see Settings)".into(),
-    }
-}
-
 /// The menu-bar icon and its menu; returns the two items that show the shortcuts (Read selection, Pick from screen).
 fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(MenuItem<Wry>, MenuItem<Wry>)> {
     let read = MenuItem::with_id(app, "read-selection", "Read selection", true, Some(keys.read_selection.as_str()))?;
@@ -498,13 +527,8 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
 
     let (status_item, handle) = (status.clone(), app.clone());
     app.listen_any("engine-status", move |event| {
-        if let Ok(status) = serde_json::from_str::<serde_json::Value>(event.payload()) {
-            let label = match status["state"].as_str() {
-                Some("ready") => engine_label(&EngineStatus::Ready { url: String::new() }),
-                Some("stopped") => engine_label(&EngineStatus::Stopped),
-                Some("failed") => engine_label(&EngineStatus::Failed { error: String::new() }),
-                _ => engine_label(&EngineStatus::Starting),
-            };
+        if let Ok(status) = serde_json::from_str::<EngineStatus>(event.payload()) {
+            let label = engine::menu_label(&status);
             // This runs inside the emit, on the emitting thread, and set_text off the main thread waits for the
             // main thread: post the change there instead (it runs there and then if this is the main thread).
             let item = status_item.clone();
@@ -541,6 +565,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             engine_status,
             restart_engine,
+            repair_engine,
+            show_log,
             log_note,
             get_settings,
             update_settings,
@@ -557,9 +583,10 @@ pub fn run() {
             let settings = load_settings(&handle);
             create_windows(&handle)?;
             let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
-            let engine = Engine::new(handle.clone(), repo_dir(), window_origin());
+            let paths = app_paths(&handle);
+            let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin());
             app.manage(AppState {
-                repo: repo_dir(),
+                paths,
                 engine: engine.clone(),
                 settings: Mutex::new(settings.clone()),
                 reading: AtomicBool::new(false),
