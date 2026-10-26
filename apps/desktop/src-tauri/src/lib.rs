@@ -696,13 +696,24 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// The permissions of a capability that `keep` accepts, sorted.
+    fn permissions_of(capability: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
+        let json: serde_json::Value = serde_json::from_str(capability).unwrap();
+        let mut found: Vec<String> = json["permissions"].as_array().unwrap().iter().filter_map(|p| p.as_str()).filter(|p| keep(p)).map(String::from).collect();
+        found.sort();
+        found
+    }
+
     /// The app's commands each window's capability allows (core:… permissions left out).
     fn allowed(capability: &str) -> Vec<String> {
-        let json: serde_json::Value = serde_json::from_str(capability).unwrap();
-        let permissions = json["permissions"].as_array().unwrap().iter().filter_map(|p| p.as_str());
-        let mut commands: Vec<String> = permissions.filter_map(|p| p.strip_prefix("allow-")).map(|c| c.replace('-', "_")).collect();
+        let mut commands: Vec<String> = permissions_of(capability, |p| p.starts_with("allow-")).iter().map(|p| p["allow-".len()..].replace('-', "_")).collect();
         commands.sort();
         commands
+    }
+
+    /// The core:window permissions a capability grants (core:default left out).
+    fn window_permissions(capability: &str) -> Vec<String> {
+        permissions_of(capability, |p| p.starts_with("core:window:"))
     }
 
     #[test]
@@ -713,13 +724,46 @@ mod tests {
             all.sort();
             all
         };
-        assert_eq!(allowed(include_str!("../capabilities/panel.json")), with(&["open_permission_settings"]));
-        assert_eq!(allowed(include_str!("../capabilities/reader.json")), with(&["open_text_file"]));
-        assert_eq!(allowed(include_str!("../capabilities/picker.json")), ["picker_done"]);
-        let settings = allowed(include_str!("../capabilities/settings.json"));
-        assert!(settings.contains(&"permissions".to_string()) && !settings.contains(&"picker_done".to_string()));
-        let welcome = allowed(include_str!("../capabilities/welcome.json"));
-        assert!(!welcome.contains(&"update_settings".to_string()) && !welcome.contains(&"open_text_file".to_string()));
+        let panel = include_str!("../capabilities/panel.json");
+        let reader = include_str!("../capabilities/reader.json");
+        let picker = include_str!("../capabilities/picker.json");
+        let settings = include_str!("../capabilities/settings.json");
+        let welcome = include_str!("../capabilities/welcome.json");
+        assert_eq!(allowed(panel), with(&["open_permission_settings"]));
+        assert_eq!(allowed(reader), with(&["open_text_file"]));
+        assert_eq!(allowed(picker), ["picker_done"]);
+        assert_eq!(
+            allowed(settings),
+            ["engine_status", "get_settings", "open_permission_settings", "permissions", "repair_engine", "restart_engine", "show_log", "update_settings"]
+        );
+        assert_eq!(
+            allowed(welcome),
+            ["engine_status", "get_settings", "open_permission_settings", "permissions", "repair_engine", "restart_engine", "show_log"]
+        );
+
+        assert_eq!(window_permissions(panel), ["core:window:allow-hide", "core:window:allow-set-size", "core:window:allow-start-dragging"]);
+        assert_eq!(window_permissions(welcome), ["core:window:allow-hide"]);
+        for none in [reader, picker, settings] {
+            assert!(window_permissions(none).is_empty());
+        }
+    }
+
+    #[test]
+    fn every_command_is_declared_in_build_rs() {
+        let source = include_str!("lib.rs");
+        let lines: Vec<&str> = source.lines().map(str::trim_start).collect();
+        let mut commands = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if line.starts_with("#[tauri::command") {
+                let name = lines[i + 1].strip_prefix("fn ").and_then(|rest| rest.split('(').next()).expect("a fn line follows the command attribute");
+                commands.push(name);
+            }
+        }
+        assert_eq!(commands.len(), 11, "found: {commands:?}");
+        let build = include_str!("../build.rs");
+        for name in commands {
+            assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
+        }
     }
 
     #[test]
