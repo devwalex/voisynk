@@ -38,13 +38,24 @@ export function SettingsWindow() {
   }
 
   useEffect(() => {
+    let live = true;
+    // An event heard is at least as new as the first fetch's answer, which then mustn't overwrite it.
+    let heard = false;
     commands.getSettings().then(show, (err) => setProblem(`Couldn't load the settings: ${message(err)}`));
-    void commands.engineStatus().then(setEngine);
     const stops = [
       listen<Settings>("settings-changed", (event) => show(event.payload)),
-      listen<EngineStatus>("engine-status", (event) => setEngine(event.payload)),
+      listen<EngineStatus>("engine-status", (event) => {
+        heard = true;
+        setEngine(event.payload);
+      }),
     ];
+    // Listen first, then ask: a change in between is then heard rather than lost.
+    void Promise.all(stops)
+      .then(() => commands.engineStatus())
+      .then((status) => live && !heard && setEngine(status))
+      .catch(() => {}); // the status line stays at "starting" until an event arrives
     return () => {
+      live = false;
       for (const stop of stops) void stop.then((unlisten) => unlisten());
     };
   }, []);
@@ -162,7 +173,7 @@ export function SettingsWindow() {
           Status: {engineSummary(engine)}
           {(engine.state === "failed" || engine.state === "installFailed") && <span className="settings-problem"> · {engine.error}</span>}
         </span>
-        <span className="welcome-actions">
+        <span className="engine-actions">
           <EngineActions actions={settingsActions(engine)} />
         </span>
       </div>

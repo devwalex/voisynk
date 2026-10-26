@@ -21,11 +21,12 @@ describe("statusLine", () => {
     expect(statusLine(fine, true)).toBe("Almost ready…");
   });
 
-  it("says how far setup is, before anything else", () => {
+  it("says setup is under way, before anything else, without its changing percentage", () => {
     const everything = { error: "Nothing to read.", state: { error: "Playback failed." } };
     const files = { state: "installing", step: "files", done: 45, total: 100, update: false } as const;
-    expect(statusLine({ ...everything, engine: files }, false)).toBe("Voisynk is still setting up the voice (45%)…");
-    expect(statusLine({ ...everything, engine: { ...files, update: true } }, false)).toBe("Updating the voice (45%)…");
+    expect(statusLine({ ...everything, engine: files }, false)).toBe("Voisynk is still setting up the voice…");
+    expect(statusLine({ ...everything, engine: { ...files, done: 90 } }, false)).toBe("Voisynk is still setting up the voice…");
+    expect(statusLine({ ...everything, engine: { ...files, update: true } }, false)).toBe("Updating the voice…");
     const environment = { state: "installing", step: "environment", done: 0, total: 0, update: false } as const;
     expect(statusLine({ ...everything, engine: environment }, false)).toBe("Voisynk is still setting up the voice…");
     expect(statusLine({ ...everything, engine: { state: "installFailed", error: "Couldn't reach huggingface.co." } }, false)).toBe(
@@ -69,5 +70,9 @@ describe("settingsActions", () => {
     expect(settingsActions({ state: "ready", url: "u" })).toEqual(["restart", "log"]);
     expect(settingsActions({ state: "installFailed", error: "x" })).toEqual(["retry", "log"]);
     expect(settingsActions({ state: "failed", error: "x" })).toEqual(["restart", "repair", "log"]);
+  });
+
+  it("offers only the log while setting up: a restart would cancel it", () => {
+    expect(settingsActions({ state: "installing", step: "files", done: 1, total: 2, update: false })).toEqual(["log"]);
   });
 });

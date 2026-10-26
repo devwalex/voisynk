@@ -17,17 +17,23 @@ export function setupPercent(engine: Installing): number | null {
   return engine.step === "files" && engine.total > 0 ? Math.floor((engine.done * 100) / engine.total) : null;
 }
 
-/** Setup's step in words. */
-export function setupStep(engine: Installing): string {
-  if (engine.step === "environment") return "Installing the speech engine…";
-  return `Downloading the voice: ${wholeMegabytes(engine.done)} of ${megabytes(engine.total)}`;
+/** How much of the download is done, such as "312 of 330 MB"; null while the environment installs. */
+export function setupCount(engine: Installing): string | null {
+  return engine.step === "files" ? `${wholeMegabytes(engine.done)} of ${megabytes(engine.total)}` : null;
 }
 
-/** What the Welcome window says about the voice; `keys` are the two shortcuts' labels (null until settings load). */
+/** Setup's step in words, with the count when there is one. */
+export function setupStep(engine: Installing): string {
+  const count = setupCount(engine);
+  return count === null ? "Installing the speech engine…" : `Downloading the voice: ${count}`;
+}
+
+/** What the Welcome window says about the voice, without the changing count (a screen reader reads this line out each time it
+ * changes); `keys` are the two shortcuts' labels (null until settings load). */
 export function welcomeLine(engine: EngineStatus, keys: { read: string; pick: string } | null): string {
   switch (engine.state) {
     case "installing":
-      return setupStep(engine);
+      return engine.step === "environment" ? "Installing the speech engine…" : "Downloading the voice…";
     case "starting":
       // The first start after setup is slow: macOS checks the newly installed libraries as they load.
       return "Starting the voice. The first time takes about a minute…";
@@ -41,9 +47,13 @@ export function welcomeLine(engine: EngineStatus, keys: { read: string; pick: st
   }
 }
 
-/** What Settings says the engine is doing. */
+/** What Settings says the engine is doing, in the panel's words. */
 export function engineSummary(engine: EngineStatus): string {
-  if (engine.state === "installing") return setupStep(engine);
+  if (engine.state === "installing") {
+    const doing = engine.update ? "updating" : "setting up";
+    const count = setupCount(engine);
+    return count === null ? `${doing} the speech engine…` : `${doing} the voice, ${count}`;
+  }
   if (engine.state === "installFailed") return "setup failed";
   return engine.state;
 }

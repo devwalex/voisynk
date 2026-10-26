@@ -1,6 +1,5 @@
 import type { ReaderState } from "@voisynk/core";
 import type { EngineStatus } from "../tauri";
-import { setupPercent } from "./setup";
 import type { Reading } from "./useReading";
 
 /** What the app says when the engine reports ready but doesn't answer (instead of the experiment's "start it by hand"). */
@@ -16,9 +15,8 @@ type Seen = Pick<Reading, "engine" | "error"> & { state: Pick<ReaderState, "erro
 export function statusLine(reading: Seen, slow: boolean): string | null {
   const { engine, state, error } = reading;
   if (engine.state === "installing") {
-    const percent = setupPercent(engine);
-    const doing = engine.update ? "Updating the voice" : "Voisynk is still setting up the voice";
-    return percent === null ? `${doing}…` : `${doing} (${percent}%)…`;
+    // No percentage: a screen reader reads the line out each time it changes, and progress changes four times a second.
+    return engine.update ? "Updating the voice…" : "Voisynk is still setting up the voice…";
   }
   if (engine.state === "installFailed") return engine.error;
   if (engine.state === "stopped") return "The speech engine is stopped.";
@@ -37,8 +35,9 @@ export function engineActions({ engine, error, state }: Seen): EngineAction[] {
   return [];
 }
 
-/** The buttons Settings offers: always a restart (Retry after a failed setup) and the log; Repair after a failure. */
+/** The buttons Settings offers: a restart (Retry after a failed setup) and the log, only the log while setting up; Repair after a failure. */
 export function settingsActions(engine: EngineStatus): EngineAction[] {
+  if (engine.state === "installing") return ["log"]; // a restart would cancel the setup under way
   if (engine.state === "installFailed") return ["retry", "log"];
   if (engine.state === "failed") return ["restart", "repair", "log"];
   return ["restart", "log"];

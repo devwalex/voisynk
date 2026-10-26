@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { engineSummary, megabytes, setupPercent, setupStep, welcomeLine } from "./setup";
+import { engineSummary, megabytes, setupCount, setupPercent, setupStep, welcomeLine } from "./setup";
 
 const environment = { state: "installing", step: "environment", done: 0, total: 0, update: false } as const;
 const files = { state: "installing", step: "files", done: 312_400_000, total: 330_355_142, update: false } as const;
@@ -17,6 +17,11 @@ describe("setup progress", () => {
     expect(setupPercent({ ...files, done: 0, total: 0 })).toBeNull();
   });
 
+  it("counts the download, once it has begun", () => {
+    expect(setupCount(environment)).toBeNull();
+    expect(setupCount(files)).toBe("312 of 330 MB");
+  });
+
   it("names the step", () => {
     expect(setupStep(environment)).toBe("Installing the speech engine…");
     expect(setupStep(files)).toBe("Downloading the voice: 312 of 330 MB");
@@ -24,9 +29,10 @@ describe("setup progress", () => {
 });
 
 describe("welcomeLine", () => {
-  it("follows setup, then the first start", () => {
+  it("follows setup's step without its count, then the first start", () => {
     expect(welcomeLine(environment, keys)).toBe("Installing the speech engine…");
-    expect(welcomeLine(files, keys)).toBe("Downloading the voice: 312 of 330 MB");
+    expect(welcomeLine(files, keys)).toBe("Downloading the voice…");
+    expect(welcomeLine({ ...files, done: 1_000_000 }, keys)).toBe("Downloading the voice…");
     expect(welcomeLine({ state: "starting" }, keys)).toBe("Starting the voice. The first time takes about a minute…");
   });
 
@@ -48,8 +54,10 @@ describe("welcomeLine", () => {
 
 describe("engineSummary", () => {
   it("says what the engine is doing, for Settings", () => {
-    expect(engineSummary(files)).toBe("Downloading the voice: 312 of 330 MB");
-    expect(engineSummary({ ...environment, update: true })).toBe("Installing the speech engine…");
+    expect(engineSummary(files)).toBe("setting up the voice, 312 of 330 MB");
+    expect(engineSummary({ ...files, update: true })).toBe("updating the voice, 312 of 330 MB");
+    expect(engineSummary(environment)).toBe("setting up the speech engine…");
+    expect(engineSummary({ ...environment, update: true })).toBe("updating the speech engine…");
     expect(engineSummary({ state: "installFailed", error: "x" })).toBe("setup failed");
     expect(engineSummary({ state: "ready", url: "u" })).toBe("ready");
     expect(engineSummary({ state: "starting" })).toBe("starting");

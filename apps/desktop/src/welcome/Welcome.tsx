@@ -2,16 +2,17 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { EngineActions } from "../reading/EngineActions";
-import { welcomeLine } from "../reading/setup";
+import { setupCount, welcomeLine } from "../reading/setup";
 import { engineActions } from "../reading/statusLine";
 import { shortcutLabel } from "../settings/accelerator";
 import { PermissionList } from "../settings/PermissionList";
-import { commands, type EngineStatus, type Settings } from "../tauri";
+import { commands, message, type EngineStatus, type Settings } from "../tauri";
 
 /** The first launch: the voice being set up, and the two permissions to grant meanwhile. */
 export function Welcome() {
   const [engine, setEngine] = useState<EngineStatus>({ state: "starting" });
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [loadProblem, setLoadProblem] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -27,8 +28,12 @@ export function Welcome() {
     // Listen first, then ask: a change in between is then heard rather than lost.
     void Promise.all(stops)
       .then(() => commands.engineStatus())
-      .then((status) => live && !heard && setEngine(status));
-    void commands.getSettings().then((saved) => live && setSettings(saved));
+      .then((status) => live && !heard && setEngine(status))
+      .catch((err) => live && setLoadProblem(`Couldn't get the voice's status: ${message(err)}`));
+    commands.getSettings().then(
+      (saved) => live && setSettings(saved),
+      (err) => live && setLoadProblem(`Couldn't load the settings: ${message(err)}`),
+    );
     return () => {
       live = false;
       for (const stop of stops) void stop.then((unlisten) => unlisten());
@@ -39,6 +44,7 @@ export function Welcome() {
     read: shortcutLabel(settings.shortcuts.readSelection),
     pick: shortcutLabel(settings.shortcuts.pickFromScreen),
   };
+  const count = engine.state === "installing" ? setupCount(engine) : null;
   const busy = engine.state === "installing" || engine.state === "starting";
   const problem = engine.state === "installFailed" || engine.state === "failed" || engine.state === "stopped";
   return (
@@ -51,14 +57,21 @@ export function Welcome() {
       <div role="status">
         <p className={problem ? "settings-problem" : undefined}>{welcomeLine(engine, keys)}</p>
       </div>
+      {loadProblem && (
+        <p className="settings-problem" role="alert">
+          {loadProblem}
+        </p>
+      )}
+      {/* The count is outside the live region: it changes up to four times a second. */}
+      {count !== null && <p className="settings-soft">{count}</p>}
       {busy &&
         (engine.state === "installing" && engine.step === "files" ? (
-          <progress value={engine.done} max={engine.total} aria-label="Download" />
+          <progress value={engine.done} max={engine.total} aria-label="Download" aria-valuetext={count ?? undefined} />
         ) : (
           <progress aria-label="Setting up" />
         ))}
       {busy && <p className="settings-soft">This happens once. You can close this window: setup carries on.</p>}
-      <div className="welcome-actions">
+      <div className="engine-actions">
         <EngineActions actions={engineActions({ engine, error: null, state: { error: null } })} />
       </div>
 
