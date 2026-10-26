@@ -778,7 +778,7 @@ mod tests {
             .map(|entry| entry.unwrap())
             .filter(|entry| entry.path().is_file())
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| !name.starts_with("test_"))
+            .filter(|name| !name.starts_with("test_") && name != ".DS_Store")
             .map(|name| format!("engines/kokoro/{name}"))
             .collect();
         let mut bundled: Vec<String> = resources
