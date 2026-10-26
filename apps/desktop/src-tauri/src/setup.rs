@@ -4,10 +4,11 @@
 //! It's written last, so an interrupted setup simply runs again; setup.lock keeps two copies of the app from setting
 //! up at once.
 
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -120,7 +121,16 @@ impl Install {
     }
 
     /// For Repair: forget the environment, so the next setup installs it again (the files are kept: they're checked).
+    /// Never waits: if a setup is running (setup.lock is held), it's an error and nothing is removed. A missing engine
+    /// folder is made, so there's always a lock file to take.
     pub fn forget_environment(&self) -> io::Result<()> {
+        fs::create_dir_all(&self.home)?;
+        let lock = File::create(self.home.join("setup.lock"))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(io::Error::new(io::ErrorKind::WouldBlock, "another copy of Voisynk is setting the engine up")),
+            Err(TryLockError::Error(err)) => return Err(err),
+        }
         for result in [fs::remove_file(self.record_path()), fs::remove_dir_all(self.env())] {
             match result {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
@@ -162,12 +172,28 @@ pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
     let failed = |what: &str, err: io::Error| Stop::Failed(format!("Couldn't {what}: {err}"));
     fs::create_dir_all(&install.home).map_err(|err| failed("make the engine's folder", err))?;
     let lock = File::create(install.home.join("setup.lock")).map_err(|err| failed("make the setup lock", err))?;
-    if lock.try_lock().is_err() {
-        host.note("── Waiting for another copy of Voisynk to finish setting up ──");
-        lock.lock().map_err(|err| failed("wait for the setup lock", err))?;
+    let mut waiting = false;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) => {
+                if !waiting {
+                    host.note("── Waiting for another copy of Voisynk to finish setting up ──");
+                    waiting = true;
+                }
+                if host.cancelled() {
+                    return Err(Stop::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(TryLockError::Error(err)) => return Err(failed("take the setup lock", err)),
+        }
     }
+    // A cancel is also noticed here, after uv and before recording: Repair may have removed the environment by then.
+    let cancelled = || if host.cancelled() { Err(Stop::Cancelled) } else { Ok(()) };
+    cancelled()?;
     // Checked under the lock: another copy may have just finished.
-    let wanted = install.wanted().map_err(|err| failed("read the engine's uv.lock", err))?;
+    let wanted = install.wanted().map_err(|err| Stop::Failed(format!("Couldn't read the speech engine's uv.lock ({err}). Install Voisynk again.")))?;
     let environment = match needs(install.recorded().as_ref(), &wanted) {
         Needs::Nothing => return Ok(()),
         Needs::Setup { environment } => environment,
@@ -181,6 +207,7 @@ pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
                 if !host.run(uv_sync(install, &uv))? {
                     return Err(Stop::Failed("Couldn't install the speech engine's packages. The log has uv's messages.".into()));
                 }
+                cancelled()?;
             }
         }
     }
@@ -193,6 +220,7 @@ pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
         download::fetch(file, &files.join(&file.path), &mut |bytes| host.progress(Step::Files, done + bytes, total), &|| host.cancelled())?;
         done += file.size;
     }
+    cancelled()?;
     let record = serde_json::to_vec_pretty(&wanted).map_err(|err| failed("record the install", io::Error::other(err)))?;
     let temporary = install.home.join("installed.json.tmp");
     fs::write(&temporary, record).and_then(|_| fs::rename(&temporary, install.record_path())).map_err(|err| failed("record the install", err))?;
@@ -204,7 +232,8 @@ pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
 mod tests {
     use super::*;
     use crate::catalog::FileEntry;
-    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("voisynk-setup-{name}-{}", std::process::id()));
@@ -243,26 +272,30 @@ mod tests {
     #[derive(Default)]
     struct Fake {
         uv_succeeds: bool,
-        cancel: bool,
-        runs: RefCell<Vec<String>>,
-        progress: RefCell<Vec<(Step, u64, u64)>>,
-        notes: RefCell<Vec<String>>,
+        cancel: AtomicBool,
+        cancel_after_run: bool,
+        runs: Mutex<Vec<String>>,
+        progress: Mutex<Vec<(Step, u64, u64)>>,
+        notes: Mutex<Vec<String>>,
     }
 
     impl Host for Fake {
         fn run(&self, command: Command) -> Result<bool, Stop> {
             let args: Vec<String> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
-            self.runs.borrow_mut().push(args.join(" "));
+            self.runs.lock().unwrap().push(args.join(" "));
+            if self.cancel_after_run {
+                self.cancel.store(true, Ordering::SeqCst);
+            }
             Ok(self.uv_succeeds)
         }
         fn progress(&self, step: Step, done: u64, total: u64) {
-            self.progress.borrow_mut().push((step, done, total));
+            self.progress.lock().unwrap().push((step, done, total));
         }
         fn cancelled(&self) -> bool {
-            self.cancel
+            self.cancel.load(Ordering::SeqCst)
         }
         fn note(&self, line: &str) {
-            self.notes.borrow_mut().push(line.into());
+            self.notes.lock().unwrap().push(line.into());
         }
     }
 
@@ -318,19 +351,19 @@ mod tests {
         assert!(!install.ever_installed());
         let host = uv_works();
         set_up(&install, &host).unwrap();
-        assert_eq!(host.runs.borrow().len(), 1);
+        assert_eq!(host.runs.lock().unwrap().len(), 1);
         assert_eq!(fs::read(install.files().join("voices/af_heart.pt")).unwrap(), [7; 5000]);
         assert_eq!(install.recorded(), Some(install.wanted().unwrap()));
         assert!(install.ever_installed());
-        let progress = host.progress.borrow();
+        let progress = host.progress.lock().unwrap();
         assert_eq!(progress.first(), Some(&(Step::Environment, 0, 0)));
         assert_eq!(progress.last(), Some(&(Step::Files, 5002, 5002)));
         assert!(progress.iter().all(|&(_, done, total)| done <= total));
-        assert_eq!(*host.notes.borrow(), ["── Setting up Kokoro ──", "── Kokoro is set up ──"]);
+        assert_eq!(*host.notes.lock().unwrap(), ["── Setting up Kokoro ──", "── Kokoro is set up ──"]);
 
         let again = uv_works();
         set_up(&install, &again).unwrap();
-        assert!(again.runs.borrow().is_empty() && again.progress.borrow().is_empty());
+        assert!(again.runs.lock().unwrap().is_empty() && again.progress.lock().unwrap().is_empty());
         assert_eq!(install.needs().unwrap(), Needs::Nothing);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -344,8 +377,8 @@ mod tests {
         fs::remove_dir_all(dir.join("served")).unwrap(); // a download would now fail
         let host = uv_works();
         set_up(&install, &host).unwrap();
-        assert_eq!(host.runs.borrow().len(), 1);
-        assert_eq!(*host.progress.borrow(), [(Step::Environment, 0, 0)]);
+        assert_eq!(host.runs.lock().unwrap().len(), 1);
+        assert_eq!(*host.progress.lock().unwrap(), [(Step::Environment, 0, 0)]);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -372,7 +405,7 @@ mod tests {
         assert_eq!(err, Stop::Failed("Couldn't install the speech engine's packages. The log has uv's messages.".into()));
         assert!(!install.ever_installed());
 
-        let cancelled = Fake { uv_succeeds: true, cancel: true, ..Fake::default() };
+        let cancelled = Fake { uv_succeeds: true, cancel: true.into(), ..Fake::default() };
         assert_eq!(set_up(&install, &cancelled), Err(Stop::Cancelled));
         assert!(!install.ever_installed());
 
@@ -392,6 +425,101 @@ mod tests {
         assert!(!install.env().exists() && !install.ever_installed());
         assert!(install.files().join("config.json").is_file());
         install.forget_environment().unwrap(); // nothing left to forget: fine
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_cancel_after_uv_ran_records_nothing() {
+        let dir = scratch("cancel-after");
+        let install = install(&dir);
+        let host = Fake { uv_succeeds: true, cancel_after_run: true, ..Fake::default() };
+        assert_eq!(set_up(&install, &host), Err(Stop::Cancelled));
+        assert_eq!(host.runs.lock().unwrap().len(), 1);
+        assert!(!install.ever_installed());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Holds setup.lock on this thread, as another copy of the app would.
+    fn hold_lock(install: &Install) -> File {
+        fs::create_dir_all(&install.home).unwrap();
+        let lock = File::create(install.home.join("setup.lock")).unwrap();
+        lock.lock().unwrap();
+        lock
+    }
+
+    fn wait_for_note(host: &Fake, note: &str) {
+        for _ in 0..500 {
+            if host.notes.lock().unwrap().iter().any(|line| line.contains(note)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("no note containing {note:?}");
+    }
+
+    #[test]
+    fn a_second_copy_waits_for_the_first_and_finds_it_done() {
+        let dir = scratch("waits");
+        let install = install(&dir);
+        let lock = hold_lock(&install);
+        let host = uv_works();
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| set_up(&install, &host));
+            wait_for_note(&host, "Waiting for another copy");
+            fs::write(install.record_path(), serde_json::to_vec(&install.wanted().unwrap()).unwrap()).unwrap();
+            drop(lock);
+            assert_eq!(waiter.join().unwrap(), Ok(()));
+        });
+        assert!(host.runs.lock().unwrap().is_empty() && host.progress.lock().unwrap().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_cancel_while_waiting_for_the_lock_stops_setup() {
+        let dir = scratch("cancel-wait");
+        let install = install(&dir);
+        let _lock = hold_lock(&install);
+        let host = Fake { uv_succeeds: true, cancel: true.into(), ..Fake::default() };
+        assert_eq!(set_up(&install, &host), Err(Stop::Cancelled));
+        assert!(host.runs.lock().unwrap().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_changed_file_list_downloads_only_the_new_file() {
+        let dir = scratch("files-only");
+        let mut install = install(&dir);
+        set_up(&install, &uv_works()).unwrap();
+        fs::write(dir.join("served/extra.bin"), [3; 100]).unwrap();
+        install.platform.files.push(FileEntry {
+            url: format!("file://{}", dir.join("served/extra.bin").display()),
+            path: "extra.bin".into(),
+            size: 100,
+            sha256: hex(&Sha256::digest([3; 100])),
+        });
+        fs::remove_file(dir.join("served/config.json")).unwrap(); // the old files aren't fetched again
+        let host = uv_works();
+        set_up(&install, &host).unwrap();
+        assert!(host.runs.lock().unwrap().is_empty());
+        assert_eq!(*host.progress.lock().unwrap().last().unwrap(), (Step::Files, 100, 100));
+        assert_eq!(fs::read(install.files().join("extra.bin")).unwrap(), [3; 100]);
+        assert_eq!(install.needs().unwrap(), Needs::Nothing);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn repair_does_not_wait_for_a_setup_under_way() {
+        let dir = scratch("repair-locked");
+        let install = install(&dir);
+        set_up(&install, &uv_works()).unwrap();
+        fs::create_dir_all(install.env().join("bin")).unwrap();
+        let lock = hold_lock(&install);
+        let err = install.forget_environment().unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        assert!(install.env().exists() && install.ever_installed());
+        drop(lock);
+        install.forget_environment().unwrap();
+        assert!(!install.env().exists() && !install.ever_installed());
         fs::remove_dir_all(dir).unwrap();
     }
 }
