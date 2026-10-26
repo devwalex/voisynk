@@ -42,6 +42,12 @@ export interface ReadPayload {
   source: string;
 }
 
+/** The file picked in the reader's Open… dialog. */
+export interface OpenedFile {
+  name: string;
+  text: string;
+}
+
 /** A box in points. */
 export interface Rect {
   x: number;
@@ -60,7 +66,8 @@ export const commands = {
   permissions: () => invoke<Permissions>("permissions"),
   openPermissionSettings: (code: string) => invoke<void>("open_permission_settings", { code }),
   pickerDone: (rect: Rect | null) => invoke<void>("picker_done", { rect }),
-  readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+  /** Shows the Open… dialog; null when cancelled. */
+  openTextFile: () => invoke<OpenedFile | null>("open_text_file"),
 };
 
 /** A readable message for anything thrown, including the helper's and commands' error objects. */

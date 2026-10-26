@@ -25,6 +25,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Listener, LogicalPosition, LogicalSize, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 use tauri_plugin_store::StoreExt;
 
@@ -482,21 +483,40 @@ fn is_text_file(path: &Path) -> bool {
 }
 
 /// A text or Markdown file for the reader (an alias is followed first, so its target must be one too), up to 5 MB.
-#[tauri::command(async)]
-fn read_text_file(path: String) -> Result<String, String> {
-    let couldnt = |err: std::io::Error| format!("Couldn't read {path}: {err}");
-    let real = std::fs::canonicalize(&path).map_err(couldnt)?;
+fn read_text_file(path: &Path) -> Result<String, String> {
+    let shown = path.display();
+    let couldnt = |err: std::io::Error| format!("Couldn't read {shown}: {err}");
+    let real = std::fs::canonicalize(path).map_err(couldnt)?;
     if !is_text_file(&real) {
-        return Err(format!("Voisynk opens .txt, .md and .markdown files, so it can't open {path}"));
+        return Err(format!("Voisynk opens .txt, .md and .markdown files, so it can't open {shown}"));
     }
     let file = std::fs::File::open(&real).map_err(couldnt)?;
     let size = file.metadata().map_err(couldnt)?.len();
     if size > TEXT_FILE_LIMIT {
-        return Err(format!("{path} is too big to open: {:.1} MB, and the limit is 5 MB", size as f64 / 1024.0 / 1024.0));
+        return Err(format!("{shown} is too big to open: {:.1} MB, and the limit is 5 MB", size as f64 / 1024.0 / 1024.0));
     }
     let mut text = String::new();
     file.take(TEXT_FILE_LIMIT).read_to_string(&mut text).map_err(couldnt)?;
     Ok(text)
+}
+
+/// The file the user picked in the reader's Open… dialog.
+#[derive(Serialize)]
+struct OpenedFile {
+    name: String,
+    text: String,
+}
+
+/// Show the Open… dialog for a text or Markdown file and read the one picked (None when cancelled). A window never
+/// names a path itself, so it can read only a file the user picked.
+#[tauri::command(async)]
+fn open_text_file(app: AppHandle) -> Result<Option<OpenedFile>, String> {
+    let picked = app.dialog().file().set_title("Open a text or Markdown file").add_filter("Text", &["txt", "md", "markdown"]).blocking_pick_file();
+    let Some(picked) = picked else { return Ok(None) };
+    let path = picked.into_path().map_err(|err| format!("Couldn't open that file: {err}"))?;
+    let text = read_text_file(&path)?;
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(Some(OpenedFile { name, text }))
 }
 
 // MARK: - start-up
@@ -573,7 +593,7 @@ pub fn run() {
             permissions,
             open_permission_settings,
             picker_done,
-            read_text_file,
+            open_text_file,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -631,6 +651,20 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_picked_text_file_but_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("voisynk-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.md"), "# Hi").unwrap();
+        assert_eq!(read_text_file(&dir.join("notes.md")).unwrap(), "# Hi");
+        std::fs::write(dir.join("secret.key"), "x").unwrap();
+        assert!(read_text_file(&dir.join("secret.key")).unwrap_err().contains("opens .txt, .md and .markdown"));
+        // An alias named like a text file is followed to what it points at.
+        std::os::unix::fs::symlink(dir.join("secret.key"), dir.join("looks.txt")).unwrap();
+        assert!(read_text_file(&dir.join("looks.txt")).unwrap_err().contains("can't open"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn opens_only_text_and_markdown_files() {
