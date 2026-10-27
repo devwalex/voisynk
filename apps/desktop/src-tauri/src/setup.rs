@@ -135,13 +135,34 @@ impl Install {
                 Err(TryLockError::Error(err)) => return Err(err),
             }
         }
-        for result in [fs::remove_file(self.record_path()), fs::remove_dir_all(self.env())] {
-            match result {
-                Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-                _ => {}
+        match fs::remove_file(self.record_path()) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
+        self.discard_environment()
+    }
+
+    /// Move the environment out of uv's way, then remove it if it can be. A rename can't be stopped halfway, as a
+    /// removal can (Finder writes .DS_Store files into folders it shows, and uv won't install over what's left).
+    /// What can't be removed now, setup removes later (sweep_discarded).
+    fn discard_environment(&self) -> io::Result<()> {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+        let aside = self.home.join(format!(".env-discarded-{nanos}"));
+        match fs::rename(self.env(), &aside) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            result => result?,
+        }
+        let _ = fs::remove_dir_all(aside);
+        Ok(())
+    }
+
+    /// Remove the environments Repair couldn't remove when it set them aside.
+    fn sweep_discarded(&self) {
+        for entry in fs::read_dir(&self.home).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with(".env-discarded-") {
+                let _ = fs::remove_dir_all(entry.path());
             }
         }
-        Ok(())
     }
 }
 
@@ -209,11 +230,17 @@ pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
         Needs::Setup { environment } => environment,
     };
     host.note(&format!("── Setting up {} ──", install.name));
+    install.sweep_discarded();
     if environment {
         match install.platform.environment {
             Environment::UvLock => {
                 host.progress(Step::Environment, 0, 0);
                 let uv = install.uv.clone().map_err(Stop::Failed)?;
+                // uv updates a working environment in place, but won't install over one without its Python (left
+                // half-removed, or its Python deleted): that one starts over.
+                if install.env().exists() && !install.interpreter().exists() {
+                    install.discard_environment().map_err(|err| failed("remove the broken speech engine environment", err))?;
+                }
                 if !host.run(uv_sync(install, &uv))? {
                     return Err(Stop::Failed(PACKAGES_FAILED.into()));
                 }
@@ -436,6 +463,87 @@ mod tests {
         assert!(!install.env().exists() && !install.ever_installed());
         assert!(install.files().join("config.json").is_file());
         install.forget_environment().unwrap(); // nothing left to forget: fine
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An environment Repair can't empty in place: a folder inside it can't be written to. (On the user's Mac it was
+    /// Finder, writing .DS_Store files into the folders while they were being removed.)
+    fn stuck_environment(install: &Install) -> PathBuf {
+        let stuck = install.env().join("lib");
+        fs::create_dir_all(&stuck).unwrap();
+        fs::write(stuck.join(".DS_Store"), "x").unwrap();
+        fs::set_permissions(&stuck, std::os::unix::fs::PermissionsExt::from_mode(0o555)).unwrap();
+        stuck
+    }
+
+    fn leftovers(install: &Install) -> Vec<String> {
+        fs::read_dir(&install.home).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).filter(|name| name.starts_with(".env-discarded-")).collect()
+    }
+
+    /// Make the stuck folders removable again, then remove `dir`.
+    fn clean_up(dir: &Path) {
+        for entry in fs::read_dir(dir.join("data/engines/kokoro")).into_iter().flatten().flatten() {
+            let lib = entry.path().join("lib");
+            if lib.is_dir() {
+                fs::set_permissions(&lib, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn repair_forgets_an_environment_it_cannot_empty() {
+        let dir = scratch("repair-stuck");
+        let install = install(&dir);
+        set_up(&install, &uv_works()).unwrap();
+        stuck_environment(&install);
+        install.forget_environment().unwrap();
+        assert!(!install.env().exists() && !install.ever_installed());
+        assert_eq!(leftovers(&install).len(), 1); // set aside, out of uv's way, for the next setup to remove
+        clean_up(&dir);
+    }
+
+    #[test]
+    fn setup_starts_over_from_an_environment_without_its_python() {
+        let dir = scratch("no-python");
+        let install = install(&dir);
+        fs::create_dir_all(install.env().join("lib/python3.12/site-packages")).unwrap();
+        fs::write(install.env().join(".DS_Store"), "x").unwrap();
+        fs::create_dir_all(install.env().join("bin")).unwrap();
+        std::os::unix::fs::symlink(dir.join("data/python/gone/bin/python3.12"), install.interpreter()).unwrap(); // its Python was deleted
+        let host = uv_works();
+        set_up(&install, &host).unwrap();
+        assert_eq!(host.runs.lock().unwrap().len(), 1);
+        assert!(!install.env().exists(), "uv gets an empty place to install into"); // the fake uv makes nothing
+        assert!(leftovers(&install).is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn setup_updates_a_working_environment_in_place() {
+        let dir = scratch("in-place");
+        let install = install(&dir);
+        set_up(&install, &uv_works()).unwrap();
+        fs::create_dir_all(install.env().join("bin")).unwrap();
+        fs::write(install.interpreter(), "").unwrap();
+        fs::write(dir.join("source/uv.lock"), "version = 2\n").unwrap();
+        set_up(&install, &uv_works()).unwrap();
+        assert!(install.interpreter().is_file(), "uv updates it: only what changed is installed");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn setup_removes_what_repair_set_aside() {
+        let dir = scratch("sweep");
+        let install = install(&dir);
+        set_up(&install, &uv_works()).unwrap();
+        let stuck = stuck_environment(&install);
+        install.forget_environment().unwrap();
+        let aside = install.home.join(&leftovers(&install)[0]);
+        fs::set_permissions(aside.join("lib"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap(); // Finder has let go
+        assert!(!stuck.exists());
+        set_up(&install, &uv_works()).unwrap();
+        assert!(leftovers(&install).is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 
