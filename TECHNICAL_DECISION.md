@@ -918,5 +918,26 @@ Voisynk now installs from a `.dmg` (`npm run package -w apps/desktop`) and runs 
   - Downloads retry in Rust, resuming from the `.part` file each time, until 3 retries in a row make no progress: curl's own `--retry` started the file over and didn't retry a dropped connection.
   - Quitting during setup cancels it and waits up to 3 s for it to end, so no download outlives the app and writes into the `.part` file the next launch resumes. Setup also checks for a cancel just before it records the install, and Repair takes `setup.lock`, so a cancelled setup never records an install that Repair has just removed.
   - A screen reader hears setup's steps, not every megabyte: the panel's line has no percentage, and the Welcome window's count sits outside its live region (and in the progress bar's `aria-valuetext`).
+- **Found while verifying: a slower first piece (to consider later):**
+  - **What happens:** in the installed app, pieces took about twice as long as in development; a first piece took 1.4–2.6 s instead of 0.7–1.3 s.
+  - **The cause:** on the Apple GPU, PyTorch compiles kernels for each exact frame count it hasn't run yet, about 0.6 s, almost all in the pitch predictor (`F0Ntrain`) and the decoder. macOS keeps the compiled kernels on disk per program. The development engine runs on python.org's Python, whose cache had months of frame counts in it (950 MB). The installed engine has its own Python with an empty cache, so almost every new length paid the compile.
+  - **What it isn't:** nothing broke. Packages and torch are identical, and an engine started from the terminal is just as slow. A length it has seen before is as fast as in development (0.3–0.45 s). So it speeds up with use, but a new user would see slow starts for weeks.
+- **Tried in a prototype (not built): rounding each piece's frame count up to a few fixed sizes.**
+  - **How:** lengthen the closing pad token's duration up to the size, then cut the extra audio off. That's 31 sizes: steps of 32 frames up to 512, then about 6% apart, up to 1,632 frames (40 s). Compiled once in 21 s, a new sentence's first run took 0.41–0.52 s on average, against 0.77–0.81 s exact.
+  - **Kokoro needs three changes** (it can pad text tokens but not frames), swapped in at runtime and leaving the installed package untouched:
+    - The frame timeline gets the longer closing pause.
+    - `AdaIN1d`'s instance norm averages over the real frames only. Padding alone made the audio 2–12% louder. The sums are matrix-vector products with a 0/1 mask, at the padded size so nothing new compiles. A first, elementwise version made the decoder twice as slow.
+    - `F0Ntrain`'s bidirectional `shared` LSTM runs as its two directions, the backward one fed the real frames reversed through a fixed-size index. Padding alone moved pitch 30–160 cents on average.
+  - **Measured against exact output:**
+    - Pitch differs by 0.3–1 cent on average (about 5 cents is the threshold of hearing) and loudness by about 1%. Word timings are unchanged.
+    - A one-word piece ("Yes.") differs by about 10 cents and is 5% louder.
+    - A spectral distance stays at about 3.9 dB against 0 for identical output. That is phase drift from the tiny pitch difference: nudging exact pitch by 0.17 cents alone scores 2.5–3.1 dB.
+  - **If we do it:** Apple GPU only (CPU and CUDA keep exact lengths); short sizes compiled in the warm-up, the rest a few at a time while idle; pieces over the largest size stay exact; a test comparing rounded and exact pitch on a fixed sentence, to catch a Kokoro upgrade.
+  - **Alternatives:**
+    - Copy Kokoro's model code into the engine and change it there.
+    - Propose padding support to Kokoro itself.
+    - Use a fixed-size runtime (Core ML with enumerated shapes, or ONNX) as another catalog engine.
+    - Accept the warm-up.
+    - Run the first piece on the CPU (0.4–1.2 s, no compile).
 
-**Still open:** Developer ID, notarization and auto-update for other people's Macs; Intel, Windows and Linux; the cache's size and format (C) and reading quality (D) are next.
+**Still open:** Developer ID, notarization and auto-update for other people's Macs; Intel, Windows and Linux; the installed engine's slower first piece on the Apple GPU (above); the cache's size and format (C) and reading quality (D) are next.
