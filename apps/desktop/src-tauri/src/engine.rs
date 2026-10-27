@@ -1,36 +1,41 @@
-//! Runs the speech engine (adapters/speech/kokoro/server.py) for as long as the app runs.
-//! It follows the engine's log for its address and readiness, restarts it once if it exits on its own, and
-//! stops it with SIGTERM (then SIGKILL after 5 s) when the app quits or the device changes; if the app dies
-//! without quitting, the engine notices (--exit-with) and exits by itself.
-//! Once the engine is installed (its .venv exists; a partial one fails offline, and the online retry completes it),
-//! `uv run --offline` starts it, so a start never waits for the network. A fresh clone's first start, and the one
-//! automatic retry after uv itself failed (before the engine printed its address), run online and can download
-//! packages; a retry after the engine crashed stays offline.
+//! Runs the speech engine for as long as the app runs: it sets the engine up first if it isn't (or this copy of the
+//! app brings a new one), then starts it with the engine's own Python, so a start never touches the network.
+//! It follows the engine's log for its address and readiness, restarts it once if it exits on its own, and stops it
+//! with SIGTERM (then SIGKILL after 5 s) when the app quits or the device changes; if the app dies without quitting,
+//! the engine notices (--exit-with) and exits by itself.
 //!
 //! Locks: `lifecycle` is held for the whole of a start or a stop, so two can't interleave and leave an engine
-//! running that nobody tracks. `inner` is taken after `lifecycle` (never the other way round) and held only for
-//! quick reads and writes: never across an emit, a call into Tauri, a sleep or a wait for the engine. A status
-//! change is stored under `inner` and emitted after it's unlocked (`publish`).
+//! running that nobody tracks. Setup runs on a thread of its own without it (it can take minutes), and starts the
+//! engine under it only if nothing was started or stopped meanwhile. `inner` is taken after `lifecycle` (never the
+//! other way round) and held only for quick reads and writes: never across an emit, a call into Tauri, a sleep or a
+//! wait for the engine. A status change is stored under `inner` and emitted after it's unlocked (`publish`).
 
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
+
+use crate::catalog;
+use crate::download::Stop;
+use crate::setup::{self, Install, Needs, Step};
 
 /// After this many minutes without reading, the engine speaks a short word to stay in memory (about 0.5 s of work).
 const KEEP_WARM_MINUTES: &str = "3";
 
 /// What the windows show about the engine; emitted as "engine-status" on every change.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum EngineStatus {
+    /// Setting the engine up: `step`, and for the files `done` of `total` bytes. `update`: an earlier install existed.
+    Installing { step: Step, done: u64, total: u64, update: bool },
+    InstallFailed { error: String },
     Starting,
     Ready { url: String },
     Stopped,
@@ -57,7 +62,14 @@ const LAST_LINES: usize = 12;
 /// How big the engine log grows before a new one starts (the old one is kept as engine.log.1).
 const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 
+/// How often setup's progress reaches the windows at most.
+const PROGRESS_EVERY: Duration = Duration::from_millis(250);
+
+/// How long quitting waits for a cancelled setup to end (a download notices within 200 ms).
+const SETUP_STOP_WAIT: Duration = Duration::from_secs(3);
+
 struct Inner {
+    /// The engine, or uv while setup installs the environment.
     child: Option<Child>,
     status: EngineStatus,
     /// Bumped by every status change, so an older change is never emitted after a newer one.
@@ -65,7 +77,7 @@ struct Inner {
     url: Option<String>,
     /// Unexpected exits since the engine was last ready or started by hand.
     restarts: u32,
-    /// Bumped by every start and stop; the threads of an older process do nothing.
+    /// Bumped by every start and stop; the threads of an older process (or setup) do nothing.
     generation: u64,
     last_lines: VecDeque<String>,
     /// The app has quit (`shutdown`): no engine starts again.
@@ -91,20 +103,24 @@ impl Inner {
 #[derive(Clone)]
 pub struct Engine {
     app: AppHandle,
-    repo: PathBuf,
+    /// The engine to set up and run, or why there's none (no catalog, or no entry for this Mac).
+    install: Result<Install, String>,
     origin: String,
     inner: Arc<Mutex<Inner>>,
     /// Held for the whole of a start or a stop.
     lifecycle: Arc<Mutex<()>>,
     /// The version of the last status emitted; locked only in `publish`.
     emitted: Arc<Mutex<u64>>,
-    /// ~/Library/Logs/Voisynk/engine.log: the engine's output, and the app's notes on what is being read.
+    /// The engine log (`Paths::log`): setup's and the engine's output, and the app's notes on what is read.
     log: Option<Arc<Mutex<File>>>,
+    /// The setup threads that may still be running (a cancelled one can outlast the next one's start by a moment),
+    /// so quitting can wait for them (`shutdown`). Nothing else is locked under it.
+    setup_threads: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
 }
 
 impl Engine {
-    /// `origin`: the app's window origin, which the engine must allow (--allow-origin).
-    pub fn new(app: AppHandle, repo: PathBuf, origin: String) -> Self {
+    /// `origin`: the app's window origin, which the engine must allow (--allow-origin). `log`: the engine log.
+    pub fn new(app: AppHandle, install: Result<Install, String>, origin: String, log: &Path) -> Self {
         let inner = Inner {
             child: None,
             status: EngineStatus::Stopped,
@@ -117,13 +133,19 @@ impl Engine {
         };
         Self {
             app,
-            repo,
+            install,
             origin,
             inner: Arc::new(Mutex::new(inner)),
             lifecycle: Arc::new(Mutex::new(())),
             emitted: Arc::new(Mutex::new(0)),
-            log: open_log(),
+            log: open_log(log),
+            setup_threads: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    /// Whether the engine has never been set up here: the first launch, which shows the Welcome window.
+    pub fn first_run(&self) -> bool {
+        self.install.as_ref().is_ok_and(|install| !install.ever_installed())
     }
 
     /// Add `text` to the engine log, between the engine's own lines (e.g. where a new reading starts).
@@ -150,14 +172,21 @@ impl Engine {
         }
     }
 
-    /// Stop any running engine, then start one on `device` ("auto", "cpu" or "mps"). Stopping can take 5 s, so
-    /// the app calls this off the main thread (except at launch, when nothing runs yet).
+    /// Store `status` and emit it.
+    fn report(&self, status: EngineStatus) {
+        let change = self.inner.lock().unwrap().set_status(status);
+        self.publish(change);
+    }
+
+    /// Stop any running engine (or setup), then set it up if needed and start it on `device` ("auto", "cpu" or
+    /// "mps"). Stopping can take 5 s, so the app calls this off the main thread (except at launch, when nothing
+    /// runs yet).
     pub fn start(&self, device: &str) {
         self.start_with(|| device.to_string());
     }
 
     /// `start`, on the device `device()` names once any start or stop under way has finished: of two quick
-    /// changes, the last one wins. A start by hand allows one automatic restart again.
+    /// changes, the last one wins. A start by hand allows one automatic restart again, and retries a failed setup.
     /// Does nothing once the app has quit (`shutdown`).
     pub fn start_with(&self, device: impl FnOnce() -> String) {
         let _lifecycle = self.lifecycle.lock().unwrap();
@@ -166,58 +195,149 @@ impl Engine {
         }
         self.halt();
         self.inner.lock().unwrap().restarts = 0;
-        self.spawn(&device(), false);
+        self.begin(&device(), false);
     }
 
-    /// Stop the engine for good, when the app quits: a start or restart still waiting for `lifecycle` then does
-    /// nothing, so no engine starts after this one has stopped.
-    pub fn shutdown(&self) {
+    /// Repair: stop the engine, forget its environment (the downloaded files are kept), and set it up again.
+    pub fn repair_with(&self, device: impl FnOnce() -> String) {
         let _lifecycle = self.lifecycle.lock().unwrap();
-        self.inner.lock().unwrap().closed = true;
+        if self.inner.lock().unwrap().closed {
+            return;
+        }
         self.halt();
+        // Read before forgetting (which removes installed.json), so setup shows as an update.
+        let mut was_installed = false;
+        if let Ok(install) = &self.install {
+            was_installed = install.ever_installed();
+            self.note("── Repairing the speech engine: its environment is installed again ──");
+            if let Err(err) = install.forget_environment() {
+                // Busy: a setup (perhaps this app's own, cancelled just now) still holds setup.lock, and says so itself.
+                let error = match err.kind() {
+                    std::io::ErrorKind::WouldBlock => err.to_string(),
+                    _ => format!("Couldn't remove the old environment: {err}"),
+                };
+                return self.report(EngineStatus::InstallFailed { error });
+            }
+        }
+        self.inner.lock().unwrap().restarts = 0;
+        self.begin(&device(), was_installed);
+    }
+
+    /// Stop the engine (or setup) for good, when the app quits: a start or restart still waiting for `lifecycle`
+    /// then does nothing, so no engine starts after this one has stopped. Waits up to 3 s for setup to end.
+    pub fn shutdown(&self) {
+        {
+            let _lifecycle = self.lifecycle.lock().unwrap();
+            self.inner.lock().unwrap().closed = true;
+            self.halt();
+        }
+        // halt cancelled setup (and stopped uv), but the app exits as soon as this returns, and a download's curl is
+        // a process of its own: it would outlive the app and keep writing its .part while the next launch starts on
+        // it. So wait for setup to notice the cancel (within 200 ms), kill curl and end. Not under `lifecycle`: a
+        // setup that just succeeded takes it to start the engine (and then sees `closed`, and starts nothing).
+        // At most 3 s, so quitting can't hang.
+        let threads = std::mem::take(&mut *self.setup_threads.lock().unwrap());
+        let deadline = Instant::now() + SETUP_STOP_WAIT;
+        while threads.iter().any(|handle| !handle.is_finished()) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
     }
 
     /// Restart the engine after it exited on its own, unless it was started or stopped since then, or the app quit.
-    /// After `uv_failure` (an exit before the engine printed its address) the retry runs online, so it can download
-    /// what an offline start lacked; after a crash it follows the .venv rule.
-    fn respawn(&self, device: &str, generation: u64, uv_failure: bool) {
+    fn respawn(&self, device: &str, generation: u64) {
         let _lifecycle = self.lifecycle.lock().unwrap();
         let (current, closed) = {
             let inner = self.inner.lock().unwrap();
             (inner.generation, inner.closed)
         };
         if current == generation && !closed {
-            self.spawn(device, uv_failure);
+            if let Ok(install) = &self.install {
+                self.spawn(install, device);
+            }
         }
     }
 
-    /// Stop the running engine, if any, and report it stopped. Called with `lifecycle` held; `inner` is held only to
-    /// take the engine out, not while it's stopping.
+    /// Stop the running engine (or uv, during setup), if any, and report it stopped. Called with `lifecycle` held;
+    /// `inner` is held only to take the process out, not while it's stopping.
     fn halt(&self) {
         let child = {
             let mut inner = self.inner.lock().unwrap();
-            inner.generation += 1; // the old engine's threads stand down
+            inner.generation += 1; // the old engine's threads, and setup, stand down
             inner.child.take()
         };
         if let Some(child) = child {
             terminate(child);
         }
-        let change = self.inner.lock().unwrap().set_status(EngineStatus::Stopped);
-        self.publish(change);
+        self.report(EngineStatus::Stopped);
     }
 
-    /// Start an engine on `device`, and the threads that follow it: offline when it's installed, unless this retries
-    /// after uv itself failed (see `uv_offline`). Called with `lifecycle` held and no engine running; `inner` isn't
-    /// held yet.
-    fn spawn(&self, device: &str, retrying_after_uv_failure: bool) {
-        let offline = uv_offline(self.engine_dir().join(".venv").is_dir(), retrying_after_uv_failure);
-        let spawned = match find_uv() {
-            Some(uv) => {
-                self.note(start_note(offline));
-                self.command(&uv, device, offline).spawn().map_err(|err| format!("Could not start the speech engine: {err}"))
-            }
-            None => Err("Install uv to run the speech engine: https://docs.astral.sh/uv/".to_string()),
+    /// Set the engine up if it needs it, else start it. Called with `lifecycle` held and nothing running.
+    /// `was_installed`: an earlier install existed even if installed.json is gone (Repair has just forgotten it).
+    fn begin(&self, device: &str, was_installed: bool) {
+        let install = match &self.install {
+            Ok(install) => install,
+            Err(error) => return self.report(EngineStatus::Failed { error: error.clone() }),
         };
+        match install.needs() {
+            Ok(Needs::Nothing) => self.spawn(install, device),
+            Ok(Needs::Setup { .. }) => self.set_up(install, device, was_installed || install.ever_installed()),
+            Err(err) => self.report(EngineStatus::InstallFailed {
+                error: format!("Couldn't read the speech engine's uv.lock ({err}). Install Voisynk again."),
+            }),
+        }
+    }
+
+    /// Set the engine up on a thread of its own, then start it, unless it was started, stopped or repaired meanwhile.
+    /// Called with `lifecycle` held. `update`: an earlier install existed.
+    fn set_up(&self, install: &Install, device: &str, update: bool) {
+        let generation = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.generation += 1;
+            inner.last_lines.clear(); // from here on, only setup's (uv's) lines: a failure shows the last of them
+            inner.generation
+        };
+        self.report(EngineStatus::Installing { step: Step::Environment, done: 0, total: 0, update });
+        let (engine, install, device) = (self.clone(), install.clone(), device.to_string());
+        let setup_thread = thread::spawn(move || {
+            let host = SetupHost { engine: &engine, generation, update, throttle: Mutex::new(Throttle::default()) };
+            match setup::set_up(&install, &host) {
+                Ok(()) => {
+                    let _lifecycle = engine.lifecycle.lock().unwrap();
+                    if engine.current(generation) {
+                        engine.spawn(&install, &device);
+                    }
+                }
+                Err(Stop::Cancelled) => {}
+                Err(Stop::Failed(error)) => {
+                    engine.note(&format!("── Setup failed: {error} ──"));
+                    let mut inner = engine.inner.lock().unwrap();
+                    if inner.generation == generation && !inner.closed {
+                        let error = setup_failure(error, &inner.last_lines);
+                        let change = inner.set_status(EngineStatus::InstallFailed { error });
+                        drop(inner);
+                        engine.publish(change);
+                    }
+                }
+            }
+        });
+        let mut threads = self.setup_threads.lock().unwrap();
+        threads.retain(|handle| !handle.is_finished());
+        threads.push(setup_thread);
+    }
+
+    /// Whether `generation` is still the current one and the app hasn't quit.
+    fn current(&self, generation: u64) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.generation == generation && !inner.closed
+    }
+
+    /// Start the installed engine on `device`, and the threads that follow it. Called with `lifecycle` held and no
+    /// engine running; `inner` isn't held yet.
+    fn spawn(&self, install: &Install, device: &str) {
+        self.note("── Starting the speech engine ──");
+        let spawned = engine_command(install, device, &self.origin, std::process::id())
+            .spawn()
+            .map_err(|err| format!("Couldn't start the speech engine: {err}. Repair installs it again."));
         let mut inner = self.inner.lock().unwrap();
         inner.generation += 1;
         inner.url = None;
@@ -245,34 +365,7 @@ impl Engine {
         self.watch(device.to_string(), generation);
     }
 
-    /// The engine's project, which `uv run` runs in: adapters/speech/kokoro.
-    fn engine_dir(&self) -> PathBuf {
-        self.repo.join("adapters/speech/kokoro")
-    }
-
-    /// `uv run [--offline] server.py …` for `device`, in a process group of its own.
-    fn command(&self, uv: &Path, device: &str, offline: bool) -> Command {
-        let app_pid = std::process::id().to_string();
-        let mut command = Command::new(uv);
-        command
-            // --offline: uv uses its cache and checks nothing online. Without it, uv re-checks en_core_web_sm (a
-            // direct-URL package on GitHub) whenever its cached answer expires, and a slow GitHub failed the start.
-            .args(uv_run_args(offline))
-            // --exit-with: if the app crashes or is killed, the engine (about 2 GB) doesn't stay behind.
-            // --keep-warm: macOS pages an idle engine out, and the next reading would wait seconds for it.
-            .args(["--port", "0", "--device", device, "--allow-origin", &self.origin, "--exit-with", &app_pid])
-            .args(["--keep-warm", KEEP_WARM_MINUTES])
-            .current_dir(self.engine_dir())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        // Its own process group, so stopping it reaches the Python engine under uv as well (see `terminate`).
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        command
-    }
-
-    /// Read the engine's output line by line: log it, and pick out its address and readiness.
+    /// Read a process's output line by line: log it, and pick out the engine's address and readiness.
     fn follow(&self, output: impl Read + Send + 'static, generation: u64) {
         let engine = self.clone();
         thread::spawn(move || {
@@ -326,9 +419,8 @@ impl Engine {
             match after_exit(inner.restarts) {
                 AfterExit::Restart => {
                     inner.restarts += 1;
-                    let uv_failure = uv_failed(inner.url.is_some());
                     drop(inner);
-                    engine.respawn(&device, generation, uv_failure);
+                    engine.respawn(&device, generation);
                 }
                 AfterExit::Fail => {
                     let lines: Vec<String> = inner.last_lines.iter().cloned().collect();
@@ -344,9 +436,126 @@ impl Engine {
     }
 }
 
-/// Stop the engine's process group, uv and the Python engine under it (uv passes SIGTERM on, but not SIGKILL):
-/// SIGTERM, then SIGKILL if uv hasn't exited within 5 s. The group is signalled only while uv is unreaped, so its
-/// number can't belong to anything else yet.
+/// Setup's view of the engine: uv runs as the engine's child (so a stop or quit ends it), progress becomes the
+/// "installing" status, and lines go to the engine log. All of it only while `generation` is current.
+struct SetupHost<'a> {
+    engine: &'a Engine,
+    generation: u64,
+    update: bool,
+    throttle: Mutex<Throttle>,
+}
+
+impl setup::Host for SetupHost<'_> {
+    fn run(&self, mut command: Command) -> Result<bool, Stop> {
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // Its own process group, as the engine's, so stopping it (terminate) reaches anything it starts.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn().map_err(|err| Stop::Failed(format!("Couldn't run uv: {err}")))?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        {
+            let mut inner = self.engine.inner.lock().unwrap();
+            if inner.generation != self.generation || inner.closed {
+                drop(inner);
+                terminate(child);
+                return Err(Stop::Cancelled);
+            }
+            inner.child = Some(child);
+        }
+        if let Some(stdout) = stdout {
+            self.engine.follow(stdout, self.generation);
+        }
+        if let Some(stderr) = stderr {
+            self.engine.follow(stderr, self.generation);
+        }
+        loop {
+            thread::sleep(Duration::from_millis(200));
+            let mut inner = self.engine.inner.lock().unwrap();
+            if inner.generation != self.generation || inner.closed {
+                return Err(Stop::Cancelled); // halt took uv and stopped it
+            }
+            match inner.child.as_mut().map(|child| child.try_wait()) {
+                Some(Ok(None)) => continue,
+                Some(Ok(Some(status))) => {
+                    inner.child = None;
+                    return Ok(status.success());
+                }
+                Some(Err(err)) => {
+                    inner.child = None;
+                    return Err(Stop::Failed(format!("Lost track of uv: {err}")));
+                }
+                None => return Err(Stop::Cancelled),
+            }
+        }
+    }
+
+    fn progress(&self, step: Step, done: u64, total: u64) {
+        if !self.throttle.lock().unwrap().admit(step, done, total, Instant::now()) {
+            return;
+        }
+        let mut inner = self.engine.inner.lock().unwrap();
+        if inner.generation == self.generation && !inner.closed {
+            let change = inner.set_status(EngineStatus::Installing { step, done, total, update: self.update });
+            drop(inner);
+            self.engine.publish(change);
+        }
+    }
+
+    fn cancelled(&self) -> bool {
+        !self.engine.current(self.generation)
+    }
+
+    fn note(&self, line: &str) {
+        self.engine.note(line);
+    }
+}
+
+/// Lets setup's progress through at most every 250 ms, except a new step and the end of one, which always pass.
+#[derive(Default)]
+pub struct Throttle {
+    last: Option<(Step, Instant)>,
+}
+
+impl Throttle {
+    pub fn admit(&mut self, step: Step, done: u64, total: u64, now: Instant) -> bool {
+        let pass = match self.last {
+            Some((last_step, at)) => last_step != step || done == total || now.duration_since(at) >= PROGRESS_EVERY,
+            None => true,
+        };
+        if pass {
+            self.last = Some((step, now));
+        }
+        pass
+    }
+}
+
+/// The installed engine on `device`: its own Python running the catalog's arguments, then the app's.
+pub fn engine_command(install: &Install, device: &str, origin: &str, app_pid: u32) -> Command {
+    let mut command = Command::new(install.interpreter());
+    command
+        .args(catalog::run_args(&install.platform.run, &install.files()))
+        // --exit-with: if the app crashes or is killed, the engine (about 2 GB) doesn't stay behind.
+        // --keep-warm: macOS pages an idle engine out, and the next reading would wait seconds for it.
+        .args(["--port", "0", "--device", device, "--allow-origin", origin, "--exit-with", &app_pid.to_string()])
+        .args(["--keep-warm", KEEP_WARM_MINUTES])
+        .current_dir(&install.source)
+        // The environment's own Python and packages, whatever the user's shell sets.
+        .env_remove("PYTHONHOME")
+        .env_remove("PYTHONPATH")
+        // No __pycache__ beside the engine's code: inside the app that's the signed bundle, which a new file breaks.
+        // The packages' bytecode was compiled at setup.
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Its own process group, so stopping it (see `terminate`) reaches anything it starts too.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command
+}
+
+/// Stop a process group (the engine, or uv during setup): SIGTERM, then SIGKILL if it hasn't exited within 5 s.
+/// The group is signalled only while its leader is unreaped, so its number can't belong to anything else yet.
 fn terminate(mut child: Child) {
     let group = format!("-{}", child.id());
     // Quietly: a group that has gone already makes kill print "No such process".
@@ -363,21 +572,11 @@ fn terminate(mut child: Child) {
     let _ = child.wait();
 }
 
-/// uv on the PATH, or in the places its installers use (an app started from Finder gets a short PATH).
-fn find_uv() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let mut places: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    places.extend([home.join(".local/bin"), home.join(".cargo/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into()]);
-    places.into_iter().map(|dir| dir.join("uv")).find(|path| path.is_file())
-}
-
-/// ~/Library/Logs/Voisynk/engine.log, appended to (None if it can't be opened: logging is best effort). Over 10 MB,
-/// it becomes engine.log.1 and a new one starts.
-fn open_log() -> Option<Arc<Mutex<File>>> {
-    let dir = Path::new(&std::env::var_os("HOME")?).join("Library/Logs/Voisynk");
-    fs::create_dir_all(&dir).ok()?;
-    let path = dir.join("engine.log");
-    rotate_log(&path, LOG_LIMIT);
+/// The engine log at `path`, appended to (None if it can't be opened: logging is best effort). Over 10 MB, it becomes
+/// engine.log.1 and a new one starts.
+fn open_log(path: &Path) -> Option<Arc<Mutex<File>>> {
+    fs::create_dir_all(path.parent()?).ok()?;
+    rotate_log(path, LOG_LIMIT);
     let file = OpenOptions::new().create(true).append(true).open(path).ok()?;
     Some(Arc::new(Mutex::new(file)))
 }
@@ -395,30 +594,42 @@ pub fn after_exit(restarts: u32) -> AfterExit {
     if restarts == 0 { AfterExit::Restart } else { AfterExit::Fail }
 }
 
-/// Whether `uv run` starts the engine offline: when its environment (.venv) exists, except for the automatic retry
-/// after uv itself failed (it may need to download packages).
-pub fn uv_offline(venv_exists: bool, retrying_after_uv_failure: bool) -> bool {
-    venv_exists && !retrying_after_uv_failure
+/// What uv says when it can't reach the internet: no DNS (Wi-Fi off), or no connection.
+const OFFLINE_SIGNS: [&str; 5] = ["dns error", "failed to lookup address", "tcp connect error", "connection refused", "network is unreachable"];
+
+/// Setup's failure message for the windows. When uv couldn't install the packages, uv's last line or two (from
+/// `last_lines`, kept since setup began) say why; the log has the rest. When it couldn't reach the internet, it says
+/// so, as a failed download of the files does.
+pub fn setup_failure(error: String, last_lines: &VecDeque<String>) -> String {
+    if error != setup::PACKAGES_FAILED {
+        return error;
+    }
+    if last_lines.iter().any(|line| OFFLINE_SIGNS.iter().any(|sign| line.to_lowercase().contains(sign))) {
+        return "Couldn't download the speech engine's Python or packages: check your internet connection.".into();
+    }
+    let said: Vec<&str> = last_lines.iter().map(|line| line.trim()).filter(|line| !line.is_empty()).collect();
+    if said.is_empty() {
+        return error;
+    }
+    let said = said[said.len().saturating_sub(2)..].join(" ");
+    format!("Couldn't install the speech engine's packages: {}. The log has the rest.", said.trim_end_matches('.'))
 }
 
-/// Whether an exit nobody asked for was uv's (or the install's) rather than the engine's: the engine hadn't printed
-/// its address yet.
-pub fn uv_failed(printed_address: bool) -> bool {
-    !printed_address
-}
-
-/// `uv`'s arguments up to the engine's own: `run [--offline] server.py`.
-pub fn uv_run_args(offline: bool) -> &'static [&'static str] {
-    if offline { &["run", "--offline", "server.py"] } else { &["run", "server.py"] }
-}
-
-/// The engine log's note on how the engine is being started, in the style of the windows' headers (without their
-/// time: the engine's own lines around it carry one).
-pub fn start_note(offline: bool) -> &'static str {
-    if offline {
-        "── Starting the speech engine (offline: uv checks nothing online) ──"
-    } else {
-        "── Starting the speech engine (online: uv may download packages) ──"
+/// The menu bar's line about the engine.
+pub fn menu_label(status: &EngineStatus) -> String {
+    match status {
+        EngineStatus::Installing { step, done, total, update } => {
+            let doing = if *update { "Updating the voice…" } else { "Setting up the voice…" };
+            match step {
+                Step::Files if *total > 0 => format!("{doing} {}%", done * 100 / total),
+                _ => doing.into(),
+            }
+        }
+        EngineStatus::InstallFailed { .. } => "Setup failed (see Settings)".into(),
+        EngineStatus::Starting => "Engine: starting…".into(),
+        EngineStatus::Ready { .. } => "Engine: ready".into(),
+        EngineStatus::Stopped => "Engine: stopped".into(),
+        EngineStatus::Failed { .. } => "Engine: failed (see Settings)".into(),
     }
 }
 
@@ -434,6 +645,20 @@ fn rotate_log(path: &Path, limit: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::{Environment, Platform};
+    use std::path::PathBuf;
+
+    fn install() -> Install {
+        Install {
+            name: "Kokoro".into(),
+            platform: Platform { environment: Environment::UvLock, files: vec![], run: vec!["server.py".into(), "--models-dir".into(), "{files}".into()] },
+            source: PathBuf::from("/App/Resources/engines/kokoro"),
+            home: PathBuf::from("/Data/engines/kokoro"),
+            python: PathBuf::from("/Data/python"),
+            uv: Ok(PathBuf::from("/App/MacOS/uv")),
+            uv_cache: PathBuf::from("/Caches/uv"),
+        }
+    }
 
     #[test]
     fn restarts_once_then_fails() {
@@ -443,34 +668,73 @@ mod tests {
     }
 
     #[test]
-    fn starts_offline_once_the_engine_is_installed() {
-        assert!(uv_offline(true, false)); // installed: no network needed
-        assert!(!uv_offline(false, false)); // a fresh clone's first start downloads the packages
-        assert!(!uv_offline(true, true)); // the automatic retry goes online (e.g. uv.lock needs new packages)
-        assert!(!uv_offline(false, true));
+    fn runs_the_installed_engine_with_its_own_python() {
+        let command = engine_command(&install(), "mps", "tauri://localhost", 4242);
+        assert_eq!(command.get_program(), "/Data/engines/kokoro/env/bin/python");
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            args,
+            [
+                "server.py", "--models-dir", "/Data/engines/kokoro/files", "--port", "0", "--device", "mps",
+                "--allow-origin", "tauri://localhost", "--exit-with", "4242", "--keep-warm", "3",
+            ]
+        );
+        assert_eq!(command.get_current_dir(), Some(Path::new("/App/Resources/engines/kokoro")));
+        let envs: Vec<_> = command.get_envs().map(|(key, value)| (key.to_owned(), value.map(|v| v.to_owned()))).collect();
+        assert_eq!(envs, [("PYTHONDONTWRITEBYTECODE".into(), Some("1".into())), ("PYTHONHOME".into(), None), ("PYTHONPATH".into(), None)]);
     }
 
     #[test]
-    fn retries_online_only_after_uv_itself_failed() {
-        // No address yet: uv (or the install) failed, and the retry goes online to download what's missing.
-        assert!(uv_failed(false));
-        assert!(!uv_offline(true, uv_failed(false)));
-        // The engine had printed its address, so it crashed while running: the retry stays offline.
-        assert!(!uv_failed(true));
-        assert!(uv_offline(true, uv_failed(true)));
-        assert!(!uv_offline(false, uv_failed(true))); // no .venv: online, as for any start
+    fn lets_setup_progress_through_four_times_a_second() {
+        let mut throttle = Throttle::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        assert!(throttle.admit(Step::Environment, 0, 0, at(0)));
+        assert!(throttle.admit(Step::Files, 0, 100, at(10))); // a new step
+        assert!(!throttle.admit(Step::Files, 10, 100, at(100)));
+        assert!(throttle.admit(Step::Files, 20, 100, at(260)));
+        assert!(!throttle.admit(Step::Files, 30, 100, at(300)));
+        assert!(throttle.admit(Step::Files, 100, 100, at(310))); // the end of a step
     }
 
     #[test]
-    fn puts_offline_right_after_run() {
-        assert_eq!(uv_run_args(true), ["run", "--offline", "server.py"]);
-        assert_eq!(uv_run_args(false), ["run", "server.py"]);
+    fn says_what_uv_said_when_the_packages_failed() {
+        let lines = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect::<VecDeque<_>>();
+        let uv = lines(&["Resolved 80 packages", "error: Failed to fetch `torch`", "  Caused by: no network.", "   "]);
+        assert_eq!(
+            setup_failure(setup::PACKAGES_FAILED.into(), &uv),
+            "Couldn't install the speech engine's packages: error: Failed to fetch `torch` Caused by: no network. The log has the rest."
+        );
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["", " "])), setup::PACKAGES_FAILED);
+        assert_eq!(setup_failure("Couldn't download x".into(), &uv), "Couldn't download x");
     }
 
     #[test]
-    fn notes_how_the_engine_was_started() {
-        assert_eq!(start_note(true), "── Starting the speech engine (offline: uv checks nothing online) ──");
-        assert_eq!(start_note(false), "── Starting the speech engine (online: uv may download packages) ──");
+    fn says_to_check_the_internet_when_uv_could_not_reach_it() {
+        let lines = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect::<VecDeque<_>>();
+        let offline = "Couldn't download the speech engine's Python or packages: check your internet connection.";
+        // What uv said on the user's Mac with Wi-Fi off, and with no route to the internet.
+        let no_dns = lines(&[
+            "error: Request failed after 3 retries in 11.5s",
+            "  Caused by: Failed to download https://github.com/astral-sh/python-build-standalone/releases/download/20260610/cpython-3.12.13.tar.gz",
+            "  Caused by: client error (Connect)",
+            "  Caused by: dns error",
+            "  Caused by: failed to lookup address information: nodename nor servname provided, or not known",
+        ]);
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &no_dns), offline);
+        let refused = lines(&["  Caused by: tcp connect error", "  Caused by: Connection refused (os error 61)"]);
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &refused), offline);
+    }
+
+    #[test]
+    fn labels_the_menu_bar_line() {
+        let installing = |step, done, update| EngineStatus::Installing { step, done, total: 200, update };
+        assert_eq!(menu_label(&installing(Step::Environment, 0, false)), "Setting up the voice…");
+        assert_eq!(menu_label(&installing(Step::Files, 90, false)), "Setting up the voice… 45%");
+        assert_eq!(menu_label(&installing(Step::Files, 90, true)), "Updating the voice… 45%");
+        assert_eq!(menu_label(&EngineStatus::Installing { step: Step::Files, done: 0, total: 0, update: false }), "Setting up the voice…");
+        assert_eq!(menu_label(&EngineStatus::InstallFailed { error: "x".into() }), "Setup failed (see Settings)");
+        assert_eq!(menu_label(&EngineStatus::Ready { url: "u".into() }), "Engine: ready");
     }
 
     #[test]
@@ -519,5 +783,11 @@ mod tests {
         let ready = serde_json::to_value(EngineStatus::Ready { url: "http://127.0.0.1:1".into() }).unwrap();
         assert_eq!(ready, serde_json::json!({ "state": "ready", "url": "http://127.0.0.1:1" }));
         assert_eq!(serde_json::to_value(EngineStatus::Starting).unwrap(), serde_json::json!({ "state": "starting" }));
+        let installing = EngineStatus::Installing { step: Step::Files, done: 5, total: 9, update: true };
+        let json = serde_json::json!({ "state": "installing", "step": "files", "done": 5, "total": 9, "update": true });
+        assert_eq!(serde_json::to_value(&installing).unwrap(), json);
+        assert_eq!(serde_json::from_value::<EngineStatus>(json).unwrap(), installing);
+        let failed = serde_json::to_value(EngineStatus::InstallFailed { error: "e".into() }).unwrap();
+        assert_eq!(failed, serde_json::json!({ "state": "installFailed", "error": "e" }));
     }
 }

@@ -2,10 +2,14 @@
 //! The windows (React, src/) do the reading with @voisynk/core; this side runs the speech engine and the macOS
 //! helper, owns the menu-bar icon, the windows, the global shortcuts and the settings.
 
+mod catalog;
+mod download;
 mod engine;
 mod helper;
+mod paths;
 mod placement;
 mod settings;
+mod setup;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,16 +25,19 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Listener, LogicalPosition, LogicalSize, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 use tauri_plugin_store::StoreExt;
 
 use engine::{Engine, EngineStatus};
 use helper::{Capture, HelperError, Permissions, Selection};
+use paths::Paths;
 use placement::{place, Rect};
 use settings::Settings;
+use setup::Install;
 
 struct AppState {
-    repo: PathBuf,
+    paths: Paths,
     engine: Engine,
     settings: Mutex<Settings>,
     /// A reading is under way (reading a selection, or picking from the screen and reading it): another press is
@@ -68,11 +75,30 @@ struct ReadPayload {
     source: String,
 }
 
-/// The repository the app runs the engine and helper from: $VOISYNK_REPO, else the one it was built from.
+/// The repository `tauri dev` runs the engine and helper from: $VOISYNK_REPO, else the one it was built from.
 fn repo_dir() -> PathBuf {
     std::env::var_os("VOISYNK_REPO")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.."))
+}
+
+/// Where the engines, the helper, uv and the data folder are: in the repository under `tauri dev`, else in the app.
+fn app_paths(app: &AppHandle) -> Paths {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    if tauri::is_dev() {
+        return Paths::development(&repo_dir(), &home, std::env::var_os("PATH").as_deref());
+    }
+    let executables = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let resources = app.path().resource_dir().unwrap_or_default();
+    Paths::packaged(&executables, &resources, &home)
+}
+
+/// The engine to set up and run: the catalog's first, for this Mac.
+fn engine_install(paths: &Paths) -> Result<Install, String> {
+    let catalog = catalog::load(&paths.catalog()).map_err(|err| format!("{err}. Install Voisynk again."))?;
+    let engine = catalog.default_engine().ok_or("The engine catalog lists no engine.")?;
+    let platform = engine.platform(&catalog::this_platform()).ok_or("Voisynk's voice isn't available on this Mac yet.")?;
+    Ok(Install::new(paths, engine, platform))
 }
 
 /// The origin of the app's windows, which the engine must allow.
@@ -138,6 +164,12 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Voisynk Settings")
         .inner_size(520.0, 600.0)
+        .resizable(false)
+        .visible(false)
+        .build()?;
+    WebviewWindowBuilder::new(app, "welcome", WebviewUrl::App("welcome.html".into()))
+        .title("Welcome to Voisynk")
+        .inner_size(520.0, 560.0)
         .resizable(false)
         .visible(false)
         .build()?;
@@ -233,8 +265,8 @@ fn read_selection(app: AppHandle) {
     let Some(reading) = begin_reading(&app) else { return };
     thread::spawn(move || {
         let _reading = reading;
-        let repo = app.state::<AppState>().repo.clone();
-        match helper::run::<Selection>(&repo, &["selection"]) {
+        let helper = app.state::<AppState>().paths.helper.clone();
+        match helper::run::<Selection>(&helper, &["selection"]) {
             Ok(selection) => read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected"),
             Err(error) => report(&app, error),
         }
@@ -301,6 +333,21 @@ fn restart_engine_in_background(app: &AppHandle) {
 #[tauri::command]
 fn restart_engine(app: AppHandle) {
     restart_engine_in_background(&app);
+}
+
+/// Repair: install the engine's environment again, then start it (on a worker thread, as a restart).
+#[tauri::command]
+fn repair_engine(app: AppHandle) {
+    thread::spawn(move || {
+        let state = app.state::<AppState>();
+        state.engine.repair_with(|| state.settings.lock().unwrap().device.clone());
+    });
+}
+
+/// Open the engine log (setup's and the engine's lines) in Console.
+#[tauri::command]
+fn show_log(app: AppHandle) {
+    let _ = std::process::Command::new("open").arg(&app.state::<AppState>().paths.log).spawn();
 }
 
 /// The most of a window's note the engine log takes: 4 KB.
@@ -388,8 +435,8 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
 /// Which permissions the helper has (async: it runs the helper, off the main thread).
 #[tauri::command(async)]
 fn permissions(app: AppHandle) -> Result<Permissions, HelperError> {
-    let repo = app.state::<AppState>().repo.clone();
-    helper::run::<Permissions>(&repo, &["permissions"])
+    let helper = app.state::<AppState>().paths.helper.clone();
+    helper::run::<Permissions>(&helper, &["permissions"])
 }
 
 /// Open System Settings at the pane for `code` ("accessibility" or "screen-recording").
@@ -420,9 +467,9 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
     thread::spawn(move || {
         let _reading = reading;
         thread::sleep(Duration::from_millis(150)); // let the overlay leave the screen before capturing it
-        let repo = app.state::<AppState>().repo.clone();
+        let helper = app.state::<AppState>().paths.helper.clone();
         let arg = format!("{},{},{},{}", area.x, area.y, area.width, area.height);
-        match helper::run::<Capture>(&repo, &["capture-text", "--rect", &arg]) {
+        match helper::run::<Capture>(&helper, &["capture-text", "--rect", &arg]) {
             Ok(capture) => read_in_panel(&app, capture.text, "Screen".into(), Some(area), "No text found"),
             Err(error) => report(&app, error),
         }
@@ -439,22 +486,54 @@ fn is_text_file(path: &Path) -> bool {
         .is_some_and(|extension| ["txt", "md", "markdown"].iter().any(|ok| extension.eq_ignore_ascii_case(ok)))
 }
 
+/// "markdown" for a .md or .markdown file, else "text".
+fn text_format(path: &Path) -> &'static str {
+    let markdown = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown"));
+    if markdown { "markdown" } else { "text" }
+}
+
 /// A text or Markdown file for the reader (an alias is followed first, so its target must be one too), up to 5 MB.
-#[tauri::command(async)]
-fn read_text_file(path: String) -> Result<String, String> {
-    let couldnt = |err: std::io::Error| format!("Couldn't read {path}: {err}");
-    let real = std::fs::canonicalize(&path).map_err(couldnt)?;
+/// Returns its text and its format, decided by the file it resolves to.
+fn read_text_file(path: &Path) -> Result<(String, &'static str), String> {
+    let shown = path.display();
+    let couldnt = |err: std::io::Error| format!("Couldn't read {shown}: {err}");
+    let real = std::fs::canonicalize(path).map_err(couldnt)?;
     if !is_text_file(&real) {
-        return Err(format!("Voisynk opens .txt, .md and .markdown files, so it can't open {path}"));
+        let is_alias = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+        let points = if is_alias { format!(" (it points to {})", real.display()) } else { String::new() };
+        return Err(format!("Voisynk opens .txt, .md and .markdown files, so it can't open {shown}{points}"));
     }
     let file = std::fs::File::open(&real).map_err(couldnt)?;
     let size = file.metadata().map_err(couldnt)?.len();
     if size > TEXT_FILE_LIMIT {
-        return Err(format!("{path} is too big to open: {:.1} MB, and the limit is 5 MB", size as f64 / 1024.0 / 1024.0));
+        return Err(format!("{shown} is too big to open: {:.1} MB, and the limit is 5 MB", size as f64 / 1024.0 / 1024.0));
     }
     let mut text = String::new();
     file.take(TEXT_FILE_LIMIT).read_to_string(&mut text).map_err(couldnt)?;
-    Ok(text)
+    Ok((text, text_format(&real)))
+}
+
+/// The file the user picked in the reader's Open… dialog.
+#[derive(Serialize)]
+struct OpenedFile {
+    name: String,
+    text: String,
+    format: &'static str,
+}
+
+/// Show the Open… dialog for a text or Markdown file and read the one picked (None when cancelled). A window never
+/// names a path itself, so it can read only a file the user picked.
+#[tauri::command(async)]
+fn open_text_file(window: WebviewWindow) -> Result<Option<OpenedFile>, String> {
+    let picked = window.dialog().file().set_parent(&window).set_title("Open a text or Markdown file").add_filter("Text", &["txt", "md", "markdown"]).blocking_pick_file();
+    let Some(picked) = picked else { return Ok(None) };
+    let path = picked.into_path().map_err(|err| format!("Couldn't open that file: {err}"))?;
+    let (text, format) = read_text_file(&path)?;
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(Some(OpenedFile { name, text, format }))
 }
 
 // MARK: - start-up
@@ -468,15 +547,6 @@ fn save_settings(app: &AppHandle, settings: &Settings) {
     if let Ok(store) = app.store(settings::FILE) {
         store.set(settings::KEY, serde_json::to_value(settings).unwrap_or_default());
         let _ = store.save();
-    }
-}
-
-fn engine_label(status: &EngineStatus) -> String {
-    match status {
-        EngineStatus::Starting => "Engine: starting…".into(),
-        EngineStatus::Ready { .. } => "Engine: ready".into(),
-        EngineStatus::Stopped => "Engine: stopped".into(),
-        EngineStatus::Failed { .. } => "Engine: failed (see Settings)".into(),
     }
 }
 
@@ -494,13 +564,8 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
 
     let (status_item, handle) = (status.clone(), app.clone());
     app.listen_any("engine-status", move |event| {
-        if let Ok(status) = serde_json::from_str::<serde_json::Value>(event.payload()) {
-            let label = match status["state"].as_str() {
-                Some("ready") => engine_label(&EngineStatus::Ready { url: String::new() }),
-                Some("stopped") => engine_label(&EngineStatus::Stopped),
-                Some("failed") => engine_label(&EngineStatus::Failed { error: String::new() }),
-                _ => engine_label(&EngineStatus::Starting),
-            };
+        if let Ok(status) = serde_json::from_str::<EngineStatus>(event.payload()) {
+            let label = engine::menu_label(&status);
             // This runs inside the emit, on the emitting thread, and set_text off the main thread waits for the
             // main thread: post the change there instead (it runs there and then if this is the main thread).
             let item = status_item.clone();
@@ -537,13 +602,15 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             engine_status,
             restart_engine,
+            repair_engine,
+            show_log,
             log_note,
             get_settings,
             update_settings,
             permissions,
             open_permission_settings,
             picker_done,
-            read_text_file,
+            open_text_file,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -553,9 +620,10 @@ pub fn run() {
             let settings = load_settings(&handle);
             create_windows(&handle)?;
             let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
-            let engine = Engine::new(handle.clone(), repo_dir(), window_origin());
+            let paths = app_paths(&handle);
+            let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin(), &paths.log);
             app.manage(AppState {
-                repo: repo_dir(),
+                paths,
                 engine: engine.clone(),
                 settings: Mutex::new(settings.clone()),
                 reading: AtomicBool::new(false),
@@ -570,6 +638,10 @@ pub fn run() {
                         eprintln!("Voisynk: couldn't register the shortcut {key}: {err}");
                     }
                 }
+            }
+            // The first launch: setup starts with the engine, and the Welcome window shows it and the permissions.
+            if engine.first_run() {
+                show_and_focus(&handle, "welcome");
             }
             engine.start(&settings.device);
             Ok(())
@@ -600,6 +672,127 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_a_picked_text_file_but_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("voisynk-open-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.md"), "# Hi").unwrap();
+        assert_eq!(read_text_file(&dir.join("notes.md")).unwrap(), ("# Hi".to_string(), "markdown"));
+        std::fs::write(dir.join("plain.txt"), "Hi").unwrap();
+        assert_eq!(read_text_file(&dir.join("plain.txt")).unwrap(), ("Hi".to_string(), "text"));
+        std::fs::write(dir.join("big.txt"), vec![b'a'; TEXT_FILE_LIMIT as usize + 1]).unwrap();
+        assert!(read_text_file(&dir.join("big.txt")).unwrap_err().contains("too big to open"));
+        std::fs::write(dir.join("secret.key"), "x").unwrap();
+        assert!(read_text_file(&dir.join("secret.key")).unwrap_err().contains("opens .txt, .md and .markdown"));
+        assert!(!read_text_file(&dir.join("secret.key")).unwrap_err().contains("points to"));
+        // An alias named like a text file is followed to what it points at.
+        std::os::unix::fs::symlink(dir.join("secret.key"), dir.join("looks.txt")).unwrap();
+        let refusal = read_text_file(&dir.join("looks.txt")).unwrap_err();
+        assert!(refusal.contains("can't open") && refusal.contains("it points to") && refusal.contains("secret.key"), "{refusal}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The permissions of a capability that `keep` accepts, sorted.
+    fn permissions_of(capability: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
+        let json: serde_json::Value = serde_json::from_str(capability).unwrap();
+        let mut found: Vec<String> = json["permissions"].as_array().unwrap().iter().filter_map(|p| p.as_str()).filter(|p| keep(p)).map(String::from).collect();
+        found.sort();
+        found
+    }
+
+    /// The app's commands each window's capability allows (core:… permissions left out).
+    fn allowed(capability: &str) -> Vec<String> {
+        let mut commands: Vec<String> = permissions_of(capability, |p| p.starts_with("allow-")).iter().map(|p| p["allow-".len()..].replace('-', "_")).collect();
+        commands.sort();
+        commands
+    }
+
+    /// The core:window permissions a capability grants (core:default left out).
+    fn window_permissions(capability: &str) -> Vec<String> {
+        permissions_of(capability, |p| p.starts_with("core:window:"))
+    }
+
+    #[test]
+    fn each_window_may_call_only_the_commands_it_uses() {
+        let reading = ["engine_status", "get_settings", "log_note", "repair_engine", "restart_engine", "show_log", "update_settings"];
+        let with = |extra: &[&str]| {
+            let mut all: Vec<String> = reading.iter().chain(extra).map(|c| c.to_string()).collect();
+            all.sort();
+            all
+        };
+        let panel = include_str!("../capabilities/panel.json");
+        let reader = include_str!("../capabilities/reader.json");
+        let picker = include_str!("../capabilities/picker.json");
+        let settings = include_str!("../capabilities/settings.json");
+        let welcome = include_str!("../capabilities/welcome.json");
+        assert_eq!(allowed(panel), with(&["open_permission_settings"]));
+        assert_eq!(allowed(reader), with(&["open_text_file"]));
+        assert_eq!(allowed(picker), ["picker_done"]);
+        assert_eq!(
+            allowed(settings),
+            ["engine_status", "get_settings", "open_permission_settings", "permissions", "repair_engine", "restart_engine", "show_log", "update_settings"]
+        );
+        assert_eq!(
+            allowed(welcome),
+            ["engine_status", "get_settings", "open_permission_settings", "permissions", "repair_engine", "restart_engine", "show_log"]
+        );
+
+        assert_eq!(window_permissions(panel), ["core:window:allow-hide", "core:window:allow-set-size", "core:window:allow-start-dragging"]);
+        assert_eq!(window_permissions(welcome), ["core:window:allow-hide"]);
+        for none in [reader, picker, settings] {
+            assert!(window_permissions(none).is_empty());
+        }
+    }
+
+    #[test]
+    fn every_command_is_declared_in_build_rs() {
+        let source = include_str!("lib.rs");
+        let lines: Vec<&str> = source.lines().map(str::trim_start).collect();
+        let mut commands = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if line.starts_with("#[tauri::command") {
+                let name = lines[i + 1].strip_prefix("fn ").and_then(|rest| rest.split('(').next()).expect("a fn line follows the command attribute");
+                commands.push(name);
+            }
+        }
+        assert_eq!(commands.len(), 11, "found: {commands:?}");
+        let build = include_str!("../build.rs");
+        for name in commands {
+            assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
+        }
+    }
+
+    #[test]
+    fn bundles_every_file_the_engine_runs_from() {
+        let bundle: serde_json::Value = serde_json::from_str(include_str!("../tauri.bundle.json")).unwrap();
+        let resources = bundle["bundle"]["resources"].as_object().unwrap();
+        for (source, target) in resources {
+            assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join(source).is_file(), "{source} is missing");
+            assert!(target.as_str().unwrap().starts_with("engines/"), "{target}");
+        }
+        let engine_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../adapters/speech/kokoro");
+        let mut real: Vec<String> = std::fs::read_dir(&engine_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.path().is_file())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.starts_with("test_") && name != ".DS_Store")
+            .map(|name| format!("engines/kokoro/{name}"))
+            .collect();
+        let mut bundled: Vec<String> = resources
+            .values()
+            .map(|target| target.as_str().unwrap().to_string())
+            .filter(|target| target.starts_with("engines/kokoro/"))
+            .collect();
+        real.sort();
+        bundled.sort();
+        assert_eq!(bundled, real, "the bundle and adapters/speech/kokoro differ");
+        for needed in ["engines/catalog.json", "engines/kokoro/server.py", "engines/kokoro/uv.lock", "engines/kokoro/.python-version"] {
+            assert!(resources.values().any(|target| target == needed), "{needed} isn't bundled");
+        }
+    }
 
     #[test]
     fn opens_only_text_and_markdown_files() {

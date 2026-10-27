@@ -1,5 +1,6 @@
-// Lines the app adds to the engine log (~/Library/Logs/Voisynk/engine.log), so each reading is easy to find among
-// the engine's own lines: a header where a reading starts, and a note when the voice changes or the engine restarts.
+// Lines the app adds to the engine log (~/Library/Logs/Voisynk/engine.log, or "Voisynk Dev" under tauri dev), so each
+// reading is easy to find among the engine's own lines: a header where a reading starts, and a note when the voice
+// changes or the engine restarts.
 
 /** How much of a reading its header quotes. */
 const QUOTE_LENGTH = 70;

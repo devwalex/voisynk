@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "externalBin": ["binaries/voisynk-mac", "binaries/uv"],
+    "resources": {
+      "../../../adapters/speech/catalog.json": "engines/catalog.json",
+      "../../../adapters/speech/kokoro/server.py": "engines/kokoro/server.py",
+      "../../../adapters/speech/kokoro/kokoro_engine.py": "engines/kokoro/kokoro_engine.py",
+      "../../../adapters/speech/kokoro/voices.txt": "engines/kokoro/voices.txt",
+      "../../../adapters/speech/kokoro/pyproject.toml": "engines/kokoro/pyproject.toml",
+      "../../../adapters/speech/kokoro/uv.lock": "engines/kokoro/uv.lock",
+      "../../../adapters/speech/kokoro/.python-version": "engines/kokoro/.python-version"
+    },
+    "macOS": { "minimumSystemVersion": "15.2" }
+  }
+}

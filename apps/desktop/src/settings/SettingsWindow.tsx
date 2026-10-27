@@ -1,7 +1,11 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
-import { commands, message, type EngineStatus, type PanelPosition, type Permissions, type Settings, type Shortcuts } from "../tauri";
+import { EngineActions } from "../reading/EngineActions";
+import { engineSummary } from "../reading/setup";
+import { settingsActions } from "../reading/statusLine";
+import { commands, message, type EngineStatus, type PanelPosition, type Settings, type Shortcuts } from "../tauri";
 import { recordKey, shortcutLabel } from "./accelerator";
+import { PermissionList } from "./PermissionList";
 
 const POSITIONS: { value: PanelPosition; label: string }[] = [
   { value: "text", label: "Next to the text" },
@@ -23,8 +27,6 @@ export function SettingsWindow() {
   // What's on screen, at once: two quick changes each build on the one before, not on the last render.
   const latest = useRef<Settings | null>(null);
   const [engine, setEngine] = useState<EngineStatus>({ state: "starting" });
-  const [permissions, setPermissions] = useState<Permissions | null>(null);
-  const [permissionProblem, setPermissionProblem] = useState<string | null>(null);
   const [recording, setRecording] = useState<keyof Shortcuts | null>(null);
   const recordingButton = useRef<HTMLButtonElement | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -35,27 +37,25 @@ export function SettingsWindow() {
     setSettings(next);
   }
 
-  function refreshPermissions() {
-    commands.permissions().then(
-      (next) => {
-        setPermissions(next);
-        setPermissionProblem(null);
-      },
-      (err) => setPermissionProblem(message(err)),
-    );
-  }
-
   useEffect(() => {
+    let live = true;
+    // An event heard is at least as new as the first fetch's answer, which then mustn't overwrite it.
+    let heard = false;
     commands.getSettings().then(show, (err) => setProblem(`Couldn't load the settings: ${message(err)}`));
-    void commands.engineStatus().then(setEngine);
-    refreshPermissions();
-    window.addEventListener("focus", refreshPermissions); // after granting one in System Settings
     const stops = [
       listen<Settings>("settings-changed", (event) => show(event.payload)),
-      listen<EngineStatus>("engine-status", (event) => setEngine(event.payload)),
+      listen<EngineStatus>("engine-status", (event) => {
+        heard = true;
+        setEngine(event.payload);
+      }),
     ];
+    // Listen first, then ask: a change in between is then heard rather than lost.
+    void Promise.all(stops)
+      .then(() => commands.engineStatus())
+      .then((status) => live && !heard && setEngine(status))
+      .catch(() => {}); // the status line stays at "starting" until an event arrives
     return () => {
-      window.removeEventListener("focus", refreshPermissions);
+      live = false;
       for (const stop of stops) void stop.then((unlisten) => unlisten());
     };
   }, []);
@@ -104,6 +104,7 @@ export function SettingsWindow() {
       </div>
     ) : null;
   }
+  const settingUp = engine.state === "installing";
   return (
     <div className="settings-page">
       <h2>Shortcuts</h2>
@@ -162,20 +163,32 @@ export function SettingsWindow() {
       <h2>Speech engine</h2>
       <div className="settings-row">
         <label htmlFor="device">Runs on</label>
-        <select id="device" value={settings.device} onChange={(e) => save({ device: e.target.value as Settings["device"] })}>
+        {/* Changing it restarts the engine, which would cancel and restart the setup: it waits until the voice is set up. */}
+        <select
+          id="device"
+          value={settings.device}
+          disabled={settingUp}
+          aria-describedby={settingUp ? "device-hint" : undefined}
+          onChange={(e) => save({ device: e.target.value as Settings["device"] })}
+        >
           <option value="auto">Auto</option>
           <option value="cpu">CPU</option>
           <option value="mps">Apple GPU</option>
         </select>
       </div>
+      {settingUp && (
+        <p id="device-hint" className="settings-hint">
+          This can be changed once the voice is set up.
+        </p>
+      )}
       <div className="settings-row">
         <span>
-          Status: {engine.state}
-          {engine.state === "failed" && <span className="settings-problem"> · {engine.error}</span>}
+          Status: {engineSummary(engine)}
+          {(engine.state === "failed" || engine.state === "installFailed") && <span className="settings-problem"> · {engine.error}</span>}
         </span>
-        <button type="button" onClick={() => void commands.restartEngine()}>
-          Restart engine
-        </button>
+        <span className="engine-actions">
+          <EngineActions actions={settingsActions(engine)} />
+        </span>
       </div>
       <div className="settings-row">
         <label>
@@ -185,33 +198,7 @@ export function SettingsWindow() {
       </div>
 
       <h2>Permissions</h2>
-      {[
-        { code: "accessibility", label: "Accessibility (read selected text)", granted: permissions?.accessibility },
-        { code: "screen-recording", label: "Screen Recording (pick from screen)", granted: permissions?.screenRecording },
-      ].map(({ code, label, granted }) => (
-        <div className="settings-row" key={code}>
-          <span>
-            {granted === undefined ? (
-              <span className="settings-soft">Checking…</span>
-            ) : (
-              <span role="img" aria-label={granted ? "Granted" : "Not granted"}>
-                {granted ? "✓" : "✗"}
-              </span>
-            )}{" "}
-            {label}
-          </span>
-          {granted === false && (
-            <button type="button" onClick={() => void commands.openPermissionSettings(code)}>
-              Open Settings
-            </button>
-          )}
-        </div>
-      ))}
-      {permissionProblem && (
-        <p className="settings-problem" role="alert">
-          {permissionProblem}
-        </p>
-      )}
+      <PermissionList />
       {problem && (
         <p className="settings-problem" role="alert">
           {problem}

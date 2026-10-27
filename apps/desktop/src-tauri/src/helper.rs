@@ -2,7 +2,7 @@
 //! so the app's "a reading is under way" flag can't stick.
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -46,14 +46,6 @@ pub enum HelperError {
 struct FailureJson {
     error: String,
     code: Option<String>,
-}
-
-/// The helper: its release build if there is one, else its debug build (`swift build` in adapters/macos).
-pub fn helper_path(repo: &Path) -> Option<PathBuf> {
-    ["release", "debug"]
-        .iter()
-        .map(|config| repo.join("adapters/macos/.build").join(config).join("voisynk-mac"))
-        .find(|path| path.is_file())
 }
 
 /// How long the helper may take before it's stopped (reading a selection takes well under a second).
@@ -102,13 +94,10 @@ fn collect(output: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Str
     })
 }
 
-/// Run `voisynk-mac <args>` and return its result; a helper still running after 15 s is killed.
-pub fn run<T: for<'de> Deserialize<'de>>(repo: &Path, args: &[&str]) -> Result<T, HelperError> {
-    let Some(path) = helper_path(repo) else {
-        return Err(HelperError::Failed {
-            error: "The macOS helper isn't built. Run: cd adapters/macos && swift build".into(),
-        });
-    };
+/// Run the helper at `helper` (or say why it's missing: see paths.rs) with `args` and return its result; a helper
+/// still running after 15 s is killed.
+pub fn run<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str]) -> Result<T, HelperError> {
+    let path = helper.as_ref().map_err(|error| HelperError::Failed { error: error.clone() })?;
     let mut child = Command::new(path)
         .args(args)
         .stdin(Stdio::null())

@@ -23,6 +23,8 @@ logging.getLogger("phonemizer").propagate = False
 
 SAMPLE_RATE = 24_000
 REPO_ID = "hexgrad/Kokoro-82M"
+# The model's file in a --models-dir folder (beside config.json and voices/<name>.pt), as the Hub names it.
+MODEL_FILE = "kokoro-v1_0.pth"
 # Part of every cache key: Kokoro and its phonemizer (misaki) both shape the timings.
 # Bump the suffix when the output for the same input would change.
 ENGINE_VERSION = f"kokoro-{version('kokoro')}+misaki-{version('misaki')}/1"
@@ -52,12 +54,35 @@ def pick_device(requested: str | None = None) -> str:
 
 
 _device: str | None = None
+# Where the model, its config and the voices are (use_local_files), or None to fetch them from the Hub.
+_models_dir: Path | None = None
 
 
 def configure(device: str | None) -> None:
     """Choose the device the model will run on (None: the fastest available). Call before the first synthesis."""
     global _device
     _device = device
+
+
+def use_local_files(models_dir: Path, voices: list[str]) -> None:
+    """Load the model, its config and `voices` from `models_dir` (as the desktop app's setup downloads them), never
+    from the Hugging Face Hub: the Hub is switched offline too, so nothing falls back to downloading.
+
+    Raises ValueError naming the first file that's missing. Call before the first synthesis.
+    """
+    global _models_dir
+    if "," in str(models_dir):
+        raise ValueError(f"{models_dir} can't be used: Kokoro reads a comma in a voice's path as a list of voices")
+    for name in ["config.json", MODEL_FILE, *(f"voices/{voice}.pt" for voice in voices)]:
+        if not (models_dir / name).is_file():
+            raise ValueError(f"{models_dir / name} is missing")
+    os.environ["HF_HUB_OFFLINE"] = "1"  # read when huggingface_hub is imported, which happens with Kokoro, later
+    _models_dir = models_dir
+
+
+def _voice_file(voice: str) -> str:
+    """What Kokoro loads `voice` from: its file in the models folder, else its name (fetched from the Hub)."""
+    return str(_models_dir / "voices" / f"{voice}.pt") if _models_dir else voice
 
 
 def _fix_espeak_data_path() -> None:
@@ -104,7 +129,11 @@ def _pipeline_for(voice: str):
     if lang not in _pipelines:
         if _model is None:
             _device = pick_device(_device)
-            _model = KModel(repo_id=REPO_ID).to(_device).eval()
+            if _models_dir:
+                _model = KModel(repo_id=REPO_ID, config=str(_models_dir / "config.json"), model=str(_models_dir / MODEL_FILE))
+            else:
+                _model = KModel(repo_id=REPO_ID)
+            _model = _model.to(_device).eval()
             log.info("model loaded on %s in %.1fs (imports included)", _device, time.perf_counter() - started)
             started = time.perf_counter()
         _pipelines[lang] = KPipeline(lang_code=lang, repo_id=REPO_ID, model=_model)
@@ -148,7 +177,7 @@ def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
         pipeline = _pipeline_for(voice)
         started = time.perf_counter()
         with sf.SoundFile(wav_path, "w", samplerate=SAMPLE_RATE, channels=1, format="WAV", subtype="PCM_16") as wav:
-            for result in pipeline(text, voice=voice):
+            for result in pipeline(text, voice=_voice_file(voice)):
                 if result.audio is None:
                     continue
                 audio = result.audio.cpu().numpy()

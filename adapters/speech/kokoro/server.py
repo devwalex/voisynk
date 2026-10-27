@@ -4,7 +4,7 @@ Usage (from adapters/speech/kokoro):
     uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]
                      [--device auto|cpu|mps|cuda] [--no-warm-up] [--log-level debug|info|warning]
                      [--allow-origin ORIGIN ...] [--exit-with PID]
-                     [--keep-warm MINUTES]
+                     [--keep-warm MINUTES] [--models-dir PATH]
 
 Endpoints (127.0.0.1 only; requests must be addressed to 127.0.0.1 or localhost, and a browser page may call
 them only from an origin given with --allow-origin):
@@ -506,6 +506,8 @@ def main() -> None:
     parser.add_argument("--exit-with", type=int, metavar="PID", help="exit when this process (the host app) has ended")
     parser.add_argument("--keep-warm", type=positive_minutes, metavar="MINUTES",
                         help="speak a short word after this many idle minutes, so macOS keeps the model in memory")
+    parser.add_argument("--models-dir", type=Path, metavar="PATH",
+                        help="load the model, config.json and voices/<name>.pt from this folder; nothing is downloaded")
     args = parser.parse_args()
     handler = logging.StreamHandler()
     handler.setFormatter(LogFormat())
@@ -527,6 +529,11 @@ def main() -> None:
     # Picked when the model loads (which logs it), so the port opens without waiting for torch.
     kokoro_engine.configure(None if args.device == "auto" else args.device)
     voices = read_voices(HERE / "voices.txt")
+    if args.models_dir:
+        try:
+            kokoro_engine.use_local_files(args.models_dir, voices)
+        except ValueError as err:
+            parser.error(str(err))
     service = SpeechService(cache_dir, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle, allowed_origins=frozenset(args.allow_origin))

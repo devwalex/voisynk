@@ -1,4 +1,3 @@
-import { open } from "@tauri-apps/plugin-dialog";
 import type { SourceFormat } from "@voisynk/core";
 import { useState } from "react";
 import { ReadingView } from "../reading/ReadingView";
@@ -15,13 +14,11 @@ export function ReaderWindow() {
   async function openFile() {
     setProblem(null);
     try {
-      const path = await open({ multiple: false, filters: [{ name: "Text", extensions: ["txt", "md", "markdown"] }] });
-      if (typeof path !== "string") return;
-      const contents = await commands.readTextFile(path);
-      const fileFormat: SourceFormat = /\.(md|markdown)$/i.test(path) ? "markdown" : "text";
-      setText(contents);
-      setFormat(fileFormat);
-      reading.open(contents, fileFormat, `the file ${path.split("/").pop()}`);
+      const file = await commands.openTextFile();
+      if (!file) return;
+      setText(file.text);
+      setFormat(file.format);
+      reading.open(file.text, file.format, `the file ${file.name}`);
     } catch (err) {
       setProblem(message(err));
     }

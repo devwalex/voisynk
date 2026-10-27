@@ -33,13 +33,13 @@ The page reads text through the local speech engine. Start it in a second termin
 cd adapters/speech/kokoro
 uv run server.py                             # http://127.0.0.1:8787, cached in ~/Library/Caches/voisynk/speech
 uv run server.py --help                      # --device (GPU when there is one), --no-warm-up, --log-level, --idle-exit,
-                                             # and for the desktop app: --allow-origin, --exit-with, --keep-warm
+                                             # and for the desktop app: --allow-origin, --exit-with, --keep-warm, --models-dir
 uv run python -m unittest                    # the engine's tests (no model needed)
 ```
 
 ### The desktop app (macOS 15.2 or later)
 
-It needs [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Xcode's Swift. The app starts the speech engine itself. Its first start needs the internet to download the engine's packages; later starts don't.
+It needs [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Xcode's Swift. The app sets the speech engine up and starts it itself. Its first start downloads Python, the engine's packages and the Kokoro model (about 1.2 GB) into `~/Library/Application Support/Voisynk Dev`, with a Welcome window showing the progress; later starts need no network.
 
 ```bash
 (cd adapters/macos && swift build -c release)   # the macOS helper; swift test runs its tests
@@ -49,8 +49,25 @@ npx tauri dev                                    # the menu-bar app: ⌥Space re
 (cd src-tauri && cargo test)                     # the app's Rust tests
 ```
 
-Launch at login only works with a built app (`npx tauri build`, then run `src-tauri/target/release/voisynk-desktop`); turn it off before going back to `tauri dev`, as a dev build's login item opens blank windows.
+Launch at login only works with a built app (below); turn it off before going back to `tauri dev`, as a dev build's login item opens blank windows.
 
-macOS asks for Accessibility (to read the selection) and Screen Recording (to read the screen). While developing, it gives them to the app Voisynk was started from, such as Terminal or VS Code. The engine's log, with a header for each reading, is in `~/Library/Logs/Voisynk/engine.log`.
+macOS asks for Accessibility (to read the selection) and Screen Recording (to read the screen). While developing, it gives them to the app Voisynk was started from, such as Terminal or VS Code. The engine's log, with a header for each reading, is in `~/Library/Logs/Voisynk/engine.log` (`~/Library/Logs/Voisynk Dev/engine.log` under `tauri dev`).
+
+### Building Voisynk.app
+
+```bash
+APPLE_SIGNING_IDENTITY="Voisynk Local" npm run package -w apps/desktop
+```
+
+This builds `Voisynk.app` and `Voisynk_0.1.0_aarch64.dmg` (Apple Silicon) in `apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/`, as `macos/Voisynk.app` and `dmg/Voisynk_0.1.0_aarch64.dmg`, with the helper, a pinned `uv` and the engine's code inside the app. Install it by dragging Voisynk.app into Applications, and update it by dragging the new one over it: the settings, the installed engine and the speech cache live outside the app, and stay. On its first launch the app downloads the speech engine into `~/Library/Application Support/Voisynk` (about 1.2 GB) and works offline after that. uv's download cache, `~/Library/Caches/Voisynk/uv`, is safe to delete.
+
+The app is signed with a certificate of your own, so that macOS keeps its Accessibility and Screen Recording permissions from one build to the next. Make it once, in Keychain Access:
+1. Keychain Access → Certificate Assistant → Create a Certificate…
+2. Name: `Voisynk Local`; Identity Type: Self-Signed Root; Certificate Type: Code Signing; tick "Let me override defaults" and set the validity period to 3650 days (a certificate expires after a year by default, and a new one makes macOS ask for the permissions again). Create.
+3. Open the new certificate, and under Trust set Code Signing to Always Trust.
+
+The first build asks for keychain access to the certificate: choose Always Allow.
+
+`APPLE_SIGNING_IDENTITY="-"` signs ad-hoc instead: the app works, but macOS asks for its permissions again after every update.
 
 `experiments/day3-timing/generate-all.sh` still generates audio ahead of time into `experiments/day3-timing/out/` (gitignored); the page no longer needs it.

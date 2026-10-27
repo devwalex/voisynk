@@ -1,0 +1,65 @@
+{
+  "engines": [
+    {
+      "id": "kokoro",
+      "name": "Kokoro",
+      "source": "kokoro",
+      "platforms": {
+        "macos-arm64": {
+          "environment": { "method": "uv-lock" },
+          "files": [
+            {
+              "url": "https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987/config.json",
+              "path": "config.json",
+              "size": 2351,
+              "sha256": "5abb01e2403b072bf03d04fde160443e209d7a0dad49a423be15196b9b43c17f"
+            },
+            {
+              "url": "https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987/kokoro-v1_0.pth",
+              "path": "kokoro-v1_0.pth",
+              "size": 327212226,
+              "sha256": "496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4"
+            },
+            {
+              "url": "https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987/voices/af_heart.pt",
+              "path": "voices/af_heart.pt",
+              "size": 523425,
+              "sha256": "0ab5709b8ffab19bfd849cd11d98f75b60af7733253ad0d67b12382a102cb4ff"
+            },
+            {
+              "url": "https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987/voices/af_bella.pt",
+              "path": "voices/af_bella.pt",
+              "size": 523425,
+              "sha256": "8cb64e02fcc8de0327a8e13817e49c76c945ecf0052ceac97d3081480e8e48d6"
+            },
+            {
+              "url": "https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987/voices/af_nicole.pt",
+              "path": "voices/af_nicole.pt",
+              "size": 523430,
+              "sha256": "c5561808bcf5250fe8c5f5de32caf2d94f27e57e95befdb098c5c85991d4c5da"
+            },
+            {
+              "url": "https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987/voices/am_michael.pt",
+              "path": "voices/am_michael.pt",
+              "size": 523435,
+              "sha256": "9a443b79a4b22489a5b0ab7c651a0bcd1a30bef675c28333f06971abbd47bd37"
+            },
+            {
+              "url": "https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987/voices/bf_emma.pt",
+              "path": "voices/bf_emma.pt",
+              "size": 523420,
+              "sha256": "d0a423deabf4a52b4f49318c51742c54e21bb89bbbe9a12141e7758ddb5da701"
+            },
+            {
+              "url": "https://huggingface.co/hexgrad/Kokoro-82M/resolve/f3ff3571791e39611d31c381e3a41a3af07b4987/voices/bm_george.pt",
+              "path": "voices/bm_george.pt",
+              "size": 523430,
+              "sha256": "f1bc812213dc59774769e5c80004b13eeb79bd78130b11b2d7f934542dab811b"
+            }
+          ],
+          "run": ["server.py", "--models-dir", "{files}"]
+        }
+      }
+    }
+  ]
+}

@@ -34,7 +34,8 @@ select { background: var(--bg-soft); border: 1px solid var(--border); border-rad
 .reading-text { font-size: 17px; line-height: 1.6; white-space: pre-wrap; overflow-y: auto; cursor: pointer; }
 ::highlight(sentence) { background-color: var(--sentence); }
 ::highlight(word) { background-color: var(--word); color: var(--word-text); }
-.reading-status { margin: 8px 0 0; font-size: 13px; color: var(--text-soft); display: flex; gap: 8px; align-items: center; white-space: pre-wrap; animation: fade-in 0.4s ease-out; }
+.reading-status { margin: 8px 0 0; font-size: 13px; color: var(--text-soft); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; white-space: pre-wrap; animation: fade-in 0.4s ease-out; }
+.reading-status button { white-space: nowrap; }
 .reading-status.problem { color: var(--problem); }
 .reading-controls { display: flex; gap: 6px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 /* Play is round, so a turning ring can sit around it while speech is on its way. */
@@ -77,4 +78,11 @@ body.picker { background: transparent; }
 .settings-row { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; gap: 12px; }
 .settings-problem { color: var(--problem); font-size: 13px; }
 .settings-refusal { margin: -4px 0 8px; text-align: right; }
+.settings-hint { margin: -4px 0 8px; text-align: right; color: var(--text-soft); font-size: 13px; }
 .settings-soft { color: var(--text-soft); }
+
+/* Welcome */
+.welcome-page h1 { font-size: 20px; margin: 4px 0 6px; }
+.welcome-page progress { width: 100%; }
+.engine-actions { display: flex; gap: 8px; }
+.welcome-done { display: flex; justify-content: flex-end; margin-top: 18px; }
