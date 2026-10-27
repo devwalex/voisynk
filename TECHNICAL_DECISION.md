@@ -941,4 +941,8 @@ Voisynk now installs from a `.dmg` (`npm run package -w apps/desktop`) and runs 
     - Accept the warm-up.
     - Run the first piece on the CPU (0.4–1.2 s, no compile).
 
-**Still open:** Developer ID, notarization and auto-update for other people's Macs; Intel, Windows and Linux; the installed engine's slower first piece on the Apple GPU (above); the cache's size and format (C) and reading quality (D) are next.
+- **Found while verifying: an engine update needs the internet (to consider later).** A new `uv.lock` usually names package versions that aren't in uv's cache yet, so `uv sync` downloads them. A new Python version or new catalog files need the internet too. Repair works offline while the shared Python and uv's cache are still there; the cache sits in `~/Library/Caches`, which cleaner apps empty. Offline, `uv` fails while downloading, before it changes anything, so the old environment still works. But the app shows "setup failed" and doesn't start the engine ([engine.rs](apps/desktop/src-tauri/src/engine.rs), `set_up`), so there's no speech until the Mac is back online. Falling back isn't automatically safe either: the new app's engine code (`server.py`) may need the new packages. Two possible fixes:
+  - Keep the previous engine code beside its environment and run that pair until the update succeeds.
+  - Say the update needs the internet, and stay on the old version until it can run.
+
+**Still open:** Developer ID, notarization and auto-update for other people's Macs; Intel, Windows and Linux; the installed engine's slower first piece on the Apple GPU (above); an engine update made offline leaves no speech (above); the cache's size and format (C) and reading quality (D) are next.
