@@ -594,11 +594,18 @@ pub fn after_exit(restarts: u32) -> AfterExit {
     if restarts == 0 { AfterExit::Restart } else { AfterExit::Fail }
 }
 
+/// What uv says when it can't reach the internet: no DNS (Wi-Fi off), or no connection.
+const OFFLINE_SIGNS: [&str; 5] = ["dns error", "failed to lookup address", "tcp connect error", "connection refused", "network is unreachable"];
+
 /// Setup's failure message for the windows. When uv couldn't install the packages, uv's last line or two (from
-/// `last_lines`, kept since setup began) say why; the log has the rest.
+/// `last_lines`, kept since setup began) say why; the log has the rest. When it couldn't reach the internet, it says
+/// so, as a failed download of the files does.
 pub fn setup_failure(error: String, last_lines: &VecDeque<String>) -> String {
     if error != setup::PACKAGES_FAILED {
         return error;
+    }
+    if last_lines.iter().any(|line| OFFLINE_SIGNS.iter().any(|sign| line.to_lowercase().contains(sign))) {
+        return "Couldn't download the speech engine's Python or packages: check your internet connection.".into();
     }
     let said: Vec<&str> = last_lines.iter().map(|line| line.trim()).filter(|line| !line.is_empty()).collect();
     if said.is_empty() {
@@ -700,6 +707,23 @@ mod tests {
         );
         assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["", " "])), setup::PACKAGES_FAILED);
         assert_eq!(setup_failure("Couldn't download x".into(), &uv), "Couldn't download x");
+    }
+
+    #[test]
+    fn says_to_check_the_internet_when_uv_could_not_reach_it() {
+        let lines = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect::<VecDeque<_>>();
+        let offline = "Couldn't download the speech engine's Python or packages: check your internet connection.";
+        // What uv said on the user's Mac with Wi-Fi off, and with no route to the internet.
+        let no_dns = lines(&[
+            "error: Request failed after 3 retries in 11.5s",
+            "  Caused by: Failed to download https://github.com/astral-sh/python-build-standalone/releases/download/20260610/cpython-3.12.13.tar.gz",
+            "  Caused by: client error (Connect)",
+            "  Caused by: dns error",
+            "  Caused by: failed to lookup address information: nodename nor servname provided, or not known",
+        ]);
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &no_dns), offline);
+        let refused = lines(&["  Caused by: tcp connect error", "  Caused by: Connection refused (os error 61)"]);
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &refused), offline);
     }
 
     #[test]
