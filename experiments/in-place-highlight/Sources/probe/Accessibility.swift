@@ -162,7 +162,7 @@ func plainRanges(_ element: AXUIElement, text: String, screens: [Bounds], window
         report.rangeTextMismatches = zip(words, absolute).filter { word, range in
             guard var range, let parameter = AXValueCreate(.cfRange, &range) else { return false }
             let back = parameterized(element, kAXStringForRangeParameterizedAttribute, parameter).0 as? String
-            return !sameText(back ?? "", word.text)
+            return back.map { !sameText($0, word.text) } ?? false  // a range the app can't be asked about isn't counted
         }.count
     }
     var lastError = AXError.success
@@ -258,7 +258,8 @@ func textMarkers(_ element: AXUIElement, text: String, screens: [Bounds], window
     // characters, which still get a believable rectangle.
     report.rangeTextMismatches = zip(words, made).filter { word, range in
         guard let range else { return false }
-        return !sameText(parameterized(element, "AXStringForTextMarkerRange", range).0 as? String ?? "", word.text)
+        let back = parameterized(element, "AXStringForTextMarkerRange", range).0 as? String
+        return back.map { !sameText($0, word.text) } ?? false  // a range the app can't be asked about isn't counted
     }.count
     func ask(timing: Bool) -> [Bounds?] {
         var rects: [Bounds?] = []

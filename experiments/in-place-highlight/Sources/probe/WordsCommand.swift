@@ -38,12 +38,21 @@ func runWords(delay: Double, follow: Double?) throws -> URL {
                           textMarkers(element, text: text, screens: screens, window: window)])
     }
     var (element, ways) = locate()
-    var switchUsed = "none", switchesTried: [String] = [], switchWas = false
+    // A switch set on the app goes back to its old value as soon as it's not needed: when it didn't help, when the
+    // outlines are gone, on Ctrl-C while the probe waits (the tree, the outlines), and on any error.
+    var switchUsed = "none", switchesTried: [String] = [], switchWas = false, switchOn = false
+    func switchBack() {
+        if switchOn { setSwitch(application, switchUsed, on: switchWas) }
+        switchOn = false
+    }
+    defer { switchBack() }
+    let interrupt = onInterrupt(switchBack)
     if !ways.contains(where: \.hasText) {
         let withoutSwitch = (element, ways)
         for name in switches {
             let was = attribute(application, name).0 as? Bool ?? false
             guard setSwitch(application, name, on: true) else { continue }
+            (switchUsed, switchWas, switchOn) = (name, was, true)
             switchesTried.append(name)
             // Chromium builds its tree in the background: ask again for up to 3 s before deciding it didn't help.
             let deadline = Date(timeIntervalSinceNow: switchWait)
@@ -51,23 +60,12 @@ func runWords(delay: Double, follow: Double?) throws -> URL {
                 pump(0.25)
                 (element, ways) = locate()
             } while !ways.contains(where: \.hasText) && Date() < deadline
-            if ways.contains(where: \.hasText) {
-                switchUsed = name
-                switchWas = was
-                break
-            }
-            setSwitch(application, name, on: was)
+            if ways.contains(where: \.hasText) { break }
+            switchBack()
+            switchUsed = "none"
         }
         if switchUsed == "none" { (element, ways) = withoutSwitch }
     }
-    // The switch goes back as soon as the outlines are gone, on Ctrl-C while they show, and on any error.
-    var switchOn = switchUsed != "none"
-    func switchBack() {
-        if switchOn { setSwitch(application, switchUsed, on: switchWas) }
-        switchOn = false
-    }
-    defer { switchBack() }
-    let interrupt = switchOn ? onInterrupt(switchBack) : nil
 
     var report = ProbeReport(
         kind: follow == nil ? "words" : "follow", date: reportDate(date), app: appInfo(app, element: element),
@@ -111,7 +109,7 @@ func runWords(delay: Double, follow: Double?) throws -> URL {
     }
     overlay.close()
     switchBack()
-    interrupt?.cancel()
+    interrupt.cancel()
     signal(SIGINT, SIG_DFL)
     pump(0.05)  // let the overlay disappear before the question
     return try save(report, date: date, appName: app.localizedName ?? "")

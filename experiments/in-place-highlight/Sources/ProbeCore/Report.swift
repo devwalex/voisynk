@@ -60,7 +60,8 @@ public struct WayReport: Codable, Equatable {
     /// `timing` for "AXTextMarkerForIndex" (two calls a word), and in `setupMs` for "walked".
     public var wordRanges: String?
     /// Words whose range, asked back for its text, isn't that word (whitespace aside): their rectangles are on other
-    /// characters, however believable. Nil when the app can't be asked.
+    /// characters, however believable. A range the app gives no text for isn't counted; nil when the app's text came
+    /// from `AXSelectedText`.
     public var rangeTextMismatches: Int?
     /// Time spent before asking for any word's rectangle: walking the text markers, or Vision's recognition.
     public var setupMs: Double?
