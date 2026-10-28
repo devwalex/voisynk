@@ -1,6 +1,6 @@
 # In-place highlighting: the probe
 
-> Status: Approved design, waiting for the user's review of this document
+> Status: Approved. Plan: `docs/superpowers/plans/2026-10-28-in-place-highlight-probe.md`.
 > Date: 2026-10-28
 > Core sub-project 4e, step 1: the investigation. Builds on the app shell (`2026-10-18-desktop-app-design.md`), whose panel stays as the fallback.
 > Runs alongside 4c (the cache, `.worktrees/cache`) and touches none of its files.
@@ -44,10 +44,10 @@ experiments/in-place-highlight/
   2. Reads the selection as the helper does (⌘C with the clipboard restored, plus Accessibility).
   3. Asks for every word's rectangle in every way the app supports (below).
   4. Outlines every word for 5 s.
-  5. Writes the report.
-  6. Asks in the terminal: "Were the outlines on the words? y / n / partly". The answer goes in the report.
+  5. Asks in the terminal: "Were the outlines on the words? y / n / partly", then for an optional note.
+  6. Writes the report, with the answer, to `reports/` in the current directory.
 - **`probe words --follow 10`:** the same, but it asks again for every word's rectangle every 100 ms for 10 s and redraws the outlines, while the user scrolls, resizes or moves the window. The report records whether the rectangles changed and how often; whether the outlines lagged behind is the user's note, since only the eye can see the text move.
-- **`probe ocr --rect x,y,w,h`:** captures that part of the screen, takes Vision's box for each word (`VNRecognizedText.boundingBox(for:)` over each word's range), outlines them for 5 s, writes the report and asks the same question.
+- **`probe ocr [--delay 3] [--rect x,y,w,h]`:** after the delay, captures the front app's focused window (or that part of the screen), takes Vision's box for each word (`VNRecognizedText.boundingBox(for:)` over each word's range), outlines them for 5 s, asks the same question and writes the report. The window is the default because nobody knows a word's screen coordinates by heart.
 
 The probe runs from a terminal, so that terminal app (Terminal, or VS Code for its built-in terminal) needs Accessibility and Screen Recording. The Voisynk app's permissions don't change.
 
@@ -60,7 +60,7 @@ The probe tries each way in turn and records each one's result (works / fails wi
 - **Plain ranges:** `AXSelectedTextRange`, then `AXStringForRange` and `AXBoundsForRange` for each word's range. Expected in AppKit text views: TextEdit, Notes, Mail's compose window, Terminal, probably Pages.
 - **Text markers:** `AXSelectedTextMarkerRange`, `AXStringForTextMarkerRange` and `AXBoundsForTextMarkerRange`. Expected in WebKit and Chromium: Safari, Chrome, Mail's message view, maybe a PDF in a browser.
   - A word's marker range is made with `AXTextMarkerForIndex` where the app supports it.
-  - Otherwise the probe walks from the selection's start with `AXNextTextMarkerForTextMarker`, one character at a time. That way's cost is part of the timings.
+  - Otherwise the probe walks from the selection's start with `AXNextTextMarkerForTextMarker`, one character at a time. The walk's time is the report's `setupMs`.
 - **Chrome and Electron:** each run goes first without any switch. When that finds no text, the probe sets `AXEnhancedUserInterface` (Chrome) or `AXManualAccessibility` (Electron, VS Code) to true on the application element and tries again. The report records whether the switch was needed. The user notes any side effect, such as stuttering window animations, which `AXEnhancedUserInterface` is known to cause. The probe sets the attribute back to false when it ends.
 
 ### 2. Whether the copied text matches the app's text
@@ -79,8 +79,8 @@ Checked automatically for each word:
 - not zero in width or height
 - on a screen, and inside the frame of the app's focused window (`AXWindow` position and size)
 - different from the other words' rectangles. Some apps return the element's or the line's rectangle for any range, so the report counts the words that share a rectangle.
-- a plausible height: within 0.5–3 × the median word height
-- a word that wraps onto two lines is flagged: its rectangle is taller than 1.5 × the median, or the app gives a rectangle that covers both lines
+- a plausible height: within 0.5–3 × the median word height. With an even count the median is the lower of the two middle heights, since wrapped words and element-sized rectangles only ever make heights larger.
+- a word that wraps onto two lines is flagged: its rectangle is taller than 1.5 × the median and at most 3 × (one taller counts as an implausible height only), which is also how a rectangle covering both lines shows
 
 ### 4. Speed
 
@@ -95,14 +95,14 @@ For each way that works: the median, 95th percentile and total time to get every
 
 ## The report
 
-`reports/<app>-<yyyy-mm-dd-hhmm>.json`, one per run, pretty-printed:
+`reports/<app>-<kind>-<yyyy-mm-dd-hhmmss>.json` (`kind` is `words`, `follow` or `ocr`), one per run, pretty-printed:
 
 - the app's name, bundle ID and version, and the focused element's role and subrole
 - the switch used (none, `AXEnhancedUserInterface` or `AXManualAccessibility`)
 - each way tried and its result
 - the text match (exact / whitespace only / different, with the first difference) and the count of unmatched words
 - the automatic checks: the count of words failing each check
-- the timing figures for each way that works
+- the timing figures for each way that works, and its `setupMs`: the marker walk, or Vision's recognition
 - every word: its text, its range in the copied text, its range in the app's text, and its rectangle for each way
 - in follow mode: the number of polls, the number in which any rectangle changed, and the longest time one poll took (all words)
 - the user's answer (y / n / partly) and an optional note typed after it
