@@ -54,4 +54,30 @@ final class WordsTests: XCTestCase {
         XCTAssertEqual(match.match.offset, 3)
         XCTAssertEqual(match.ranges, [TextRange(start: 0, length: 3)])
     }
+
+    func testUnicodeNormalisationIsADifferenceNotAnExactMatch() {
+        // The same text to Swift's ==, but not unit by unit: é against e and a combining acute accent.
+        let match = matchWords(copied: "caf\u{E9} ok", app: "cafe\u{301} ok")
+        XCTAssertEqual(match.match.kind, "different")
+        XCTAssertEqual(match.match.offset, 3)
+        XCTAssertEqual(match.ranges, [nil, nil])
+    }
+
+    func testADifferenceInsideAnEmojiStartsAtTheEmoji() {
+        // 👋 and 👍 share their first UTF-16 unit.
+        let match = matchWords(copied: "a👋 b", app: "a👍 b")
+        XCTAssertEqual(match.match, TextMatch(kind: "different", offset: 1, copied: "a|👋 b", app: "a|👍 b"))
+        XCTAssertEqual(match.ranges, [nil, nil])
+    }
+
+    func testLeadingWhitespaceInTheAppsTextShiftsTheRanges() {
+        let match = matchWords(copied: "one", app: "  one")
+        XCTAssertEqual(match.match, TextMatch(kind: "whitespace only"))
+        XCTAssertEqual(match.ranges, [TextRange(start: 2, length: 3)])
+    }
+
+    func testEmptyTextsMatch() {
+        XCTAssertEqual(matchWords(copied: "", app: "").match, TextMatch(kind: "exact"))
+        XCTAssertEqual(matchWords(copied: "  ", app: "").match, TextMatch(kind: "whitespace only"))
+    }
 }

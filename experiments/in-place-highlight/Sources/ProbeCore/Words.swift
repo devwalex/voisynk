@@ -49,7 +49,7 @@ public func words(in text: String) -> [Word] {
         let atWord = index < units.count && !isWhitespace(units[index])
         if atWord, start == nil { start = index }
         if !atWord, let begin = start {
-            found.append(Word(text: String(utf16CodeUnits: Array(units[begin..<index]), count: index - begin),
+            found.append(Word(text: String(decoding: units[begin..<index], as: UTF16.self),
                               range: TextRange(start: begin, length: index - begin)))
             start = nil
         }
@@ -70,6 +70,13 @@ public func matchWords(copied: String, app: String) -> (match: TextMatch, ranges
         while j < right.count, isWhitespace(right[j]) { j += 1 }
         if i == left.count, j == right.count { break }
         if i == left.count || j == right.count || left[i] != right[j] {
+            // Two characters that share a lead surrogate differ in the second half: start the difference at the
+            // character, so its offset and context show it whole.
+            if i < left.count, i > 0, UTF16.isTrailSurrogate(left[i]) {
+                appIndex[i - 1] = nil
+                i -= 1
+                j -= 1
+            }
             difference = (i, j)
             break
         }
@@ -87,10 +94,10 @@ public func matchWords(copied: String, app: String) -> (match: TextMatch, ranges
     }
 
     let match: TextMatch
-    if copied == app {
-        match = TextMatch(kind: "exact")
-    } else if let (i, j) = difference {
+    if let (i, j) = difference {
         match = TextMatch(kind: "different", offset: i, copied: context(left, at: i), app: context(right, at: j))
+    } else if left == right {
+        match = TextMatch(kind: "exact")
     } else {
         match = TextMatch(kind: "whitespace only")
     }
