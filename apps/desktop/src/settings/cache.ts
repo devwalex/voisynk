@@ -26,7 +26,7 @@ export function cacheSummary(cache: CacheState): CacheSummary {
     case "unavailable":
       return { line: "Speech cache: available once the speech engine is running", notes: [], problem: null, canClear: false };
     case "loading":
-      return { line: "Speech cache: …", notes: [], problem: null, canClear: false };
+      return { line: "Speech cache: checking…", notes: [], problem: null, canClear: false };
     case "failed":
       return { line: "Speech cache", notes: [], problem: cache.error, canClear: true };
     case "shown": {

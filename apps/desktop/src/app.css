@@ -86,3 +86,4 @@ body.picker { background: transparent; }
 .welcome-page progress { width: 100%; }
 .engine-actions { display: flex; gap: 8px; }
 .welcome-done { display: flex; justify-content: flex-end; margin-top: 18px; }
+button[aria-disabled="true"] { opacity: 0.5; cursor: default; }

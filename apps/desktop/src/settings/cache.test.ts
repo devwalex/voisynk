@@ -47,7 +47,7 @@ describe("cacheSummary", () => {
       problem: null,
       canClear: false,
     });
-    expect(cacheSummary({ state: "loading" }).canClear).toBe(false);
+    expect(cacheSummary({ state: "loading" })).toMatchObject({ line: "Speech cache: checking…", canClear: false });
   });
 
   it("shows a failure, and still lets the user try clearing", () => {
@@ -57,5 +57,25 @@ describe("cacheSummary", () => {
       problem: "The speech engine isn't answering.",
       canClear: true,
     });
+  });
+
+  it("says less than 1 MB inside the cleared and kept notes", () => {
+    const after = { ...stats, bytes: 120_000, pieces: 1 };
+    expect(cacheSummary({ state: "shown", stats: after, cleared: { cleared: 100_000, kept: 120_000 } }).notes).toEqual([
+      "Cleared less than 1 MB · less than 1 MB kept for the reading in progress",
+    ]);
+  });
+
+  it("puts the clear's note before the low-disk note", () => {
+    const low = { ...stats, lowDisk: true };
+    expect(cacheSummary({ state: "shown", stats: low, cleared: { cleared: 203_000_000, kept: 0 } }).notes).toEqual([
+      "Cleared 203 MB",
+      "Your Mac has less than 5 GB free, so new speech isn't being kept.",
+    ]);
+  });
+
+  it("rounds 500,000 bytes up to 1 MB, the edge of 'less than 1 MB'", () => {
+    const edge = { ...stats, bytes: 500_000, pieces: 1 };
+    expect(cacheSummary({ state: "shown", stats: edge, cleared: null }).line).toBe("Speech cache: 1 MB of 500 MB");
   });
 });
