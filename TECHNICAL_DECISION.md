@@ -951,7 +951,7 @@ Voisynk now installs from a `.dmg` (`npm run package -w apps/desktop`) and runs 
 
 # 24. Speech cache (2026-10-28)
 
-The speech cache (`~/Library/Caches/voisynk/speech`) no longer grows without end: it stays under 500 MB, shrinks when the disk is low, and Settings shows its size with a "Clear cache" button. Spec: `docs/superpowers/specs/2026-10-28-cache-design.md`.
+The speech cache (`~/Library/Caches/voisynk/speech`) no longer grows without end: it stays under 500 MB, plus whatever was used in the last hour, shrinks when the disk is low, and Settings shows its size with a "Clear cache" button. Spec: `docs/superpowers/specs/2026-10-28-cache-design.md`.
 
 - **For speed only:** a piece read again plays at once instead of being made again. Losing a piece costs only the time to make it again, so the engine deletes pieces freely. Keeping readings to listen to later would be a separate feature.
 - **500 MB, the piece used longest ago first:** about 2.9 hours of speech. A piece's last use is the later of its two files' modified times (another engine re-making a piece swaps in its `.wav` first); an answer from the cache and every audio request (each byte range) count as a use, and are marked before the piece is read. Just before deleting a piece, the engine reads its times again, so a piece used since the scan stays. The engine trims at start and after each new piece. It reads the folder each time rather than keeping a count, about 1,200 files at the limit, so a dev engine and the installed one can share the folder.

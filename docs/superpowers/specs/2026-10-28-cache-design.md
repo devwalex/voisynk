@@ -19,7 +19,7 @@ The cache is only there for speed: a piece read again plays at once instead of b
 | Format | **WAV, as today** (mono, 16-bit, 24 kHz: 48 KB per second of speech). The 4a spec listed compressed audio for this sub-project; a limit solves the disk problem without it. Compressing would cost a codec in the engine and a decoding step before every play, for a cache that is deleted freely anyway. |
 | Limit | **A fixed 500 MB**, about 2.9 hours of speech, plus **"Clear cache"** in Settings. It isn't a setting. MB here are decimal (500,000,000 bytes), as Finder counts them. |
 | What goes first | **The piece used longest ago.** |
-| Low disk | **Under 5 GB free on the cache's disk, the cache shrinks to the pieces in use and stops keeping new ones.** Speech still works: new pieces are made, played, and deleted once they're no longer in use. Once there's room again, it caches as normal. |
+| Low disk | **Under 5 GB free on the cache's disk, the cache shrinks to the pieces used in the last hour.** Speech still works: new pieces are made and kept until they're more than an hour old, then deleted. Once there's room again, it caches as normal. |
 | A reading in progress | **Pieces used in the last hour are never deleted**, by the limit, by low disk or by Clear. The reader makes all of a text's pieces ahead, as fast as the engine can (a 20-minute article in 2–4 minutes), so a piece can wait a long time to be played. An hour covers readings up to about an hour long. |
 | A piece deleted before it is played | **Left for 4d.** A reading longer than about an hour, or paused for more than an hour, followed by a Clear or low disk, loses its unplayed pieces. When the reader reaches one, the reading stops with "Could not load audio". Making the reader ask the engine again for a missing piece is the first item of 4d (reading quality). |
 | Where the rules live | **In the engine**, the only program that writes the cache, so nothing races it. The browser interface gets the limit too, since it uses the same engine. |
@@ -119,7 +119,7 @@ On the developer's Mac, with a packaged build:
 1. Settings shows about 206 MB of 500 MB.
 2. Clear the cache during a reading: the reading carries on, and Settings says what was cleared and what was kept. (Within the first hour of a reading; a Clear later than that can stop it, until 4d.)
 3. Read again: the size grows, and the engine log shows "made" rather than "from the cache" for pieces that were cleared.
-4. The engine, run with the limit lowered to 200 KB as an uncommitted change (the limit has no option), trims as pieces are made: the oldest pieces go, and the log says so.
+4. The engine, run with the limit lowered to 200 KB as an uncommitted change (the limit has no option), and with each new piece backdated two hours (both its files), trims as pieces are made: the oldest pieces go, and the log says so. (The plan's Task 6 Step 2 does this.)
 
 ## Docs
 
