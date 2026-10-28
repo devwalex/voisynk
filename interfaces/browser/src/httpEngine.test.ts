@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHttpEngine } from "./httpEngine";
+import { createHttpCache, createHttpEngine } from "./httpEngine";
 
 /** Answer every fetch with `body` (as JSON) and `status`, recording the URLs asked for. */
 function answer(body: unknown, status = 200, inits: (RequestInit | undefined)[] = []): string[] {
@@ -97,5 +97,43 @@ describe("createHttpEngine", () => {
     await expect(createHttpEngine("/api").synthesize({ text: "Hi.", voice: "af_heart" })).rejects.toThrow(
       "gave an unexpected answer to /speech",
     );
+  });
+});
+
+describe("createHttpCache", () => {
+  const STATS = { bytes: 205_922_812, pieces: 473, limit: 500_000_000, lowDisk: false };
+
+  it("asks the engine for the cache's size", async () => {
+    const asked = answer(STATS);
+    await expect(createHttpCache("http://127.0.0.1:9000/api/").stats()).resolves.toEqual(STATS);
+    expect(asked).toEqual(["http://127.0.0.1:9000/api/cache"]);
+  });
+
+  it("clears the cache with an empty JSON object by POST", async () => {
+    const inits: (RequestInit | undefined)[] = [];
+    const asked = answer({ cleared: 203_000_000, kept: 2_000_000 }, 200, inits);
+    await expect(createHttpCache("/api").clear()).resolves.toEqual({ cleared: 203_000_000, kept: 2_000_000 });
+    expect(asked).toEqual(["/api/cache/clear"]);
+    expect(inits[0]).toEqual({ method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  });
+
+  it("passes the engine's error message on", async () => {
+    answer({ error: "Couldn't clear the speech cache: Permission denied" }, 500);
+    await expect(createHttpCache("/api").clear()).rejects.toThrow("Couldn't clear the speech cache: Permission denied");
+  });
+
+  it("says the engine isn't reachable in the caller's words", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const unreachable = "The speech engine isn't answering.";
+    await expect(createHttpCache("/api", { unreachable }).stats()).rejects.toThrow(new Error(unreachable));
+  });
+
+  it("rejects an answer of the wrong shape", async () => {
+    answer({ ...STATS, lowDisk: "no" });
+    await expect(createHttpCache("/api").stats()).rejects.toThrow("gave an unexpected answer to /cache");
+    answer({ cleared: 1 });
+    await expect(createHttpCache("/api").clear()).rejects.toThrow("gave an unexpected answer to /cache/clear");
   });
 });
