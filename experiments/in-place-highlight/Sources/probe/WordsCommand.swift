@@ -17,7 +17,6 @@ func runWords(delay: Double, follow: Double?) throws -> URL {
     guard let app = NSWorkspace.shared.frontmostApplication else { throw Failure("No app is in front.") }
     let date = Date()
     let application = AXUIElementCreateApplication(app.processIdentifier)
-    AXUIElementSetMessagingTimeout(application, 1.0)  // a hung app must not block the probe for ~6 s
 
     var text = copySelection(waitingUpTo: 1.5)
     if text.isEmpty, let element = focusedElement(of: application) {
@@ -27,31 +26,53 @@ func runWords(delay: Double, follow: Double?) throws -> URL {
 
     let screens = screenBounds()
     func locate() -> (AXUIElement?, [Located]) {
-        guard let element = focusedElement(of: application) else { return (nil, []) }
+        guard let element = focusedElement(of: application) else {
+            let none = ["plain ranges", "text markers"].map {
+                Located(report: WayReport(name: $0, result: "fails", error: "the app reports no focused element"),
+                        rectangles: { [] }, hasText: false)
+            }
+            return (nil, none)
+        }
         let window = windowBounds(of: element)
         return (element, [plainRanges(element, text: text, screens: screens, window: window),
                           textMarkers(element, text: text, screens: screens, window: window)])
     }
     var (element, ways) = locate()
-    var switchUsed = "none"
+    var switchUsed = "none", switchesTried: [String] = [], switchWas = false
     if !ways.contains(where: \.hasText) {
-        for name in switches where AXUIElementSetAttributeValue(application, name as CFString, kCFBooleanTrue) == .success {
-            pump(0.5)  // let the app build its tree
-            (element, ways) = locate()
+        let withoutSwitch = (element, ways)
+        for name in switches {
+            let was = attribute(application, name).0 as? Bool ?? false
+            guard setSwitch(application, name, on: true) else { continue }
+            switchesTried.append(name)
+            // Chromium builds its tree in the background: ask again for up to 3 s before deciding it didn't help.
+            let deadline = Date(timeIntervalSinceNow: switchWait)
+            repeat {
+                pump(0.25)
+                (element, ways) = locate()
+            } while !ways.contains(where: \.hasText) && Date() < deadline
             if ways.contains(where: \.hasText) {
                 switchUsed = name
+                switchWas = was
                 break
             }
-            AXUIElementSetAttributeValue(application, name as CFString, kCFBooleanFalse)
+            setSwitch(application, name, on: was)
         }
+        if switchUsed == "none" { (element, ways) = withoutSwitch }
     }
-    defer {
-        if switchUsed != "none" { AXUIElementSetAttributeValue(application, switchUsed as CFString, kCFBooleanFalse) }
+    // The switch goes back as soon as the outlines are gone, on Ctrl-C while they show, and on any error.
+    var switchOn = switchUsed != "none"
+    func switchBack() {
+        if switchOn { setSwitch(application, switchUsed, on: switchWas) }
+        switchOn = false
     }
+    defer { switchBack() }
+    let interrupt = switchOn ? onInterrupt(switchBack) : nil
 
     var report = ProbeReport(
         kind: follow == nil ? "words" : "follow", date: reportDate(date), app: appInfo(app, element: element),
         switchUsed: switchUsed, text: text, ways: ways.map(\.report))
+    report.switchesTried = switchesTried
     for way in report.ways { printSummary(way) }
 
     let overlay = Overlay()
@@ -59,29 +80,63 @@ func runWords(delay: Double, follow: Double?) throws -> URL {
     overlay.show(outlines(current))
     if let follow {
         print("Following for \(String(format: "%g", follow)) s: scroll, resize or move the window.")
-        var stats = FollowStats(seconds: follow, polls: 0, pollsWithChanges: 0, longestPollMs: 0)
+        var stats = FollowStats(seconds: follow, polls: 0, ways: ways.filter(\.hasText).map { FollowWay(name: $0.report.name) })
         let end = Date(timeIntervalSinceNow: follow)
         while Date() < end {
             let start = DispatchTime.now().uptimeNanoseconds
-            let next = ways.map { ($0.report.name, $0.hasText ? $0.rectangles() : []) }
-            let took = milliseconds(since: start)
-            stats.polls += 1
-            stats.longestPollMs = max(stats.longestPollMs, took)
-            if next.map(\.1) != current.map(\.1) {
-                stats.pollsWithChanges += 1
-                current = next
-                overlay.show(outlines(current))
+            var changed = false
+            for (index, way) in ways.enumerated() where way.hasText {
+                let begin = DispatchTime.now().uptimeNanoseconds
+                let rects = way.rectangles()
+                let took = milliseconds(since: begin)
+                guard let entry = stats.ways.firstIndex(where: { $0.name == way.report.name }) else { continue }
+                stats.ways[entry].longestPollMs = max(stats.ways[entry].longestPollMs, took)
+                if rects != current[index].1 {
+                    stats.ways[entry].pollsWithChanges += 1
+                    current[index].1 = rects
+                    changed = true
+                }
             }
-            pump(max(0.001, 0.1 - took / 1000))
+            stats.polls += 1
+            if changed { overlay.show(outlines(current)) }
+            pump(max(0.001, 0.1 - milliseconds(since: start) / 1000))
         }
         report.follow = stats
-        print("\(stats.polls) polls, \(stats.pollsWithChanges) with changes, the longest \(format(stats.longestPollMs)) ms.")
+        print("\(stats.polls) polls.")
+        for way in stats.ways {
+            print("\(way.name): \(way.pollsWithChanges) with changes, the longest \(format(way.longestPollMs)) ms.")
+        }
     } else {
         pump(5)
     }
     overlay.close()
+    switchBack()
+    interrupt?.cancel()
+    signal(SIGINT, SIG_DFL)
     pump(0.05)  // let the overlay disappear before the question
     return try save(report, date: date, appName: app.localizedName ?? "")
+}
+
+/// How long to wait for an app to build its Accessibility tree after a switch.
+let switchWait: TimeInterval = 3
+
+/// Set a Chromium switch on the app; whether the app accepted it.
+@discardableResult
+func setSwitch(_ application: AXUIElement, _ name: String, on: Bool) -> Bool {
+    AXUIElementSetAttributeValue(application, name as CFString, on ? kCFBooleanTrue : kCFBooleanFalse) == .success
+}
+
+/// On Ctrl-C, run `cleanup` and exit. It runs while the main run loop runs (`pump`), which is while the outlines show.
+@MainActor
+func onInterrupt(_ cleanup: @escaping @MainActor () -> Void) -> DispatchSourceSignal {
+    signal(SIGINT, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    source.setEventHandler {
+        MainActor.assumeIsolated { cleanup() }
+        exit(130)
+    }
+    source.resume()
+    return source
 }
 
 /// The app's name, bundle ID and version, and the focused element's role and subrole.
@@ -101,6 +156,8 @@ func printSummary(_ way: WayReport) {
     if let checks = way.checks { line += ", \(checks.words - checks.missing) of \(checks.words) rectangles" }
     if let timing = way.timing { line += ", \(format(timing.medianMs)) ms a word" }
     if let ranges = way.wordRanges { line += ", ranges \(ranges)" }
+    if let mismatches = way.rangeTextMismatches, mismatches > 0 { line += ", \(mismatches) ranges on other text" }
+    if way.textFrom == "AXSelectedText" { line += ", text from AXSelectedText" }
     print(line)
 }
 
@@ -118,12 +175,14 @@ func reportDate(_ date: Date) -> String {
 /// Ask whether the outlines were on the words, then write the report to `reports/` in the current directory.
 func save(_ report: ProbeReport, date: Date, appName: String) throws -> URL {
     var report = report
+    let answers = ["y", "n", "partly"]
     var answer = ""
-    while !["y", "n", "partly"].contains(answer) {
+    while !answers.contains(answer) {
         print("Were the outlines on the words? y / n / partly: ", terminator: "")
-        answer = (readLine() ?? "n").trimmingCharacters(in: .whitespaces).lowercased()
+        guard let line = readLine() else { break }  // no input to read (it ended): leave the answer out
+        answer = line.trimmingCharacters(in: .whitespaces).lowercased()
     }
-    report.answer = answer
+    report.answer = answers.contains(answer) ? answer : nil
     print("A note (Return for none): ", terminator: "")
     let note = (readLine() ?? "").trimmingCharacters(in: .whitespaces)
     report.note = note.isEmpty ? nil : note

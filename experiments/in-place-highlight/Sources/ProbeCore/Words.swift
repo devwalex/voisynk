@@ -104,6 +104,11 @@ public func matchWords(copied: String, app: String) -> (match: TextMatch, ranges
     return (match, ranges)
 }
 
+/// Whether two texts are the same unit by unit once whitespace is left out: a word's range, asked back for its text.
+public func sameText(_ a: String, _ b: String) -> Bool {
+    a.utf16.filter { !isWhitespace($0) } == b.utf16.filter { !isWhitespace($0) }
+}
+
 /// Up to 12 units each side of `index`, with "|" at `index`.
 func context(_ units: [UInt16], at index: Int) -> String {
     let before = Array(units[max(0, index - 12)..<index])

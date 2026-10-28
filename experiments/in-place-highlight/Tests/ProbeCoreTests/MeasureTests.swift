@@ -107,6 +107,30 @@ final class CoordinatesTests: XCTestCase {
     }
 }
 
+final class VisiblePartTests: XCTestCase {
+    let screens = [Bounds(x: 0, y: 0, width: 1920, height: 1080), Bounds(x: 0, y: -982, width: 1512, height: 982)]
+
+    func testAnAreaOnOneScreenIsWhole() {
+        let area = Bounds(x: 100, y: 100, width: 600, height: 400)
+        XCTAssertEqual(visiblePart(of: area, screens: screens), area)
+    }
+
+    func testAWindowPartlyOffTheRightEdgeIsClipped() {
+        XCTAssertEqual(visiblePart(of: Bounds(x: 1600, y: 100, width: 600, height: 400), screens: screens),
+                       Bounds(x: 1600, y: 100, width: 320, height: 400))
+    }
+
+    func testAnAreaIsClippedToTheScreenHoldingItsMiddle() {
+        // Mostly on the screen above: the part on the main screen is left out.
+        XCTAssertEqual(visiblePart(of: Bounds(x: 100, y: -500, width: 600, height: 600), screens: screens),
+                       Bounds(x: 100, y: -500, width: 600, height: 500))
+    }
+
+    func testAnAreaWhoseMiddleIsOnNoScreen() {
+        XCTAssertNil(visiblePart(of: Bounds(x: 3000, y: 100, width: 100, height: 100), screens: screens))
+    }
+}
+
 final class TimingTests: XCTestCase {
     func testMedianPercentileAndTotal() {
         let figures = timingFigures(milliseconds: [5, 1, 3, 2, 4, 100, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])

@@ -8,8 +8,11 @@ public struct ProbeReport: Codable, Equatable {
     /// When the run started, as yyyy-MM-dd HH:mm:ss local time.
     public var date: String
     public var app: AppInfo
-    /// "none", "AXManualAccessibility" or "AXEnhancedUserInterface": the switch set on the app before the run.
+    /// "none", "AXManualAccessibility" or "AXEnhancedUserInterface": the switch that got the app's text. With "none",
+    /// the ways are from the run before any switch.
     public var switchUsed: String
+    /// The switches set on the app, in order, because no way got its text without them.
+    public var switchesTried: [String] = []
     /// The copied text (or, for OCR, the recognised text) that the words come from.
     public var text: String
     public var ways: [WayReport]
@@ -51,8 +54,14 @@ public struct WayReport: Codable, Equatable {
     /// "works" (text and at least one rectangle), "fails" (a call failed: see `error`) or "not supported".
     public var result: String
     public var error: String?
-    /// For text markers: how each word's marker range was made, "AXTextMarkerForIndex" or "walked".
+    /// The attribute that gave the app's text for the selection.
+    public var textFrom: String?
+    /// For text markers: how each word's marker range was made, "AXTextMarkerForIndex" or "walked". Their time is in
+    /// `timing` for "AXTextMarkerForIndex" (two calls a word), and in `setupMs` for "walked".
     public var wordRanges: String?
+    /// Words whose range, asked back for its text, isn't that word (whitespace aside): their rectangles are on other
+    /// characters, however believable. Nil when the app can't be asked.
+    public var rangeTextMismatches: Int?
     /// Time spent before asking for any word's rectangle: walking the text markers, or Vision's recognition.
     public var setupMs: Double?
     public var textMatch: TextMatch?
@@ -88,16 +97,25 @@ public struct WordEntry: Codable, Equatable {
 public struct FollowStats: Codable, Equatable {
     public var seconds: Double
     public var polls: Int
-    /// Polls in which any word's rectangle was different from the poll before.
-    public var pollsWithChanges: Int
-    /// The longest one poll took, asking for every word's rectangle.
-    public var longestPollMs: Double
+    /// Each way that got the app's text.
+    public var ways: [FollowWay]
 
-    public init(seconds: Double, polls: Int, pollsWithChanges: Int, longestPollMs: Double) {
+    public init(seconds: Double, polls: Int, ways: [FollowWay]) {
         self.seconds = seconds
         self.polls = polls
-        self.pollsWithChanges = pollsWithChanges
-        self.longestPollMs = longestPollMs
+        self.ways = ways
+    }
+}
+
+public struct FollowWay: Codable, Equatable {
+    public var name: String
+    /// Polls in which any word's rectangle was different from the poll before.
+    public var pollsWithChanges = 0
+    /// The longest this way took in one poll, asking for every word's rectangle.
+    public var longestPollMs = 0.0
+
+    public init(name: String) {
+        self.name = name
     }
 }
 

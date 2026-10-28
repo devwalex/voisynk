@@ -76,6 +76,12 @@ final class WordsTests: XCTestCase {
         XCTAssertEqual(match.ranges, [TextRange(start: 2, length: 3)])
     }
 
+    func testSameTextIgnoresOnlyWhitespace() {
+        XCTAssertTrue(sameText("perception.The", "perception.\nThe"))
+        XCTAssertFalse(sameText("word", "wor"))
+        XCTAssertFalse(sameText("caf\u{E9}", "cafe\u{301}"))
+    }
+
     func testEmptyTextsMatch() {
         XCTAssertEqual(matchWords(copied: "", app: "").match, TextMatch(kind: "exact"))
         XCTAssertEqual(matchWords(copied: "  ", app: "").match, TextMatch(kind: "whitespace only"))

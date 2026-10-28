@@ -70,6 +70,15 @@ public func accessibilityBounds(of frame: CGRect, mainScreenHeight: Double) -> B
     Bounds(x: frame.minX, y: mainScreenHeight - frame.maxY, width: frame.width, height: frame.height)
 }
 
+/// The part of `area` on the screen that holds its middle, all in Accessibility's space; nil when its middle is on no
+/// screen. A capture can't show what's off every screen, and Vision's boxes are placed by the area captured.
+public func visiblePart(of area: Bounds, screens: [Bounds]) -> Bounds? {
+    let middle = CGPoint(x: area.x + area.width / 2, y: area.y + area.height / 2)
+    guard let screen = screens.first(where: { cgRect($0).contains(middle) }) else { return nil }
+    let part = cgRect(area).intersection(cgRect(screen))
+    return Bounds(x: part.minX, y: part.minY, width: part.width, height: part.height)
+}
+
 /// How long the calls took.
 public struct TimingFigures: Codable, Equatable {
     public var count: Int

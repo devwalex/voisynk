@@ -48,6 +48,7 @@ func windowFrame(_ value: CFTypeRef?) -> Bounds? {
     var position = CGPoint.zero, size = CGSize.zero
     guard let positionValue = attribute(window, kAXPositionAttribute).0,
           let sizeValue = attribute(window, kAXSizeAttribute).0,
+          CFGetTypeID(positionValue) == AXValueGetTypeID(), CFGetTypeID(sizeValue) == AXValueGetTypeID(),
           AXValueGetValue(positionValue as! AXValue, .cgPoint, &position),
           AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
     else { return nil }
@@ -133,13 +134,21 @@ func plainRanges(_ element: AXUIElement, text: String, screens: [Bounds], window
         report.error = "AXSelectedTextRange: \(name(rangeError))"
         return Located(report: report, rectangles: { [] }, hasText: false)
     }
-    var (stringValue, stringError) = parameterized(element, kAXStringForRangeParameterizedAttribute, rangeValue)
-    if stringValue as? String == nil {
-        stringValue = attribute(element, kAXSelectedTextAttribute).0
+    let (stringValue, stringError) = parameterized(element, kAXStringForRangeParameterizedAttribute, rangeValue)
+    var appText = stringValue as? String ?? ""
+    report.textFrom = "AXStringForRange"
+    if appText.isEmpty {
+        // The selected text instead, but only when it's as long as the range, so the range's offsets fit it.
+        let selected = stringAttribute(element, kAXSelectedTextAttribute)
+        if selected.utf16.count == selection.length {
+            appText = selected
+            report.textFrom = "AXSelectedText"
+        }
     }
-    guard let appText = stringValue as? String, !appText.isEmpty else {
+    guard !appText.isEmpty else {
         report.result = result(for: stringError)
-        report.error = "AXStringForRange: \(name(stringError))"
+        report.error = "AXStringForRange: \(stringError == .success ? "no text" : name(stringError))"
+        report.textFrom = nil
         return Located(report: report, rectangles: { [] }, hasText: false)
     }
 
@@ -147,6 +156,14 @@ func plainRanges(_ element: AXUIElement, text: String, screens: [Bounds], window
     let (match, ranges) = matchWords(copied: text, app: appText)
     let absolute = ranges.map { range in
         range.map { CFRange(location: selection.location + $0.start, length: $0.length) }
+    }
+    // Ask each range back for its text: a range on the wrong characters still gets a believable rectangle.
+    if report.textFrom == "AXStringForRange" {
+        report.rangeTextMismatches = zip(words, absolute).filter { word, range in
+            guard var range, let parameter = AXValueCreate(.cfRange, &range) else { return false }
+            let back = parameterized(element, kAXStringForRangeParameterizedAttribute, parameter).0 as? String
+            return !sameText(back ?? "", word.text)
+        }.count
     }
     var lastError = AXError.success
     func ask() -> ([Bounds?], [Double]) {
@@ -169,7 +186,8 @@ func plainRanges(_ element: AXUIElement, text: String, screens: [Bounds], window
            window: window)
     if !rects.contains(where: { $0 != nil }) {
         report.result = lastError == .success ? "fails" : result(for: lastError)
-        report.error = "AXBoundsForRange: \(lastError == .success ? "no rectangles" : name(lastError))"
+        report.error = !absolute.contains(where: { $0 != nil }) ? "no word matched the app's text"
+            : "AXBoundsForRange: \(lastError == .success ? "no rectangles" : name(lastError))"
     }
     return Located(report: report, rectangles: { ask().0 }, hasText: true)
 }
@@ -188,9 +206,10 @@ func textMarkers(_ element: AXUIElement, text: String, screens: [Bounds], window
     let (stringValue, stringError) = parameterized(element, "AXStringForTextMarkerRange", selection)
     guard let appText = stringValue as? String, !appText.isEmpty else {
         report.result = result(for: stringError)
-        report.error = "AXStringForTextMarkerRange: \(name(stringError))"
+        report.error = "AXStringForTextMarkerRange: \(stringError == .success ? "no text" : name(stringError))"
         return Located(report: report, rectangles: { [] }, hasText: false)
     }
+    report.textFrom = "AXStringForTextMarkerRange"
 
     let words = ProbeCore.words(in: text)
     let (match, ranges) = matchWords(copied: text, app: appText)
@@ -235,6 +254,12 @@ func textMarkers(_ element: AXUIElement, text: String, screens: [Bounds], window
         made.append(AXTextMarkerRangeCreate(kCFAllocatorDefault, from, to))
         times.append(milliseconds(since: begin))  // completed below with the rectangle's call
     }
+    // Ask each range back for its text: a walk that drifts, or an index counted differently, puts a range on other
+    // characters, which still get a believable rectangle.
+    report.rangeTextMismatches = zip(words, made).filter { word, range in
+        guard let range else { return false }
+        return !sameText(parameterized(element, "AXStringForTextMarkerRange", range).0 as? String ?? "", word.text)
+    }.count
     func ask(timing: Bool) -> [Bounds?] {
         var rects: [Bounds?] = []
         var index = 0
@@ -257,7 +282,9 @@ func textMarkers(_ element: AXUIElement, text: String, screens: [Bounds], window
            window: window)
     if !rects.contains(where: { $0 != nil }) {
         report.result = lastError == .success ? "fails" : result(for: lastError)
-        report.error = "AXBoundsForTextMarkerRange: \(lastError == .success ? "no rectangles" : name(lastError))"
+        report.error = !ranges.contains(where: { $0 != nil }) ? "no word matched the app's text"
+            : !made.contains(where: { $0 != nil }) ? "no marker range could be made"
+            : "AXBoundsForTextMarkerRange: \(lastError == .success ? "no rectangles" : name(lastError))"
     }
     return Located(report: report, rectangles: { ask(timing: false) }, hasText: true)
 }

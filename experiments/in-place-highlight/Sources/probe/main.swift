@@ -26,6 +26,8 @@ func seconds(_ flag: String, in arguments: [String], fallback: Double?) throws -
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 NSApplication.shared.setActivationPolicy(.accessory)  // no Dock icon, and the app in front keeps the focus
+// For every element (set on one element, it covers only that one): a hung app must not block a call for ~6 s.
+AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
 do {
     let delay = try seconds("--delay", in: arguments, fallback: 3) ?? 3
     let file: URL
@@ -33,6 +35,9 @@ do {
     case "words":
         file = try runWords(delay: delay, follow: try seconds("--follow", in: arguments, fallback: nil))
     case "ocr":
+        if arguments.contains("--rect"), option("--rect", in: arguments) == nil {
+            throw Failure("--rect needs x,y,width,height.")
+        }
         file = try await runOCR(delay: delay, rect: try option("--rect", in: arguments).map(parseRect))
     default:
         throw Failure(usage)

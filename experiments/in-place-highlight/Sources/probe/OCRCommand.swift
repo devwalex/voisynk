@@ -19,11 +19,13 @@ func runOCR(delay: Double, rect: Bounds?) async throws -> URL {
     guard let app = NSWorkspace.shared.frontmostApplication else { throw Failure("No app is in front.") }
     let date = Date()
     let application = AXUIElementCreateApplication(app.processIdentifier)
-    AXUIElementSetMessagingTimeout(application, 1.0)
     let element = focusedElement(of: application)
     let window = focusedWindowBounds(of: application)
-    guard let area = rect ?? window else {
+    guard let wanted = rect ?? window else {
         throw Failure("\(app.localizedName ?? "The app in front") reports no window: use --rect.")
+    }
+    guard let area = visiblePart(of: wanted, screens: screenBounds()) else {
+        throw Failure("That area isn't on a screen.")
     }
 
     let image: CGImage
@@ -69,7 +71,8 @@ func runOCR(delay: Double, rect: Bounds?) async throws -> URL {
         text += line
     }
     way.words = entries
-    way.checks = checkRects(entries.map(\.rect), screens: screenBounds(), window: window)
+    // Against the window only when it's what was captured.
+    way.checks = checkRects(entries.map(\.rect), screens: screenBounds(), window: rect == nil ? window : nil)
     way.timing = timingFigures(milliseconds: times)
     if !entries.contains(where: { $0.rect != nil }) {
         way.result = "fails"
