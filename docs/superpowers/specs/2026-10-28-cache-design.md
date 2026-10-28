@@ -23,7 +23,7 @@ The cache is only there for speed: a piece read again plays at once instead of b
 | A reading in progress | **Pieces used in the last 10 minutes are never deleted**, by the limit, by low disk or by Clear: the piece playing, the one loaded next, and what was just heard (for seeking back). |
 | A piece deleted while a reading is paused | **Left as it is.** A pause of more than 10 minutes followed by a Clear or low disk loses the paused piece. Pressing play then shows the usual "Could not play audio" error, and starting the reading again works. Making the reader ask the engine for a missing piece again is for later. |
 | Where the rules live | **In the engine**, the only program that writes the cache, so nothing races it. The browser interface gets the limit too, since it uses the same engine. |
-| Scope | **The speech cache only.** The uv download cache (`~/Library/Caches/Voisynk/uv`) stays as it is; its real disk cost is measured and recorded (see Docs). |
+| Scope | **The speech cache only.** The uv download cache (`~/Library/Caches/Voisynk/uv`) stays as it is: it changes only at setup and engine updates. |
 
 ## The engine
 
@@ -123,13 +123,13 @@ On the developer's Mac, with a packaged build:
 
 ## Docs
 
-- A new section in TECHNICAL_DECISION, "24. Speech cache (2026-10-28)": the limit, the 10-minute protection, low disk, and why WAV stays.
-- The uv download cache's real disk cost, measured and recorded there. uv installs packages by cloning them from its cache, so on APFS the cache and the installed environment share blocks, and its 844 MB (as `du` counts it) may free much less when deleted. The only exact measure is the disk's free space (`df`) before and after deleting it. That costs a full download at the next engine update or Repair, so it is done only with the user's go-ahead. Otherwise the doc records the `du` size and says the real cost is unknown. The cache stays untouched either way.
+A new section in TECHNICAL_DECISION, "24. Speech cache (2026-10-28)": the limit, the 10-minute protection, low disk, and why WAV stays.
 
 ## Out of scope
 
 - Compressed audio.
 - A limit the user can change.
 - The reader asking the engine again for a piece deleted during a long pause.
-- Limiting the uv download cache or the installed engines.
+- Limiting the installed engines.
+- The uv download cache: 844 MB as Finder counts it. uv installs packages by cloning them from it, so the cache and the installed engine share space on disk, and its real cost is unknown. Measuring it means deleting it, which costs a full download at the next engine update or Repair.
 - A cache shared between engines, or moving `speech_cache.py` to a shared folder (with the second engine).
