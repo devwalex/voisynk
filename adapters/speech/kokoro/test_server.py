@@ -204,7 +204,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((status, again), (200, first))
         self.assertEqual(len(self.synth.calls), 2)
 
-    def age(self, audio: str, seconds: float = 3600) -> Path:
+    def age(self, audio: str, seconds: float = 2 * speech_cache.PROTECT) -> Path:
         """Make the entry behind an audio URL look last used `seconds` ago (both its files); its .json."""
         path = self.cache_dir / audio.split("/")[-1].replace(".wav", ".json")
         moment = time.time() - seconds
@@ -253,6 +253,20 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((status, json.loads(data)), (200, {"cleared": sizes[old["audio"]], "kept": sizes[new["audio"]]}))
         self.speak({"text": "Hi.", "voice": "af_heart"})
         self.assertEqual(len(self.synth.calls), 3)  # the cleared piece was made again
+
+    def test_clear_keeps_pieces_used_in_the_last_hour(self) -> None:
+        self.start()
+        _, recent = self.speak({"text": "Hi.", "voice": "af_heart"})
+        _, old = self.speak({"text": "Hello.", "voice": "af_heart"})
+        self.age(recent["audio"], 1800)
+        self.age(old["audio"], 2 * speech_cache.PROTECT)
+        status, _, data = self.request("POST", "/api/cache/clear", b"{}")
+        self.assertEqual(status, 200)
+        body = json.loads(data)
+        self.assertGreater(body["cleared"], 0)
+        self.assertGreater(body["kept"], 0)
+        self.assertEqual(self.request("GET", recent["audio"])[0], 200)
+        self.assertEqual(self.request("GET", old["audio"])[0], 404)
 
     def test_clearing_needs_an_empty_json_object(self) -> None:
         self.start()

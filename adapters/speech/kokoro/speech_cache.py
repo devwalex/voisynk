@@ -1,8 +1,8 @@
 """The speech cache's rules: a size limit, a low-disk safeguard and "Clear cache".
 
 An entry is a pair, <key>.json and <key>.wav (server.py writes the .wav first and the .json last). Its last use is
-the later of the two files' modified times. Entries used within `protect` seconds are never deleted: they belong to
-a reading in progress. Everything here reads the folder rather than keeping a count, so two engines sharing it stay correct.
+the later of the two files' modified times. Entries used within `protect` seconds are never deleted: the reader makes a
+whole text's pieces ahead, so they may belong to a reading in progress. Everything here reads the folder rather than keeping a count, so two engines sharing it stay correct.
 """
 
 import logging
@@ -16,7 +16,7 @@ from pathlib import Path
 
 LIMIT = 500_000_000  # bytes, as Finder counts them: about 2.9 hours of speech
 MIN_FREE = 5_000_000_000  # below this much free disk space, the cache keeps only the entries in use
-PROTECT = 600.0  # seconds
+PROTECT = 3600.0  # seconds: the reader makes a whole text's pieces ahead, so a piece can wait this long to be played
 LEFTOVER_AGE = 3600.0  # seconds before a temporary file counts as left by a crash
 ENTRY_FILE = re.compile(r"([0-9a-f]{64})\.(json|wav)")
 

@@ -66,7 +66,7 @@ class SpeechCacheTest(unittest.TestCase):
         self.cache.touch(key(5))
         self.assertEqual(list(self.folder.iterdir()), [])
 
-    def test_keeps_entries_used_in_the_last_ten_minutes_even_over_the_limit(self) -> None:
+    def test_keeps_entries_in_use_even_over_the_limit(self) -> None:
         for n in range(12):
             self.put(n, used=START - 599)
         self.cache.trim()

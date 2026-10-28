@@ -33,10 +33,10 @@ export function cacheSummary(cache: CacheState, cleared: CacheCleared | null = n
       const { stats } = cache;
       const notes: string[] = [];
       if (cleared) {
-        const kept = cleared.kept > 0 ? ` · ${size(cleared.kept)} kept for the reading in progress` : "";
+        const kept = cleared.kept > 0 ? ` · ${size(cleared.kept)} from the last hour kept for readings in progress` : "";
         notes.push((cleared.cleared > 0 ? `Cleared ${size(cleared.cleared)}` : "Nothing to clear") + kept);
       }
-      if (stats.lowDisk) notes.push("Your Mac has less than 5 GB free, so new speech isn't being kept.");
+      if (stats.lowDisk) notes.push("Your Mac has less than 5 GB free, so the speech cache keeps only the last hour's speech.");
       const line = stats.pieces === 0 ? "Speech cache: empty" : `Speech cache: ${size(stats.bytes)} of ${megabytes(stats.limit)}`;
       return { line, notes, problem: null, canClear: stats.pieces > 0 };
     }

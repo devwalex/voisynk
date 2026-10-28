@@ -20,23 +20,23 @@ describe("cacheSummary", () => {
     expect(little.line).toBe("Speech cache: less than 1 MB of 500 MB");
   });
 
-  it("says what a clear deleted, and what it kept for the reading in progress", () => {
+  it("says what a clear deleted, and what it kept for readings in progress", () => {
     const after = { ...stats, bytes: 2_000_000, pieces: 3 };
     expect(cacheSummary({ state: "shown", stats: after }, { cleared: 203_000_000, kept: 2_000_000 }).notes).toEqual([
-      "Cleared 203 MB · 2 MB kept for the reading in progress",
+      "Cleared 203 MB · 2 MB from the last hour kept for readings in progress",
     ]);
     const all = { ...stats, bytes: 0, pieces: 0 };
     expect(cacheSummary({ state: "shown", stats: all }, { cleared: 205_922_812, kept: 0 }).notes).toEqual([
       "Cleared 206 MB",
     ]);
     expect(cacheSummary({ state: "shown", stats: after }, { cleared: 0, kept: 2_000_000 }).notes).toEqual([
-      "Nothing to clear · 2 MB kept for the reading in progress",
+      "Nothing to clear · 2 MB from the last hour kept for readings in progress",
     ]);
   });
 
   it("says when the disk is low", () => {
     expect(cacheSummary({ state: "shown", stats: { ...stats, lowDisk: true } }, null).notes).toEqual([
-      "Your Mac has less than 5 GB free, so new speech isn't being kept.",
+      "Your Mac has less than 5 GB free, so the speech cache keeps only the last hour's speech.",
     ]);
   });
 
@@ -62,7 +62,7 @@ describe("cacheSummary", () => {
   it("says less than 1 MB inside the cleared and kept notes", () => {
     const after = { ...stats, bytes: 120_000, pieces: 1 };
     expect(cacheSummary({ state: "shown", stats: after }, { cleared: 100_000, kept: 120_000 }).notes).toEqual([
-      "Cleared less than 1 MB · less than 1 MB kept for the reading in progress",
+      "Cleared less than 1 MB · less than 1 MB from the last hour kept for readings in progress",
     ]);
   });
 
@@ -70,7 +70,7 @@ describe("cacheSummary", () => {
     const low = { ...stats, lowDisk: true };
     expect(cacheSummary({ state: "shown", stats: low }, { cleared: 203_000_000, kept: 0 }).notes).toEqual([
       "Cleared 203 MB",
-      "Your Mac has less than 5 GB free, so new speech isn't being kept.",
+      "Your Mac has less than 5 GB free, so the speech cache keeps only the last hour's speech.",
     ]);
   });
 

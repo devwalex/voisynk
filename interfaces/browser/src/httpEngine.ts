@@ -38,7 +38,7 @@ export interface CacheStats {
   lowDisk: boolean;
 }
 
-/** What "Clear cache" deleted, and what it kept for a reading in progress, in bytes. */
+/** What "Clear cache" deleted, and what it kept (used in the last hour, for readings in progress), in bytes. */
 export interface CacheCleared {
   cleared: number;
   kept: number;
