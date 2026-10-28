@@ -1,12 +1,13 @@
 // probe: measures, app by app, whether Voisynk can highlight each word on the original text.
 // See docs/superpowers/specs/2026-10-28-in-place-highlight-probe-design.md.
 //   probe words [--delay 3] [--follow 10]      every word's rectangle in the selection, outlined
+//   probe ocr [--delay 3] [--rect x,y,w,h]     Vision's box for each word, in the front window or the rect
 // Each run writes a report to reports/ in the current directory, after asking whether the outlines were right.
 // Exit codes: 0 success; 2 a permission is missing; 1 any other failure.
 import AppKit
 import VoisynkMacCore
 
-let usage = "Usage: probe words [--delay 3] [--follow 10]"
+let usage = "Usage: probe words [--delay 3] [--follow 10] | ocr [--delay 3] [--rect x,y,width,height]"
 
 /// The value after `flag`, if it's there.
 func option(_ flag: String, in arguments: [String]) -> String? {
@@ -31,6 +32,8 @@ do {
     switch arguments.first {
     case "words":
         file = try runWords(delay: delay, follow: try seconds("--follow", in: arguments, fallback: nil))
+    case "ocr":
+        file = try await runOCR(delay: delay, rect: try option("--rect", in: arguments).map(parseRect))
     default:
         throw Failure(usage)
     }
