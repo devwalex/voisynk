@@ -30,7 +30,7 @@ export function createHttpEngine(base = "/api", options: { unreachable?: string 
   };
 }
 
-/** The speech cache's size, in bytes, as the engine reports it. `lowDisk`: the disk is low, so new speech isn't kept. */
+/** The speech cache's size, as the engine reports it: `bytes` and `limit` in bytes, `pieces` the number of pieces of speech kept. `lowDisk`: the disk is low, so new speech isn't kept. */
 export interface CacheStats {
   bytes: number;
   pieces: number;
@@ -47,12 +47,12 @@ export interface CacheCleared {
 /** The engine's speech cache at `base` (as for createHttpEngine): its size, and "Clear cache". */
 export function createHttpCache(base = "/api", options: { unreachable?: string } = {}) {
   const { call, unexpected } = engineCaller(base, options);
-  const counts = (body: unknown, keys: string[]) =>
+  const hasNumbers = (body: unknown, keys: string[]) =>
     keys.every((key) => typeof (body as Record<string, unknown> | null)?.[key] === "number");
   return {
     async stats(): Promise<CacheStats> {
       const body = await call("/cache");
-      if (!counts(body, ["bytes", "pieces", "limit"]) || typeof (body as CacheStats).lowDisk !== "boolean") {
+      if (!hasNumbers(body, ["bytes", "pieces", "limit"]) || typeof (body as Record<string, unknown> | null)?.lowDisk !== "boolean") {
         throw unexpected("/cache");
       }
       return body as CacheStats;
@@ -63,7 +63,7 @@ export function createHttpCache(base = "/api", options: { unreachable?: string }
         headers: { "Content-Type": "application/json" },
         body: "{}",
       });
-      if (!counts(body, ["cleared", "kept"])) throw unexpected("/cache/clear");
+      if (!hasNumbers(body, ["cleared", "kept"])) throw unexpected("/cache/clear");
       return body as CacheCleared;
     },
   };
