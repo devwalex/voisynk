@@ -64,6 +64,8 @@ class SpeechCache:
             os.utime(self.folder / f"{key}.json", (moment, moment))
         except FileNotFoundError:
             pass
+        except OSError as err:  # the cache never fails speech: an entry that can't be marked may just be trimmed sooner
+            log.debug("cache: couldn't mark %s as used: %s", key, err)
 
     def trim(self) -> None:
         """Delete entries, the one used longest ago first, until the cache fits: under the limit, or, when the disk is

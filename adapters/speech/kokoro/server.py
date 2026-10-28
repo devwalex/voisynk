@@ -154,15 +154,15 @@ class SpeechService:
         started = time.perf_counter()
         about = f"{len(text):,} characters · {quote(text)}"
         key = self.key(text, voice)
+        self.cache.touch(key)  # before reading it, so a trim on another thread leaves it alone
         cached = self._cached(key)
         if cached is not None:
-            self.cache.touch(key)
             log.info("from the cache · %s", about)
             return cached
         with self.lock:
+            self.cache.touch(key)
             cached = self._cached(key)  # another request may have made it while we waited
             if cached is not None:
-                self.cache.touch(key)
                 log.info("from the cache, after a wait of %.1fs · %s", time.perf_counter() - started, about)
                 return cached
             tmp_wav = self._temp(f".{key}.", ".wav.tmp")
@@ -307,7 +307,10 @@ class Handler(BaseHTTPRequestHandler):
             if wav is None:
                 self.send_json(404, {"error": f"Not found: {self.path}"})
                 return
-            self.send_audio(wav)
+            try:
+                self.send_audio(wav)
+            except FileNotFoundError:  # deleted since audio_file(); send_audio stats the file before sending anything
+                self.send_json(404, {"error": f"Not found: {self.path}"})
 
     def do_POST(self) -> None:
         if not self.admitted():
@@ -318,6 +321,7 @@ class Handler(BaseHTTPRequestHandler):
             if answer is None:
                 self.send_json(404, {"error": f"Not found: {self.path}"})
                 return
+            what = "speech" if self.path == "/api/speech" else "cache"
             try:
                 # Requiring JSON makes browsers preflight cross-site requests, which this server allows only for
                 # --allow-origin origins, so other web pages can't make it synthesize or clear its cache.
@@ -336,8 +340,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, answer(body))
             except RequestError as err:
                 (log.error if err.status >= 500 else log.warning)(
-                    "%s request failed: %s %s", "speech" if self.path == "/api/speech" else "cache", err.status, err,
-                    exc_info=err.status >= 500,
+                    "%s request failed: %s %s", what, err.status, err, exc_info=err.status >= 500
                 )
                 self.send_json(err.status, {"error": str(err)})
             except TimeoutError:  # the client stalled mid-request: drop it quietly
@@ -345,8 +348,8 @@ class Handler(BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):  # the client left (e.g. a page reload); the result is cached
                 self.close_connection = True
             except Exception as err:  # never leave the client without an answer
-                log.exception("speech request failed")
-                self.send_json(500, {"error": f"Speech engine error: {err}"})
+                log.exception("%s request failed", what)
+                self.send_json(500, {"error": f"Speech {'engine' if what == 'speech' else 'cache'} error: {err}"})
 
     def clear_cache(self, body: object) -> dict:
         if body != {}:
@@ -365,26 +368,27 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def send_audio(self, wav: Path) -> None:
-        """Stream the WAV, or the one byte range asked for: browsers need ranges to seek in audio."""
-        size = wav.stat().st_size
-        status, start, end = byte_range(self.headers.get("Range"), size)
-        self.send_response(status)
-        self.send_header("Accept-Ranges", "bytes")
-        if status == 416:
-            self.send_header("Content-Range", f"bytes */{size}")
-            self.send_header("Content-Length", "0")
+        """Stream the WAV, or the one byte range asked for: browsers need ranges to seek in audio. Raises
+        FileNotFoundError, before sending anything, if the file is gone."""
+        with wav.open("rb") as audio:  # opened first: a delete after this can't cut the reply short
+            size = os.fstat(audio.fileno()).st_size
+            status, start, end = byte_range(self.headers.get("Range"), size)
+            self.send_response(status)
+            self.send_header("Accept-Ranges", "bytes")
+            if status == 416:
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_header("Content-Type", "audio/wav")
+            # Keys are content hashes, so a URL's audio never changes: let the browser keep what it has
+            # (it then needn't ask the engine again to replay or seek).
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+            self.send_header("Content-Length", str(end - start + 1))
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()
-            return
-        self.send_header("Content-Type", "audio/wav")
-        # Keys are content hashes, so a URL's audio never changes: let the browser keep what it has
-        # (it then needn't ask the engine again to replay or seek).
-        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
-        self.send_header("Content-Length", str(end - start + 1))
-        if status == 206:
-            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-        self.end_headers()
-        try:
-            with wav.open("rb") as audio:
+            try:
                 audio.seek(start)
                 remaining = end - start + 1
                 while remaining > 0:
@@ -393,8 +397,8 @@ class Handler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
-        except (BrokenPipeError, ConnectionResetError):  # browsers often abort audio requests mid-way; normal
-            self.close_connection = True
+            except (BrokenPipeError, ConnectionResetError):  # browsers often abort audio requests mid-way; normal
+                self.close_connection = True
 
 
 class EngineServer(ThreadingHTTPServer):
