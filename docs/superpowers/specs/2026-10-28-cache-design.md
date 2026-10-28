@@ -1,6 +1,6 @@
 # Speech cache limit
 
-> Status: Approved design, waiting for the user's review of this document
+> Status: Approved design, implemented (plan: `docs/superpowers/plans/2026-10-28-cache.md`, which lists what changed while building it)
 > Date: 2026-10-28
 > Core sub-project 4c, the cache. Builds on the speech engine (`2026-10-15-speech-engine-design.md`), the app shell (`2026-10-18-desktop-app-design.md`) and packaging (`2026-10-25-packaging-design.md`).
 > Next: **4d. reading quality** (the FINDINGS §7g and §7h listening findings), then **4e. highlighting in place on the original text**.
@@ -38,12 +38,12 @@ A `SpeechCache` is made with:
 
 What it does:
 - **An entry** is a pair, `<key>.json` and `<key>.wav`. Its size is both files together. A `.json` without its `.wav`, or a `.wav` without its `.json`, is a broken entry: it is never served or counted, and a trim deletes it once it is more than 10 minutes old (until then, another engine sharing the folder may be writing its other half).
-- **Last use** is the `.json`'s modified time. `touch(key)` sets it to now.
+- **Last use** is the later of the `.json`'s and the `.wav`'s modified times (another engine re-making an entry swaps in its `.wav` first). `touch(key)` sets the `.json`'s to now. A time more than `protect` in the future counts as old.
 - **`trim()`** scans the folder. It reads the disk rather than keeping a count, so two engines sharing the folder (a dev copy and the installed app) stay correct, and each one's 10-minute protection covers the other's pieces. Then:
   - it deletes broken entries more than 10 minutes old;
   - it deletes temporary files (`.*.tmp`, from `_temp`) more than an hour old, left by a crash;
   - its target is 0 bytes when `free_bytes()` is under `min_free`, else `limit`;
-  - it deletes entries oldest first, skipping those used within `protect`, until the cache is at or under the target, or only protected entries remain.
+  - it deletes entries oldest first, skipping those used within `protect` (and, read again just before each delete, those used since the scan), until the cache is at or under the target, or only protected entries remain.
 - **Deleting an entry** removes the `.json` first, then the `.wav`. Writing puts the `.json` last, so an entry cut off halfway through either one counts as missing and is made again.
 - **`clear()`** deletes every entry not used within `protect`. It returns `{"cleared": bytes, "kept": bytes}`.
 - **`stats()`** returns `{"bytes": ..., "pieces": ..., "limit": 500000000, "lowDisk": true|false}`. Broken entries and temporary files aren't counted.
@@ -53,7 +53,7 @@ What it does:
 
 - `SpeechService` takes a `SpeechCache`. `main()` makes one for the cache folder and calls `trim()` once at start.
 - **Uses:**
-  - `speak()` touches the entry when it answers from the cache;
+  - `speak()` touches the entry before reading it from the cache, so an entry about to be returned is already protected;
   - a new entry is new, so it needs no touch;
   - `audio_file()` touches the entry for every audio request, each byte range included, so a piece being played stays protected.
 - **Trimming:** `speak()` calls `trim()` after writing a new entry, still under the synthesis lock, so one trim runs at a time in each engine. The new entry has just been used, so it is protected.

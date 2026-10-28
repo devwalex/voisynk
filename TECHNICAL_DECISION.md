@@ -946,3 +946,23 @@ Voisynk now installs from a `.dmg` (`npm run package -w apps/desktop`) and runs 
   - Say the update needs the internet, and stay on the old version until it can run.
 
 **Still open:** Developer ID, notarization and auto-update for other people's Macs; Intel, Windows and Linux; the installed engine's slower first piece on the Apple GPU (above); an engine update made offline leaves no speech (above); the cache's size and format (C) and reading quality (D) are next.
+
+---
+
+# 24. Speech cache (2026-10-28)
+
+The speech cache (`~/Library/Caches/voisynk/speech`) no longer grows without end: it stays under 500 MB, shrinks when the disk is low, and Settings shows its size with a "Clear cache" button. Spec: `docs/superpowers/specs/2026-10-28-cache-design.md`.
+
+- **For speed only:** a piece read again plays at once instead of being made again. Losing a piece costs only the time to make it again, so the engine deletes pieces freely. Keeping readings to listen to later would be a separate feature.
+- **500 MB, the piece used longest ago first:** about 2.9 hours of speech. A piece's last use is the later of its two files' modified times (another engine re-making a piece swaps in its `.wav` first); an answer from the cache and every audio request (each byte range) count as a use, and are marked before the piece is read. Just before deleting a piece, the engine reads its times again, so a piece used since the scan stays. The engine trims at start and after each new piece. It reads the folder each time rather than keeping a count, about 1,200 files at the limit, so a dev engine and the installed one can share the folder.
+- **Pieces used in the last 10 minutes are never deleted**, by the limit, by low disk or by Clear. The reader asks for a piece's audio as it plays and loads the next piece early, so deleting either would stop the reading with "Could not play audio". A reading paused for longer and then cleared loses its piece; starting it again works. A time more than 10 minutes in the future (a clock set back, a restored backup) counts as old, so no piece becomes impossible to delete.
+- **Low disk:** under 5 GB free on the cache's disk, the cache keeps only the pieces in use. New pieces are still made and played, then deleted once they're no longer in use. The engine logs when this starts and ends.
+- **Clear cache** is `POST /api/cache/clear`, which must be JSON (`{}`) like `/api/speech`. Browsers then preflight it, which the engine allows only for the app's origin, so a web page can't clear the cache. `GET /api/cache` gives the size, the limit and whether the disk is low.
+- **Settings** asks for the size when it is shown and after a clear. No refresh starts during a clear: the engine's size request doesn't wait for the clear, so it could read the folder before the deletion and make Clear look like it did nothing.
+- **The cache never fails speech:** a piece that can't be marked as used (a read-only disk, a file owned by another user) is logged and still served; a trim logs its errors and carries on; an audio file deleted mid-request answers 404, and the engine opens the file before it answers, so a delete after that can't cut the reply short.
+- **WAV stays** (mono, 16-bit, 24 kHz: 48 KB a second). With a limit, compressing would only add a codec to the engine and a decoding step before every play, for files that are deleted freely anyway.
+- **The rules live in the engine** (`adapters/speech/kokoro/speech_cache.py`), the only program that writes the cache, so nothing races it, and the browser interface gets the limit too. A second engine moves the module to a shared place.
+
+**Closed from §23:** the cache's size and format.
+
+**Still open:** the reader doesn't ask again for a piece deleted during a long pause; `/api/audio` answers requests that carry no `Origin`, so a web page that knows the engine's port could check with `<audio src>` whether a given text and voice were ever spoken (true before the cache too); the uv download cache (844 MB as Finder counts it; uv clones packages from it into the environment, so its real cost is unknown). Reading quality (D) and highlighting in place on the original text (E) are next.
