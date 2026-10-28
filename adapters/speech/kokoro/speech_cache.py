@@ -1,7 +1,7 @@
 """The speech cache's rules: a size limit, a low-disk safeguard and "Clear cache".
 
 An entry is a pair, <key>.json and <key>.wav (server.py writes the .wav first and the .json last). Its last use is
-the .json's modified time. Entries used within `protect` seconds are never deleted: they belong to a reading in
+the later of the two files' modified times. Entries used within `protect` seconds are never deleted: they belong to a reading in
 progress. Everything here reads the folder rather than keeping a count, so two engines sharing it stay correct.
 """
 
@@ -28,6 +28,10 @@ class Entry:
     key: str
     used: float
     size: int
+
+
+def pieces(count: int) -> str:
+    return f"{count} piece" if count == 1 else f"{count} pieces"
 
 
 def megabytes(size: int) -> str:
@@ -65,13 +69,15 @@ class SpeechCache:
         """Delete entries, the one used longest ago first, until the cache fits: under the limit, or, when the disk is
         low, down to the entries in use. Never raises: the cache never fails speech."""
         try:
-            entries = self._sweep()
+            entries, failures = self._sweep()
             target = 0 if self.low_disk() else self.limit
             total = sum(entry.size for entry in entries)
-            deleted, freed, failures = 0, 0, []
+            deleted, freed = 0, 0
             for entry in sorted(entries, key=lambda entry: entry.used):
-                if total <= target or self._in_use(entry):
+                if total <= target or self._in_use(entry.used):
                     break
+                if self._used_since_scan(entry.key):
+                    continue
                 failure = self._delete(entry.key)
                 if failure:
                     failures.append(failure)
@@ -79,19 +85,20 @@ class SpeechCache:
                 total -= entry.size
                 deleted += 1
                 freed += entry.size
-        except OSError as err:
-            log.warning("cache: couldn't trim: %s", err)
+        except Exception as err:
+            log.warning("cache: couldn't trim: %s", err, exc_info=not isinstance(err, OSError))
             return
         if deleted:
-            log.info("cache: deleted %d pieces · %s · %s kept", deleted, megabytes(freed), megabytes(total))
+            log.info("cache: deleted %s · %s · %s kept", pieces(deleted), megabytes(freed), megabytes(total))
         if failures:
-            log.warning("cache: couldn't delete %d pieces: %s", len(failures), failures[0])
+            log.warning("cache: couldn't delete %s: %s", pieces(len(failures)), failures[0])
 
-    def clear(self) -> dict:
+    def clear(self) -> dict[str, int]:
         """Delete every entry not in use; {"cleared": bytes, "kept": bytes}."""
-        cleared, kept, failures = 0, 0, []
-        for entry in self._sweep():
-            if self._in_use(entry):
+        entries, failures = self._sweep()
+        cleared, kept = 0, 0
+        for entry in entries:
+            if self._in_use(entry.used) or self._used_since_scan(entry.key):
                 kept += entry.size
                 continue
             failure = self._delete(entry.key)
@@ -102,10 +109,11 @@ class SpeechCache:
                 cleared += entry.size
         log.info("cache: cleared %s · %s kept", megabytes(cleared), megabytes(kept))
         if failures:
-            log.warning("cache: couldn't delete %d pieces: %s", len(failures), failures[0])
+            log.warning("cache: couldn't delete %s: %s", pieces(len(failures)), failures[0])
         return {"cleared": cleared, "kept": kept}
 
-    def stats(self) -> dict:
+    def stats(self) -> dict[str, int | bool]:
+        """The cache's size: complete entries only. May raise OSError (the server answers 500); also records whether the disk is low."""
         entries, _, _ = self._scan()
         return {
             "bytes": sum(entry.size for entry in entries),
@@ -128,8 +136,19 @@ class SpeechCache:
                 log.info("cache: the disk has room again: caching as normal")
         return low
 
-    def _in_use(self, entry: Entry) -> bool:
-        return entry.used > self.now() - self.protect
+    def _in_use(self, used: float) -> bool:
+        now = self.now()
+        return now - self.protect < used <= now + self.protect  # a time in the future (a clock set back) counts as old
+
+    def _used_since_scan(self, key: str) -> bool:
+        """Whether the entry was used after the scan (a touch, or another engine rebuilding it): checked just before deleting it."""
+        used = 0.0
+        for kind in ("json", "wav"):
+            try:
+                used = max(used, os.stat(self.folder / f"{key}.{kind}").st_mtime)
+            except FileNotFoundError:
+                pass
+        return self._in_use(used)
 
     def _scan(self) -> tuple[list[Entry], list[tuple[Path, float]], list[tuple[Path, float]]]:
         """The complete entries; the lone halves of entries; the temporary files (each with its modified time)."""
@@ -150,23 +169,24 @@ class SpeechCache:
         entries = []
         for key, files in halves.items():
             if len(files) == 2:
-                entries.append(Entry(key, files["json"].st_mtime, files["json"].st_size + files["wav"].st_size))
+                entries.append(Entry(key, max(files["json"].st_mtime, files["wav"].st_mtime), files["json"].st_size + files["wav"].st_size))
             else:
                 for kind, info in files.items():
                     lone.append((self.folder / f"{key}.{kind}", info.st_mtime))
         return entries, lone, temporary
 
-    def _sweep(self) -> list[Entry]:
-        """Delete what a crash or a cut-off delete left, once it is old enough not to be mid-write; the complete entries."""
+    def _sweep(self) -> tuple[list[Entry], list[str]]:
+        """Delete what a crash or a cut-off delete left, once it is old enough not to be mid-write; the complete entries
+        and the failures to delete."""
         entries, lone, temporary = self._scan()
         now = self.now()
-        for path, modified in lone:
-            if modified <= now - self.protect:
-                self._remove(path)
-        for path, modified in temporary:
-            if modified <= now - LEFTOVER_AGE:
-                self._remove(path)
-        return entries
+        failures = []
+        for path, modified, age in [(path, modified, self.protect) for path, modified in lone] + [(path, modified, LEFTOVER_AGE) for path, modified in temporary]:
+            if modified <= now - age:
+                failure = self._remove(path)
+                if failure:
+                    failures.append(failure)
+        return entries, failures
 
     def _delete(self, key: str) -> str | None:
         """Delete an entry, its .json first (so a delete cut off halfway leaves it missing, not half there); the

@@ -114,10 +114,11 @@ class SpeechCacheTest(unittest.TestCase):
             self.put(n, used=START - 10_000 + n)
         with self.assertLogs("voisynk.cache") as logs:
             self.cache.trim()
-        self.assertEqual(logs.output, ["INFO:voisynk.cache:cache: deleted 1 pieces · 0.0 MB · 0.0 MB kept"])
+        self.assertEqual(logs.output, ["INFO:voisynk.cache:cache: deleted 1 piece · 0.0 MB · 0.0 MB kept"])
 
     def test_deletes_a_lone_half_once_it_is_old_enough_not_to_be_mid_write(self) -> None:
         (self.folder / f"{key(1)}.wav").write_bytes(b"x")  # written just now: the .json may be on its way
+        os.utime(self.folder / f"{key(1)}.wav", (START, START))
         (self.folder / f"{key(2)}.json").write_bytes(b"x")
         os.utime(self.folder / f"{key(2)}.json", (START - 601, START - 601))
         self.cache.trim()
@@ -180,7 +181,54 @@ class SpeechCacheTest(unittest.TestCase):
         with mock.patch.object(speech_cache.os, "unlink", refuse_the_first), self.assertLogs("voisynk.cache", "WARNING") as logs:
             self.cache.trim()
         self.assertEqual(self.keys(), {0} | set(range(3, 12)))
-        self.assertEqual(logs.output, [f"WARNING:voisynk.cache:cache: couldn't delete 1 pieces: {key(0)}.json: Operation not permitted"])
+        self.assertEqual(logs.output, [f"WARNING:voisynk.cache:cache: couldn't delete 1 piece: {key(0)}.json: Operation not permitted"])
+
+    def test_a_new_wav_protects_an_entry_another_engine_is_rebuilding(self) -> None:
+        self.put(1, used=START - 700)
+        os.utime(self.folder / f"{key(1)}.wav", (START, START))  # the new .wav is in; the .json is not yet rewritten
+        self.free = LOW
+        self.cache.trim()
+        self.assertEqual(self.keys(), {1})
+
+    def test_a_time_in_the_future_counts_as_old(self) -> None:
+        for n in range(12):
+            self.put(n, used=START + 10 * 600)
+        self.cache.trim()
+        self.assertEqual(len(self.keys()), 10)
+        self.assertEqual(self.cache.clear(), {"cleared": 1000, "kept": 0})
+        self.assertEqual(self.keys(), set())
+
+    def test_does_not_delete_an_entry_touched_after_the_scan(self) -> None:
+        for n in range(11):
+            self.put(n, used=START - 10_000 + n)
+
+        def touch_the_oldest() -> int:  # trim reads the free space after its scan and before deleting: a use in between
+            self.cache.touch(key(0))
+            return PLENTY
+
+        self.cache.free_bytes = touch_the_oldest
+        self.cache.trim()
+        self.assertEqual(self.keys(), {0} | set(range(2, 11)))
+
+    def test_clear_counts_an_entry_it_fails_to_delete_as_kept(self) -> None:
+        self.put(1, size=300, used=START - 700)
+        self.put(2, size=200, used=START - 5000)
+        unlink = os.unlink
+
+        def refuse_the_first(path: Path) -> None:
+            if Path(path).name == f"{key(1)}.json":
+                raise PermissionError(1, "Operation not permitted")
+            unlink(path)
+
+        with mock.patch.object(speech_cache.os, "unlink", refuse_the_first), self.assertLogs("voisynk.cache", "WARNING"):
+            self.assertEqual(self.cache.clear(), {"cleared": 200, "kept": 300})
+        self.assertEqual(self.keys(), {1})
+
+    def test_clear_leaves_a_lone_half_still_being_written(self) -> None:
+        (self.folder / f"{key(1)}.wav").write_bytes(b"x")
+        os.utime(self.folder / f"{key(1)}.wav", (START, START))
+        self.cache.clear()
+        self.assertEqual([path.name for path in self.folder.iterdir()], [f"{key(1)}.wav"])
 
     def test_a_trim_never_raises(self) -> None:
         shutil.rmtree(self.folder)
