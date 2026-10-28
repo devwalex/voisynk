@@ -26,28 +26,52 @@ Reading the reports:
 
 ## Results
 
+Runs of 2026-10-28 and 29, macOS 26.4, 78 reports in `reports/`, kept out of git: they hold the selected text, some of it private. "Answer" is what was said after the outlines: y, partly or n. Time per word is the median; for text markers it includes making the word's range.
+
 | App | Word rectangles | Way | Text match | Follows scrolling | Time per word | Switch needed |
 | --- | --- | --- | --- | --- | --- | --- |
-| Safari | | | | | | |
-| Chrome | | | | | | |
-| TextEdit | | | | | | |
-| Notes | | | | | | |
-| Mail (message) | | | | | | |
-| Mail (compose) | | | | | | |
-| Pages | | | | | | |
-| VS Code (editor) | | | | | | |
-| VS Code (Markdown preview) | | | | | | |
-| Terminal | | | | | | |
-| Preview (PDF) | | | | | | |
-| PDF in a browser | | | | | | |
+| Safari 26.4 | **Yes** (y, y, y) | text markers, by index | exact; 0 ranges on other text | yes: 69 and 16 polls with changes, the longest 87 ms | 0.12–0.14 ms | no |
+| Chrome 156 | **No** (n, n, n). Plain ranges are all 0×0; every word's marker range gives the whole page's rectangle (the one blue box), 297 of 297 ranges on other text | — | exact | the one box moves with the page | 0.02 ms plain, 0.05 ms markers | no: the tree was already on in every run |
+| TextEdit 1.20 | **Yes** (y, y) | plain ranges | exact | yes: 16 polls with changes, the longest 80 ms | 0.04–0.05 ms | no |
+| Notes 4.13 | **Yes** (y, y) | plain ranges | exact | yes: 16, the longest 207 ms | 0.04 ms | no |
+| Mail 16 (message) | **Yes** (y, y, y, y). In one email every range sat one character over after a leading tab (76 of 76 on other text), too little to see; 2 of 153 in another | text markers, by index | exact or whitespace only | yes: 29, the longest 49 ms | 0.12–0.25 ms | no |
+| Mail 16 (compose) | **Yes, partly** (y, partly). The app's text had "1." list numbers the copy didn't, and the match stopped there: 112 of 231 words unmatched | text markers, by index | different at the list | not run | 0.16 ms | no |
+| Pages 14.5 | **Yes** (y) | plain ranges | exact | not run | 0.03 ms | no |
+| VS Code 1.143 (editor) | **No** (n, n, n). The editor gives no text for the selection, with the switch on | — | — | — | — | AXManualAccessibility accepted, didn't help |
+| VS Code (Markdown preview) | **No** (n). The Chromium pattern: plain 0×0, markers all one box | — | whitespace only | — | — | no |
+| Terminal | Not run | | | | | |
+| iTerm2 3.7.3 | **Partly** (y, y, partly ×6, then y). Where words matched, the rectangles were right. The app's text has NUL characters for tab cells and zero-width spaces (U+200B) the copy doesn't, and the match stops at the first | plain ranges | different | yes: 13–26, the longest 117 ms | 0.03–0.07 ms | no |
+| Warp | **No** (n, n). Neither way supported | — | — | — | — | no |
+| Preview 11 (PDF) | **No** (n ×5). The focused element is the document container, which supports neither way | — | — | — | — | no |
+| PDF in Chrome | **No** (n, n). An AXGroup with no text for the selection | — | — | — | — | no |
+
+More apps, run as well:
+
+| App | Word rectangles | Way | Text match | Follows scrolling | Time per word | Switch needed |
+| --- | --- | --- | --- | --- | --- | --- |
+| Console 1.1 | **Yes** (y, y, y) | plain ranges | exact | yes: 37, the longest 102 ms | 0.04 ms | no |
+| DBeaver 26.2 | **Yes** (y, y). A 320-word selection had 71 rectangles off screen (scrolled out of the window) | plain ranges | exact | yes: 10, the longest 291 ms | 0.02–0.03 ms | no |
+| IntelliJ IDEA 2026.1 | **Yes** (y, y). Its text comes from AXSelectedText; AXStringForRange gives none | plain ranges | exact | yes: 46, the longest 174 ms | 0.12 ms | no |
+| LibreOffice 26.2 (Writer) | **Partly** (y, y, partly, partly, n). Across paragraphs the app's text stops at the first paragraph's end. The n: no focused element | plain ranges | exact, or different at a paragraph | yes: 2, the longest 6 ms | 0.06–0.08 ms | no |
+| Messages 26 | **Partly** (y, y, partly, partly). The app's text stops at a line break inside a message | plain ranges | exact, or different at a line break | yes: 24, the longest 27 ms | 0.09–0.14 ms | no |
+| Reminders 7 | **Yes** (y, y) | plain ranges | exact | not run | 0.10–0.12 ms | no |
+| Journal 2 | **Yes** (y) | plain ranges | exact | not run | 0.09 ms | no |
+| Zoom 7.1.9 | **Yes** (y ×5). A 608-word selection had 108 rectangles off screen | text markers, by index | exact | yes: 54–65, the longest 328 ms (608 words) | 0.15 ms | no |
+| Slack 4.52 | **No** (n, n, n). The Chromium pattern; twice the copy had "@channel", the app's text didn't, and nothing matched | — | exact, or different from the first word | — | — | no |
+| Obsidian 1.12 | **No** (n, n). The Chromium pattern | — | different or whitespace only | — | — | AXManualAccessibility |
+| MongoDB Compass 1.53 | **No** (n). The Chromium pattern | — | whitespace only | — | — | AXManualAccessibility |
+| WhatsApp 26.35 | **No** (n, n). AXStringForRange gives no value | — | — | — | — | no |
+| Tips 26.4 | **No** (n). The app reports no focused element | — | — | — | — | — |
+
+A first run in VS Code, LibreOffice, Mail and Zoom also found no focused element; a second run, after clicking into the text, did. The reports don't record which display each run was on.
 
 ### OCR
 
 | Screen | Word boxes | Time per word | Recognition |
 | --- | --- | --- | --- |
-| A browser page | | | |
-| A PDF | | | |
-| VS Code editor | | | |
+| A browser page (Chrome) | **Yes** (y, y): 342 and 387 words, each boxed. Every word in the window is boxed, the tabs and menus too, not only the selection | 0.01 ms | 0.69–1.03 s |
+| A PDF (Preview) | **Yes** (y): 43 words, the window's title and toolbar too | 0.01 ms | 0.34 s |
+| VS Code editor | **Yes** (y): 667 words, the whole window | 0.01 ms | 0.97 s |
 
 ## From building the probe (2026-10-28)
 
@@ -56,4 +80,14 @@ Reading the reports:
 
 ## Recommendation for step 2
 
-Written after the runs.
+**Build in-place highlighting for the two ways that worked, keep the panel for everything else, and settle Chromium with a short probe change before deciding on OCR.**
+
+1. **Plain ranges, for AppKit text views.** TextEdit, Notes, Pages, Console, DBeaver, IntelliJ, Reminders, Journal, and Messages and LibreOffice within a paragraph: exact rectangles at 0.02–0.14 ms a word, with no switch. Read the text from AXStringForRange, or from AXSelectedText when that has the selection's length (IntelliJ).
+2. **Text markers by index, for WebKit.** Safari, Mail and Zoom: exact at 0.12–0.25 ms a word. Ask each word's range back for its text, as the probe does. When it's off (Mail, after a leading tab), shift the offsets until it matches, and drop the word if it doesn't.
+3. **Chromium and Electron are the gap.** Chrome, Slack, Obsidian, Compass and VS Code's previews give 0×0 plain ranges, and `AXTextMarkerForIndex` puts every word on the whole element. Chrome is too common to leave out, so before step 2 the probe should try two more things there: walking the markers (`AXNextTextMarkerForTextMarker`) when the indexed ranges come back on other text, and `AXBoundsForRange` on the AXStaticText elements inside the selection. It's a small change to `textMarkers`, then one more Chrome run.
+4. **OCR as the fallback, if Chromium stays out.** It boxed every word on a browser page, a PDF and the VS Code editor, but it takes 0.3–1 s to recognise a window, and it boxes the whole window. Step 2 would have to find the selected text inside the recognised text to box only those words, and run again after a scroll, since it can't follow. PDFs (Preview, Chrome), the VS Code editor, Warp and WhatsApp have no other way.
+5. **Match the texts more forgivingly.** Ignore NUL, U+200B and U+FFFC, which iTerm2, Chrome and Obsidian put in the app's text, and pick up again after a difference instead of stopping. Then one "@channel" or "1." doesn't leave every later word unmatched. Words still unmatched go without an outline, and the panel shows them.
+6. **Follow only the spoken word.** Asking every word again each 100 ms took up to 330 ms for 600 words (Zoom, DBeaver). Asking one word takes 0.02–0.25 ms, so step 2 asks for the current word's rectangle when it changes and on scroll, and hides an outline that falls outside the window.
+7. **Retry the focused element.** Five apps had no focused element on a first run. Ask again after a short wait before falling back to the panel.
+
+Terminal wasn't run, and Chrome never needed a switch (its tree was already on), so those two remain untested.
