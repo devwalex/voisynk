@@ -11,6 +11,8 @@ them only from an origin given with --allow-origin):
     GET  /api/voices              -> ["af_heart", ...]
     POST /api/speech {text, voice} -> {text, voice, sampleRate, audio, words}  (text spoken exactly as sent)
     GET  /api/audio/<key>.wav     -> the cached WAV (supports a single byte Range, so browsers can seek)
+    GET  /api/cache               -> {bytes, pieces, limit, lowDisk}
+    POST /api/cache/clear {}      -> {cleared, kept}  (bytes; pieces in use by a reading are kept)
 Errors are JSON: {"error": "..."}.
 """
 
@@ -30,6 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import kokoro_engine
+from speech_cache import SpeechCache
 
 HERE = Path(__file__).resolve().parent
 MAX_TEXT = 100_000
@@ -116,14 +119,15 @@ class RequestError(Exception):
 class SpeechService:
     """Validation, the disk cache and synthesis, with no HTTP in it (so tests can fake synthesis)."""
 
-    def __init__(self, cache_dir: Path, voices: list[str], synthesize: Synthesize, engine_version: str):
-        self.cache_dir = cache_dir
+    def __init__(self, cache: SpeechCache, voices: list[str], synthesize: Synthesize, engine_version: str):
+        self.cache = cache
+        self.cache_dir = cache.folder
         self.voices = voices
         self.synthesize = synthesize
         self.engine_version = engine_version
-        # One synthesis at a time: there is one model, and parallel runs would double memory.
+        # One synthesis at a time: there is one model, and parallel runs would double memory. Trimming and clearing
+        # the cache take it too, so they never run alongside each other.
         self.lock = threading.Lock()
-        cache_dir.mkdir(parents=True, exist_ok=True)
 
     def key(self, text: str, voice: str) -> str:
         return hashlib.sha256(f"{self.engine_version}\0{voice}\0{text}".encode()).hexdigest()
@@ -152,11 +156,13 @@ class SpeechService:
         key = self.key(text, voice)
         cached = self._cached(key)
         if cached is not None:
+            self.cache.touch(key)
             log.info("from the cache · %s", about)
             return cached
         with self.lock:
             cached = self._cached(key)  # another request may have made it while we waited
             if cached is not None:
+                self.cache.touch(key)
                 log.info("from the cache, after a wait of %.1fs · %s", time.perf_counter() - started, about)
                 return cached
             tmp_wav = self._temp(f".{key}.", ".wav.tmp")
@@ -176,7 +182,13 @@ class SpeechService:
             # The JSON goes last: an entry counts as cached only once both files exist.
             self._write_atomically(self.cache_dir / f"{key}.json", json.dumps(result).encode())
             log.info("made %s characters in %.1fs · %s", f"{len(text):,}", time.perf_counter() - started, quote(text))
+            self.cache.trim()
             return result
+
+    def clear_cache(self) -> dict:
+        """Settings' "Clear cache": {"cleared": bytes, "kept": bytes}."""
+        with self.lock:
+            return self.cache.clear()
 
     def warm_up(self, warm: Callable[[], None]) -> None:
         """Run `warm` (e.g. load the model) under the synthesis lock, so requests wait for it instead of racing it."""
@@ -219,7 +231,10 @@ class SpeechService:
         if not match:
             return None
         wav = self.cache_dir / f"{match.group(1)}.wav"
-        return wav if wav.is_file() else None
+        if not wav.is_file():
+            return None
+        self.cache.touch(match.group(1))  # a piece being played stays in use
+        return wav
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -281,6 +296,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/voices":
                 self.send_json(200, self.server.service.voices)
                 return
+            if self.path == "/api/cache":
+                try:
+                    self.send_json(200, self.server.service.cache.stats())
+                except OSError as err:
+                    log.error("cache: couldn't read it: %s", err)
+                    self.send_json(500, {"error": f"Couldn't read the speech cache: {err}"})
+                return
             wav = self.server.service.audio_file(self.path)
             if wav is None:
                 self.send_json(404, {"error": f"Not found: {self.path}"})
@@ -291,12 +313,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.admitted():
             return
         with self.server.busy():
-            if self.path != "/api/speech":
+            answers = {"/api/speech": self.server.service.speak, "/api/cache/clear": self.clear_cache}
+            answer = answers.get(self.path)
+            if answer is None:
                 self.send_json(404, {"error": f"Not found: {self.path}"})
                 return
             try:
                 # Requiring JSON makes browsers preflight cross-site requests, which this server allows only for
-                # --allow-origin origins, so other web pages can't make it synthesize.
+                # --allow-origin origins, so other web pages can't make it synthesize or clear its cache.
                 content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 if content_type != "application/json":
                     raise RequestError(415, "Send the body as application/json.")
@@ -309,10 +333,11 @@ class Handler(BaseHTTPRequestHandler):
                     body = json.loads(self.rfile.read(int(length)) or b"null")
                 except (json.JSONDecodeError, UnicodeDecodeError) as err:
                     raise RequestError(400, "Body is not valid JSON.") from err
-                self.send_json(200, self.server.service.speak(body))
+                self.send_json(200, answer(body))
             except RequestError as err:
                 (log.error if err.status >= 500 else log.warning)(
-                    "speech request failed: %s %s", err.status, err, exc_info=err.status >= 500
+                    "%s request failed: %s %s", "speech" if self.path == "/api/speech" else "cache", err.status, err,
+                    exc_info=err.status >= 500,
                 )
                 self.send_json(err.status, {"error": str(err)})
             except TimeoutError:  # the client stalled mid-request: drop it quietly
@@ -322,6 +347,14 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as err:  # never leave the client without an answer
                 log.exception("speech request failed")
                 self.send_json(500, {"error": f"Speech engine error: {err}"})
+
+    def clear_cache(self, body: object) -> dict:
+        if body != {}:
+            raise RequestError(400, "Send {} to clear the cache.")
+        try:
+            return self.server.service.clear_cache()
+        except OSError as err:
+            raise RequestError(500, f"Couldn't clear the speech cache: {err}") from err
 
     def send_json(self, status: int, body: object) -> None:
         data = json.dumps(body).encode()
@@ -534,7 +567,9 @@ def main() -> None:
             kokoro_engine.use_local_files(args.models_dir, voices)
         except ValueError as err:
             parser.error(str(err))
-    service = SpeechService(cache_dir, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
+    cache = SpeechCache(cache_dir)
+    cache.trim()
+    service = SpeechService(cache, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle, allowed_origins=frozenset(args.allow_origin))
     port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
