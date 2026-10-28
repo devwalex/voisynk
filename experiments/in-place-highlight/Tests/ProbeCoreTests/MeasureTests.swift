@@ -52,7 +52,29 @@ final class RectChecksTests: XCTestCase {
         let rects = heights.enumerated().map { rect(110 + Double($0.offset) * 45, 110, height: $0.element) }
         let checks = checkRects(rects, screens: [screen], window: window)
         XCTAssertEqual(checks.implausibleHeight, 2)  // 8 is under 0.5 × 20, 70 is over 3 × 20
-        XCTAssertEqual(checks.wrapped, 2)  // 34 and 70 are over 1.5 × 20
+        XCTAssertEqual(checks.wrapped, 1)  // 34 is over 1.5 × 20; 70, over 3 ×, counts as implausible only
+    }
+
+    func testATwoWordSelectionWithOneWrappedWord() {
+        // An even count's median is the lower middle, so the taller word is the one flagged.
+        let checks = checkRects([rect(110, 110), rect(160, 110, height: 44)], screens: [screen], window: window)
+        XCTAssertEqual(checks.wrapped, 1)
+        XCTAssertEqual(checks.implausibleHeight, 0)
+    }
+
+    func testAZeroRectangleCountsOnlyAsZero() {
+        var expected = RectChecks(words: 2)
+        expected.zero = 1
+        XCTAssertEqual(checkRects([rect(2000, 2000, width: 0), rect(110, 110)], screens: [screen], window: window),
+                       expected)
+    }
+
+    func testAWordOnAScreenAboveTheMainIsOnAScreen() {
+        // The screens as the probe gets them: AppKit frames turned into Accessibility's space.
+        let screens = [CGRect(x: 0, y: 0, width: 1920, height: 1080), CGRect(x: 0, y: 1080, width: 1512, height: 982)]
+            .map { accessibilityBounds(of: $0, mainScreenHeight: 1080) }
+        XCTAssertEqual(checkRects([rect(10, -882)], screens: screens, window: nil).offScreen, 0)
+        XCTAssertEqual(checkRects([rect(10, -1200)], screens: screens, window: nil).offScreen, 1)
     }
 }
 

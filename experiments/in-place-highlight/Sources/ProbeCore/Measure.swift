@@ -16,7 +16,7 @@ public struct RectChecks: Codable, Equatable {
     public var shared = 0
     /// Under 0.5 × or over 3 × the median height.
     public var implausibleHeight = 0
-    /// Over 1.5 × the median height: probably a word wrapped onto two lines.
+    /// Over 1.5 × and up to 3 × the median height: probably a word wrapped onto two lines.
     public var wrapped = 0
 
     public init(words: Int) {
@@ -29,7 +29,8 @@ public func checkRects(_ rects: [Bounds?], screens: [Bounds], window: Bounds?) -
     var checks = RectChecks(words: rects.count)
     let present = rects.compactMap { $0 }.filter { $0.width > 0 && $0.height > 0 }
     let heights = present.map(\.height).sorted()
-    let median = heights.isEmpty ? 0 : heights[heights.count / 2]
+    // The lower middle: wrapped words and element-sized rectangles only ever make heights larger.
+    let median = heights.isEmpty ? 0 : heights[(heights.count - 1) / 2]
     for rect in rects {
         guard let rect else {
             checks.missing += 1
@@ -44,7 +45,7 @@ public func checkRects(_ rects: [Bounds?], screens: [Bounds], window: Bounds?) -
         if let window, !cgRect(window).insetBy(dx: -1, dy: -1).contains(cgRect(rect)) { checks.outsideWindow += 1 }
         if present.filter({ $0 == rect }).count > 1 { checks.shared += 1 }
         if rect.height < 0.5 * median || rect.height > 3 * median { checks.implausibleHeight += 1 }
-        if rect.height > 1.5 * median { checks.wrapped += 1 }
+        if rect.height > 1.5 * median, rect.height <= 3 * median { checks.wrapped += 1 }
     }
     return checks
 }
