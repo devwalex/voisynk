@@ -18,6 +18,12 @@ swift build
 
 Outlines: **green** plain ranges, **blue** text markers, **orange** OCR. After the outlines go, answer "Were the outlines on the words?" with y, n or partly, and add a note if anything looked off (outlines trailing the scroll, a switch's side effects).
 
+Reading the reports:
+- **`rangeTextMismatches` above 0** means some ranges sit on other characters, however believable their rectangles. Trust those outlines only as far as the answer says.
+- **`shared` above 0** means the app gave the same rectangle for several words (the line's or the element's), which also skews the height checks.
+- **Text-marker timings** include two `AXTextMarkerForIndex` calls a word when `wordRanges` is "AXTextMarkerForIndex"; when it's "walked", the walk is in `setupMs` instead. Plain-range timings are the bounds call alone.
+- **Chromium may keep its tree** once a switch built it, so a later run can say no switch was needed. Quit and reopen Chrome or VS Code before each `words` run there.
+
 ## Results
 
 | App | Word rectangles | Way | Text match | Follows scrolling | Time per word | Switch needed |

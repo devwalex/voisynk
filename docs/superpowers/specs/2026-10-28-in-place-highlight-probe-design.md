@@ -47,7 +47,7 @@ experiments/in-place-highlight/
   5. Asks in the terminal: "Were the outlines on the words? y / n / partly", then for an optional note.
   6. Writes the report, with the answer, to `reports/` in the current directory.
 - **`probe words --follow 10`:** the same, but it asks again for every word's rectangle every 100 ms for 10 s and redraws the outlines, while the user scrolls, resizes or moves the window. The report records whether the rectangles changed and how often; whether the outlines lagged behind is the user's note, since only the eye can see the text move.
-- **`probe ocr [--delay 3] [--rect x,y,w,h]`:** after the delay, captures the front app's focused window (or that part of the screen), takes Vision's box for each word (`VNRecognizedText.boundingBox(for:)` over each word's range), outlines them for 5 s, asks the same question and writes the report. The window is the default because nobody knows a word's screen coordinates by heart.
+- **`probe ocr [--delay 3] [--rect x,y,w,h]`:** after the delay, captures the front app's focused window (or that part of the screen), clipped to the screen that holds its middle, takes Vision's box for each word (`VNRecognizedText.boundingBox(for:)` over each word's range), outlines them for 5 s, asks the same question and writes the report. The window is the default because nobody knows a word's screen coordinates by heart.
 
 The probe runs from a terminal, so that terminal app (Terminal, or VS Code for its built-in terminal) needs Accessibility and Screen Recording. The Voisynk app's permissions don't change.
 
@@ -61,7 +61,7 @@ The probe tries each way in turn and records each one's result (works / fails wi
 - **Text markers:** `AXSelectedTextMarkerRange`, `AXStringForTextMarkerRange` and `AXBoundsForTextMarkerRange`. Expected in WebKit and Chromium: Safari, Chrome, Mail's message view, maybe a PDF in a browser.
   - A word's marker range is made with `AXTextMarkerForIndex` where the app supports it.
   - Otherwise the probe walks from the selection's start with `AXNextTextMarkerForTextMarker`, one character at a time. The walk's time is the report's `setupMs`.
-- **Chrome and Electron:** each run goes first without any switch. When that finds no text, the probe sets `AXEnhancedUserInterface` (Chrome) or `AXManualAccessibility` (Electron, VS Code) to true on the application element and tries again. The report records whether the switch was needed. The user notes any side effect, such as stuttering window animations, which `AXEnhancedUserInterface` is known to cause. The probe sets the attribute back to false when it ends.
+- **Chrome and Electron:** each run goes first without any switch. When that finds no text, the probe sets `AXManualAccessibility` (Electron, VS Code), then `AXEnhancedUserInterface` (Chrome), to true on the application element, asking again every 0.25 s for up to 3 s while the app builds its tree. The report records the switches tried and the one that helped; when none helps, its results are from the run before any switch. The user notes any side effect, such as stuttering window animations, which `AXEnhancedUserInterface` is known to cause. The probe sets the attribute back to its old value as soon as the outlines are gone (before the question), on Ctrl-C while they show, and on any error.
 
 ### 2. Whether the copied text matches the app's text
 
@@ -98,13 +98,14 @@ For each way that works: the median, 95th percentile and total time to get every
 `reports/<app>-<kind>-<yyyy-mm-dd-hhmmss>.json` (`kind` is `words`, `follow` or `ocr`), one per run, pretty-printed:
 
 - the app's name, bundle ID and version, and the focused element's role and subrole
-- the switch used (none, `AXEnhancedUserInterface` or `AXManualAccessibility`)
-- each way tried and its result
+- the switch used (none, `AXEnhancedUserInterface` or `AXManualAccessibility`) and the switches tried
+- each way tried, its result, and the attribute that gave the app's text
 - the text match (exact / whitespace only / different, with the first difference) and the count of unmatched words
+- the count of words whose range, asked back for its text, isn't that word (`rangeTextMismatches`): a range on other characters still gets a believable rectangle
 - the automatic checks: the count of words failing each check
 - the timing figures for each way that works, and its `setupMs`: the marker walk, or Vision's recognition
 - every word: its text, its range in the copied text, its range in the app's text, and its rectangle for each way
-- in follow mode: the number of polls, the number in which any rectangle changed, and the longest time one poll took (all words)
+- in follow mode: the number of polls and, for each way, the number in which any of its rectangles changed and the longest it took in one poll (all words)
 - the user's answer (y / n / partly) and an optional note typed after it
 
 ## FINDINGS.md
