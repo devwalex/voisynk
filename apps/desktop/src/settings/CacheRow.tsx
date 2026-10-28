@@ -15,10 +15,10 @@ export function CacheRow({ engine }: { engine: EngineStatus }) {
   const [clearing, setClearing] = useState(false);
   // The engine answers on threads, so answers can arrive out of order: only the newest request may write.
   const seq = useRef(0);
-  const currentCache = useRef(cache);
-  currentCache.current = cache;
+  const clearingNow = useRef(false); // a clear is under way: refreshes wait for its answer, which is the newest
 
   useEffect(() => {
+    clearingNow.current = false;
     setCleared(null);
     setClearing(false);
     if (!cache) {
@@ -28,9 +28,10 @@ export function CacheRow({ engine }: { engine: EngineStatus }) {
     let live = true;
     // The window is hidden, not closed, so it refreshes on focus (when it is shown again) as well as now.
     const refresh = () => {
+      if (clearingNow.current) return; // the clear asks for the size itself, after deleting
       const n = ++seq.current;
-      return cache.stats().then(
-        (stats) => live && n === seq.current && setState({ state: "shown", stats, cleared: null }),
+      void cache.stats().then(
+        (stats) => live && n === seq.current && setState({ state: "shown", stats }),
         (err) => live && n === seq.current && setState({ state: "failed", error: message(err) }),
       );
     };
@@ -44,23 +45,28 @@ export function CacheRow({ engine }: { engine: EngineStatus }) {
     };
   }, [cache]);
 
-  const summary = cacheSummary(state.state === "shown" ? { ...state, cleared } : state);
+  const summary = cacheSummary(state, cleared);
 
   async function clear() {
-    if (!cache || clearing || !summary.canClear) return;
-    const n = ++seq.current;
+    if (!cache || clearingNow.current || !summary.canClear) return;
+    const n = ++seq.current; // also drops a refresh already in flight
+    clearingNow.current = true;
     setClearing(true);
+    setCleared(null); // a failed clear mustn't leave the previous clear's note looking like its result
     try {
       const result = await cache.clear();
       const stats = await cache.stats();
       if (n !== seq.current) return;
       setCleared(result);
-      setState({ state: "shown", stats, cleared: null });
+      setState({ state: "shown", stats });
     } catch (err) {
       if (n === seq.current) setState({ state: "failed", error: message(err) });
     } finally {
-      // A newer refresh mustn't leave the button stuck; only an engine change (which already reset it) skips this.
-      if (currentCache.current === cache) setClearing(false);
+      // Only an engine change moves seq during a clear, and the effect has already reset both then.
+      if (n === seq.current) {
+        clearingNow.current = false;
+        setClearing(false);
+      }
     }
   }
 
