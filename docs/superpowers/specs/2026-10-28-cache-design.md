@@ -37,10 +37,10 @@ A `SpeechCache` is made with:
 - `now` and `free_bytes`, functions for the time and the free space on the folder's disk. They default to `time.time` and `shutil.disk_usage(folder).free`; tests pass fakes.
 
 What it does:
-- **An entry** is a pair, `<key>.json` and `<key>.wav`. Its size is both files together. A `.json` without its `.wav`, or a `.wav` without its `.json`, is a broken entry: it is never served and is deleted at the next trim.
+- **An entry** is a pair, `<key>.json` and `<key>.wav`. Its size is both files together. A `.json` without its `.wav`, or a `.wav` without its `.json`, is a broken entry: it is never served or counted, and a trim deletes it once it is more than 10 minutes old (until then, another engine sharing the folder may be writing its other half).
 - **Last use** is the `.json`'s modified time. `touch(key)` sets it to now.
 - **`trim()`** scans the folder. It reads the disk rather than keeping a count, so two engines sharing the folder (a dev copy and the installed app) stay correct, and each one's 10-minute protection covers the other's pieces. Then:
-  - it deletes broken entries;
+  - it deletes broken entries more than 10 minutes old;
   - it deletes temporary files (`.*.tmp`, from `_temp`) more than an hour old, left by a crash;
   - its target is 0 bytes when `free_bytes()` is under `min_free`, else `limit`;
   - it deletes entries oldest first, skipping those used within `protect`, until the cache is at or under the target, or only protected entries remain.
@@ -119,7 +119,7 @@ On the developer's Mac, with a packaged build:
 1. Settings shows about 206 MB of 500 MB.
 2. Clear the cache during a reading. The reading carries on, and Settings shows what was cleared and what was kept.
 3. Read again: the size grows, and the engine log shows "made" rather than "from the cache" for pieces that were cleared.
-4. A dev run with the limit lowered to 20 MB, as an uncommitted local change (the limit has no option), reads until it trims: the oldest pieces go, and the log says so.
+4. The engine, run with the limit lowered to 200 KB as an uncommitted change (the limit has no option), trims as pieces are made: the oldest pieces go, and the log says so.
 
 ## Docs
 
