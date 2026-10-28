@@ -4,6 +4,10 @@ import PackageDescription
 let package = Package(
     name: "voisynk-mac",
     platforms: [.macOS("15.2")],
+    products: [
+        // For the in-place highlighting probe (experiments/in-place-highlight), which reuses the pure logic.
+        .library(name: "VoisynkMacCore", targets: ["VoisynkMacCore"]),
+    ],
     targets: [
         // The pure logic, tested without the screen or permissions.
         .target(name: "VoisynkMacCore"),
