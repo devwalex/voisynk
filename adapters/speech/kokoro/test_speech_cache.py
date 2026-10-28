@@ -1,4 +1,5 @@
-"""Tests for speech_cache.py, with a temporary folder, a fake clock and a fake free space. Run: uv run python -m unittest -v"""
+"""Tests for speech_cache.py, with a temporary folder, a fake clock and a fake free space.
+Run: uv run python -m unittest -v"""
 
 import logging
 import os
@@ -28,7 +29,9 @@ class SpeechCacheTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
         self.clock = START
         self.free = PLENTY
-        self.cache = SpeechCache(self.folder, limit=1000, protect=600, now=lambda: self.clock, free_bytes=lambda: self.free)
+        self.cache = SpeechCache(
+            self.folder, limit=1000, protect=600, now=lambda: self.clock, free_bytes=lambda: self.free
+        )
 
     def put(self, n: int, size: int = 100, used: float | None = None) -> None:
         """An entry of `size` bytes in all (a 10-byte .json and the rest .wav), last used at `used` (default: now)."""
@@ -39,7 +42,11 @@ class SpeechCacheTest(unittest.TestCase):
             os.utime(path, (moment, moment))
 
     def keys(self) -> set[int]:
-        return {int(path.stem, 16) for path in self.folder.glob("*.json") if (self.folder / f"{path.stem}.wav").exists()}
+        return {
+            int(path.stem, 16)
+            for path in self.folder.glob("*.json")
+            if (self.folder / f"{path.stem}.wav").exists()
+        }
 
     def test_deletes_the_entries_used_longest_ago_until_under_the_limit(self) -> None:
         for n in range(12):  # 1,200 bytes, over the 1,000-byte limit
@@ -178,10 +185,14 @@ class SpeechCacheTest(unittest.TestCase):
                 raise PermissionError(1, "Operation not permitted")
             unlink(path)
 
-        with mock.patch.object(speech_cache.os, "unlink", refuse_the_first), self.assertLogs("voisynk.cache", "WARNING") as logs:
+        refused = mock.patch.object(speech_cache.os, "unlink", refuse_the_first)
+        with refused, self.assertLogs("voisynk.cache", "WARNING") as logs:
             self.cache.trim()
         self.assertEqual(self.keys(), {0} | set(range(3, 12)))
-        self.assertEqual(logs.output, [f"WARNING:voisynk.cache:cache: couldn't delete 1 piece: {key(0)}.json: Operation not permitted"])
+        self.assertEqual(
+            logs.output,
+            [f"WARNING:voisynk.cache:cache: couldn't delete 1 piece: {key(0)}.json: Operation not permitted"],
+        )
 
     def test_a_new_wav_protects_an_entry_another_engine_is_rebuilding(self) -> None:
         self.put(1, used=START - 700)
@@ -193,20 +204,33 @@ class SpeechCacheTest(unittest.TestCase):
     def test_a_time_in_the_future_counts_as_old(self) -> None:
         for n in range(12):
             self.put(n, used=START + 10 * 600)
+        self.put(99, used=START)  # in use: a trim must skip it, not stop at it
         self.cache.trim()
         self.assertEqual(len(self.keys()), 10)
-        self.assertEqual(self.cache.clear(), {"cleared": 1000, "kept": 0})
-        self.assertEqual(self.keys(), set())
+        self.assertIn(99, self.keys())
+        self.assertEqual(self.cache.clear(), {"cleared": 900, "kept": 100})
+        self.assertEqual(self.keys(), {99})
+
+    def test_deletes_leftovers_dated_in_the_future(self) -> None:
+        lone, temporary = self.folder / f"{key(1)}.wav", self.folder / f".{key(2)}.json.abc.tmp"
+        for path, ahead in ((lone, 601), (temporary, 3601)):
+            path.write_bytes(b"x")
+            os.utime(path, (START + ahead, START + ahead))
+        self.cache.trim()
+        self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_does_not_delete_an_entry_touched_after_the_scan(self) -> None:
         for n in range(11):
             self.put(n, used=START - 10_000 + n)
 
-        def touch_the_oldest() -> int:  # trim reads the free space after its scan and before deleting: a use in between
-            self.cache.touch(key(0))
-            return PLENTY
+        scan = self.cache._scan
 
-        self.cache.free_bytes = touch_the_oldest
+        def scan_then_touch_the_oldest():  # a use right after the scan, before anything is deleted
+            result = scan()
+            self.cache.touch(key(0))
+            return result
+
+        self.cache._scan = scan_then_touch_the_oldest
         self.cache.trim()
         self.assertEqual(self.keys(), {0} | set(range(2, 11)))
 
@@ -220,7 +244,8 @@ class SpeechCacheTest(unittest.TestCase):
                 raise PermissionError(1, "Operation not permitted")
             unlink(path)
 
-        with mock.patch.object(speech_cache.os, "unlink", refuse_the_first), self.assertLogs("voisynk.cache", "WARNING"):
+        refused = mock.patch.object(speech_cache.os, "unlink", refuse_the_first)
+        with refused, self.assertLogs("voisynk.cache", "WARNING"):
             self.assertEqual(self.cache.clear(), {"cleared": 200, "kept": 300})
         self.assertEqual(self.keys(), {1})
 

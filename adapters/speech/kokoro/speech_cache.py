@@ -1,8 +1,8 @@
 """The speech cache's rules: a size limit, a low-disk safeguard and "Clear cache".
 
 An entry is a pair, <key>.json and <key>.wav (server.py writes the .wav first and the .json last). Its last use is
-the later of the two files' modified times. Entries used within `protect` seconds are never deleted: they belong to a reading in
-progress. Everything here reads the folder rather than keeping a count, so two engines sharing it stay correct.
+the later of the two files' modified times. Entries used within `protect` seconds are never deleted: they belong to
+a reading in progress. Everything here reads the folder rather than keeping a count, so two engines sharing it stay correct.
 """
 
 import logging
@@ -74,9 +74,9 @@ class SpeechCache:
             total = sum(entry.size for entry in entries)
             deleted, freed = 0, 0
             for entry in sorted(entries, key=lambda entry: entry.used):
-                if total <= target or self._in_use(entry.used):
+                if total <= target:
                     break
-                if self._used_since_scan(entry.key):
+                if self._in_use(entry.used) or self._used_since_scan(entry.key):
                     continue
                 failure = self._delete(entry.key)
                 if failure:
@@ -113,7 +113,8 @@ class SpeechCache:
         return {"cleared": cleared, "kept": kept}
 
     def stats(self) -> dict[str, int | bool]:
-        """The cache's size: complete entries only. May raise OSError (the server answers 500); also records whether the disk is low."""
+        """The cache's size: complete entries only. May raise OSError (the server answers 500); also records whether
+        the disk is low."""
         entries, _, _ = self._scan()
         return {
             "bytes": sum(entry.size for entry in entries),
@@ -131,7 +132,10 @@ class SpeechCache:
         if low != self.low:
             self.low = low
             if low:
-                log.info("cache: less than %g GB free on the disk: keeping only the pieces in use", self.min_free / 1_000_000_000)
+                log.info(
+                    "cache: less than %g GB free on the disk: keeping only the pieces in use",
+                    self.min_free / 1_000_000_000,
+                )
             else:
                 log.info("cache: the disk has room again: caching as normal")
         return low
@@ -141,7 +145,8 @@ class SpeechCache:
         return now - self.protect < used <= now + self.protect  # a time in the future (a clock set back) counts as old
 
     def _used_since_scan(self, key: str) -> bool:
-        """Whether the entry was used after the scan (a touch, or another engine rebuilding it): checked just before deleting it."""
+        """Whether the entry was used after the scan (a touch, or another engine rebuilding it): checked just before
+        deleting it."""
         used = 0.0
         for kind in ("json", "wav"):
             try:
@@ -169,7 +174,8 @@ class SpeechCache:
         entries = []
         for key, files in halves.items():
             if len(files) == 2:
-                entries.append(Entry(key, max(files["json"].st_mtime, files["wav"].st_mtime), files["json"].st_size + files["wav"].st_size))
+                used = max(files["json"].st_mtime, files["wav"].st_mtime)
+                entries.append(Entry(key, used, files["json"].st_size + files["wav"].st_size))
             else:
                 for kind, info in files.items():
                     lone.append((self.folder / f"{key}.{kind}", info.st_mtime))
@@ -181,8 +187,13 @@ class SpeechCache:
         entries, lone, temporary = self._scan()
         now = self.now()
         failures = []
-        for path, modified, age in [(path, modified, self.protect) for path, modified in lone] + [(path, modified, LEFTOVER_AGE) for path, modified in temporary]:
-            if modified <= now - age:
+        for path, modified in lone:
+            if modified <= now - self.protect or modified > now + self.protect:
+                failure = self._remove(path)
+                if failure:
+                    failures.append(failure)
+        for path, modified in temporary:
+            if modified <= now - LEFTOVER_AGE or modified > now + LEFTOVER_AGE:
                 failure = self._remove(path)
                 if failure:
                     failures.append(failure)
