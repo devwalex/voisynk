@@ -58,6 +58,13 @@ body.panel { background: transparent; }
 .panel-header { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--text-soft); margin-bottom: 6px; cursor: grab; }
 .panel-header button { border: none; background: none; padding: 0 2px; font-size: 14px; }
 .panel-notice { font-size: 14px; }
+/* The panel as a bar: while the spoken word is highlighted in the app */
+.panel-box.bar { padding: 6px 10px; }
+.panel-bar { display: flex; align-items: center; gap: 6px; cursor: grab; }
+.panel-bar > button { border: none; background: none; padding: 0 2px; font-size: 14px; }
+.reading.compact { flex: 1; }
+.reading.compact .reading-controls { margin-top: 0; flex-wrap: nowrap; }
+.reading [hidden] { display: none; }
 
 /* The reader window */
 .reader-page { padding: 16px 20px; }

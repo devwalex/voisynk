@@ -46,7 +46,9 @@ describe("highlightNote", () => {
     expect(highlightNote(at, { state: "notPlaced", reason: "every rectangle is 0×0" })).toBe(
       "── 11:05:02 · Highlight in the app: not placed (every rectangle is 0×0) ──",
     );
-    expect(highlightNote(at, { state: "lost", reason: "the app quit" })).toBe("── 11:05:02 · Highlight in the app: lost (the app quit) ──");
+    expect(highlightNote(at, { state: "lost", reason: "the app quit" })).toBe(
+      "── 11:05:02 · Highlight in the app: lost (the app quit) ──",
+    );
   });
 
   it("leaves on and off screen out of the log", () => {
