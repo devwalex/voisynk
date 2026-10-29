@@ -43,7 +43,7 @@ Runs of 2026-10-28 and 29, macOS 26.4, 78 reports in `reports/`, kept out of git
 | iTerm2 3.7.3 | **Partly** (y, y, partly ×6, then y). Where words matched, the rectangles were right. The app's text has NUL characters for tab cells and zero-width spaces (U+200B) the copy doesn't, and the match stops at the first | plain ranges | different | yes: 13–26, the longest 117 ms | 0.03–0.07 ms | no |
 | Warp | **No** (n, n). Neither way supported | — | — | — | — | no |
 | Preview 11 (PDF) | **No** (n ×5). The focused element is the document container, which supports neither way | — | — | — | — | no |
-| PDF in Chrome | **No** (n, n). An AXGroup with no text for the selection | — | — | — | — | no |
+| PDF in Chrome | **No** (n, n) with these two ways; **yes** with static text, below. An AXGroup with no text for the selection | — | — | — | — | no |
 
 More apps, run as well:
 
@@ -78,6 +78,12 @@ Chromium failed both ways, so the probe got two more: **text markers, walked** (
 | Safari 26.4 | **Yes** (y), as good as the indexed markers | **No**: 99 of 116 ranges on other text | not run | 0.08 ms | 70 static texts in 156 elements, 5.6 ms |
 | VS Code 1.143 (editor) | **No** (n ×3). The focused element has no children and gives no text, with AXManualAccessibility set | — | — | — | — |
 | VS Code (the Claude panel) | **Yes** (y), once static text looked only under the selection's common ancestor (`0edadaa`). Before that, a long conversation had more than 5,000 elements before the selection was reached (partly, partly) | **No** | — | — | — |
+
+| PDF in Chrome 156 | **Yes** (y): 253 words, 0 on other text, 0.02 ms a word, follows scrolling (4 polls with changes) | **No**: 253 of 253 on other text | | | 7 static texts in 15 elements, 4 ms |
+| PDF in Brave 1.86 (Chromium 144) | **Yes** (y): 262 words, 5 of them 0×0. No text markers, so it looked from the focused element and reached the 5,000-element limit, but the selection came before it | — | yes: 10 polls with changes | 0.02 ms | 2,722 static texts in 5,000 elements, 221 ms |
+| Brave 1.86 (web pages) | **No** (n, n, n): the right text, 0 ranges on other text, but every rectangle 0×0 at one point. No switch was tried: the probe only tried one when there was no text | **No**: "just the purple box" | — | — | 14–23 static texts, 5–8 ms |
+
+Brave's 0×0 rectangles are most likely Chromium's tree built without its text layout (the lighter mode some clients ask for); `AXEnhancedUserInterface` asks for the full tree. The probe now tries the switch whenever no way puts the words in place, not only when there's no text (`placesWords`), so a Brave run shows whether the switch brings the rectangles. That's also the closest test of whether a fresh Chrome needs its switch.
 
 **The VS Code editor in screen-reader mode** (`"editor.accessibilitySupport": "on"`), 2026-10-29. The same Package.swift selection, both ways each time:
 
@@ -117,4 +123,4 @@ Static text's ask-back counted 0 ranges on other text in every run; the answers 
 6. **Follow only the spoken word.** Asking every word again each 100 ms took up to 330 ms for 600 words (Zoom, DBeaver). Asking one word takes 0.02–0.25 ms, so step 2 asks for the current word's rectangle when it changes and on scroll, and hides an outline that falls outside the window.
 7. **Retry the focused element.** Five apps had no focused element on a first run. Ask again after a short wait before falling back to the panel.
 
-Still untested: whether Chrome needs a switch (its tree was already on in every run); static text in a PDF in Chrome; and why the VS Code editor gave no text in the first runs.
+Still untested: whether the switch fixes Brave's 0×0 rectangles, and with it whether a fresh Chrome needs its switch (its tree was already on in every run); and why the VS Code editor gave no text in the first runs.

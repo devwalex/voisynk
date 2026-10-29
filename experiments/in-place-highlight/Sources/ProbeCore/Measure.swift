@@ -105,3 +105,11 @@ public func timingFigures(milliseconds: [Double]) -> TimingFigures? {
     return TimingFigures(count: sorted.count, medianMs: median, p95Ms: sorted[rank - 1],
                          totalMs: sorted.reduce(0, +))
 }
+
+/// Whether a way puts the words in place: at least half of them have a rectangle above 0×0 that isn't on other text
+/// (`rangeTextMismatches` of them are). Chromium can give the right text with every rectangle 0×0, or one rectangle
+/// for every word.
+public func placesWords(_ rects: [Bounds?], rangeTextMismatches: Int?) -> Bool {
+    let real = rects.filter { rect in rect.map { $0.width > 0 && $0.height > 0 } ?? false }.count
+    return real > 0 && 2 * (real - (rangeTextMismatches ?? 0)) >= rects.count
+}

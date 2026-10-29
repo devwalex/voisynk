@@ -53,7 +53,9 @@ func runWords(delay: Double, follow: Double?) throws -> URL {
     }
     defer { switchBack() }
     let interrupt = onInterrupt(switchBack)
-    if !ways.contains(where: \.hasText) {
+    // A switch when no way puts the words in place: no text, or Chromium's tree without its layout (Brave gave the
+    // right text with every rectangle 0×0).
+    if !ways.contains(where: \.placesWords) {
         let withoutSwitch = (element, ways)
         for name in switches {
             let was = attribute(application, name).0 as? Bool ?? false
@@ -65,8 +67,8 @@ func runWords(delay: Double, follow: Double?) throws -> URL {
             repeat {
                 pump(0.25)
                 (element, ways) = locate()
-            } while !ways.contains(where: \.hasText) && Date() < deadline
-            if ways.contains(where: \.hasText) { break }
+            } while !ways.contains(where: \.placesWords) && Date() < deadline
+            if ways.contains(where: \.placesWords) { break }
             switchBack()
             switchUsed = "none"
         }

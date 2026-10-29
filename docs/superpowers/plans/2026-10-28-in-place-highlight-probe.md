@@ -1916,6 +1916,7 @@ The code blocks above are the plan as prototyped. The reviews changed these, eac
 | 6 | the fixes above | The spec's height rules, Chrome/Electron switch, report and OCR lines, and FINDINGS' "Reading the reports". | after `5deab5e` |
 | 7 | the runs | The reports hold the selected text, some of it private (messages, emails, client code), so `reports/` is in the experiment's `.gitignore` and only FINDINGS.md is committed; its tables carry the numbers. | `7548248` |
 | after 7 | the findings | Chromium failed both ways, so two more ways: text markers walked even where the index works, and static text (`AXBoundsForRange` on each `AXStaticText`, found with ProbeCore's `findSelection` and `pieces`). 10 tests (45). | `2217835` |
-| after 7 | the Claude panel | A long conversation in VS Code's Claude panel had more elements than the limit before the selection, so static text looks only under the common ancestor of the elements holding the selection's two ends (ProbeCore's `commonAncestor`). 4 tests (49). | this change's commit |
+| after 7 | the Claude panel | A long conversation in VS Code's Claude panel had more elements than the limit before the selection, so static text looks only under the common ancestor of the elements holding the selection's two ends (ProbeCore's `commonAncestor`). 4 tests (49). | `0edadaa` |
+| after 7 | Brave | Brave gave the right text with every rectangle 0×0, and the switch was only tried when there was no text, so it's now tried whenever no way puts the words in place (ProbeCore's `placesWords`). 4 tests (53). | this change's commit |
 
 Tasks 3–6 ran in the main session rather than as subagents (two subagent starts were refused by the permission check); each was byte-compared with the prototype's commit for that task.

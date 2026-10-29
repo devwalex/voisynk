@@ -108,6 +108,11 @@ struct Located {
     var rectangles: () -> [Bounds?]
     /// Whether this way got the app's text for the selection.
     var hasText: Bool
+
+    /// Whether this way put the words in place: real rectangles, on their own text.
+    var placesWords: Bool {
+        ProbeCore.placesWords(report.words.map(\.rect), rangeTextMismatches: report.rangeTextMismatches)
+    }
 }
 
 /// Fill in a way's words, text match, checks and timing from each word's rectangle.
