@@ -92,6 +92,18 @@ export function SettingsWindow() {
     if (latest.current) save({ highlight: { ...latest.current.highlight, ...changes } });
   }
 
+  // The colour picker reports every step of a drag: the colour is saved (and sent to a reading under way) once it
+  // rests for 150 ms.
+  const [color, setColor] = useState<string | null>(null);
+  useEffect(() => {
+    if (color === null) return;
+    const timer = setTimeout(() => {
+      saveHighlight({ color });
+      setColor(null);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [color]);
+
   useEffect(() => {
     if (!recording) return;
     const stop = () => setRecording(null);
@@ -214,9 +226,9 @@ export function SettingsWindow() {
         <input
           id="highlight-color"
           type="color"
-          value={settings.highlight.color}
+          value={color ?? settings.highlight.color}
           disabled={!settings.highlight.enabled}
-          onChange={(e) => saveHighlight({ color: e.target.value })}
+          onChange={(e) => setColor(e.target.value)}
         />
       </div>
       <div className="settings-row">

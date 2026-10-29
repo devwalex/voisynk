@@ -53,13 +53,16 @@ export interface Span {
   end: number;
 }
 
-/** What the highlight in the app says ("highlight-state" event). */
+/** What the highlight in the app says. */
 export type HighlightState =
   | { state: "placed"; way: string; words: number; unmatched: number }
   | { state: "notPlaced"; reason: string }
   | { state: "onScreen" }
   | { state: "offScreen" }
   | { state: "lost"; reason: string };
+
+/** A "highlight-state" event: what a highlight session says, and which session (the panel ignores another reading's). */
+export type HighlightEvent = HighlightState & { session: number };
 
 export interface Permissions {
   accessibility: boolean;
@@ -74,6 +77,8 @@ export interface ReadPayload {
   text: string;
   format: "text" | "markdown";
   source: string;
+  /** The highlight-in-the-app session this reading's words go to, if it has one. */
+  highlight: number | null;
 }
 
 /** The file picked in the reader's Open… dialog. */
@@ -108,10 +113,13 @@ export const commands = {
   pickerDone: (rect: Rect | null) => invoke<void>("picker_done", { rect }),
   /** Shows the Open… dialog; null when cancelled. */
   openTextFile: () => invoke<OpenedFile | null>("open_text_file"),
-  /** The spoken word and its sentence, for the highlight in the app; null hides that part. */
-  highlightWord: (word: Span | null, sentence: Span | null) => invoke<void>("highlight_word", { word, sentence }),
+  /** The spoken word and its sentence, for highlight session `session`; null hides that part. */
+  highlightWord: (session: number, word: Span | null, sentence: Span | null) =>
+    invoke<void>("highlight_word", { session, word, sentence }),
   /** Ends the highlight in the app (the panel closed). */
   highlightEnd: () => invoke<void>("highlight_end"),
+  /** Resizes the panel to `height` points, keeping it on its screen. */
+  fitPanel: (height: number) => invoke<void>("fit_panel", { height }),
 };
 
 /** A readable message for anything thrown, including the helper's and commands' error objects. */
