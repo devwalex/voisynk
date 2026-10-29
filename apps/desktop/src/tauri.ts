@@ -123,8 +123,8 @@ export const commands = {
     invoke<void>("highlight_word", { session, word, sentence }),
   /** Ends the highlight in the app (the panel closed). */
   highlightEnd: () => invoke<void>("highlight_end"),
-  /** Resizes the panel to `height` points, keeping it on its screen. */
-  fitPanel: (height: number) => invoke<void>("fit_panel", { height }),
+  /** Resizes the panel to `height` points, keeping it on its screen; `bar`: it shows the bar. */
+  fitPanel: (height: number, bar: boolean) => invoke<void>("fit_panel", { height, bar }),
 };
 
 /** A readable message for anything thrown, including the helper's and commands' error objects. */

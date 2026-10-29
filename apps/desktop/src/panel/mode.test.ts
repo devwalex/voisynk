@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canShrink, HOLD_MS, onState, onTick, openFull, settle, shrink, START } from "./mode";
+import { canShrink, HOLD_MS, onState, onTick, openFull, settle, shrink, start } from "./mode";
 
 const placed = { state: "placed", way: "static text", words: 12, unmatched: 0, selection: "removed" } as const;
 const on = { state: "onScreen" } as const;
@@ -7,19 +7,26 @@ const off = { state: "offScreen" } as const;
 
 /** The highlight after `states`, each arriving at its time, then ticked at `now`. */
 function after(states: [number, Parameters<typeof onState>[1]][], now: number) {
-  let highlight = START;
+  let highlight = start(true);
   for (const [at, state] of states) highlight = onTick(onState(onTick(highlight, at), state, at), at);
   return onTick(highlight, now);
 }
 
 describe("the panel's mode", () => {
-  it("starts full", () => {
-    expect(START.mode).toBe("full");
+  it("starts as the bar while the words are being placed in the app, and full otherwise", () => {
+    expect(start(true).mode).toBe("bar");
+    expect(after([[0, placed]], 5000).mode).toBe("bar");
+    expect(start(false).mode).toBe("full");
+    expect(onTick(onState(onState(start(false), placed, 0), on, 0), 5000).mode).toBe("full");
   });
 
-  it("shrinks to the bar once the placed word has been on screen for the hold", () => {
-    expect(after([[0, placed], [10, on]], 10 + HOLD_MS - 1).mode).toBe("full");
-    expect(after([[0, placed], [10, on]], 10 + HOLD_MS).mode).toBe("bar");
+  it("opens in full once the words couldn't be placed", () => {
+    expect(after([[0, { state: "notPlaced", reason: "none" }]], 0).mode).toBe("full");
+  });
+
+  it("opens in full once the placed word has been off screen for the hold", () => {
+    expect(after([[0, placed], [10, off]], 10 + HOLD_MS - 1).mode).toBe("bar");
+    expect(after([[0, placed], [10, off]], 10 + HOLD_MS).mode).toBe("full");
   });
 
   it("opens in full while the word is off screen, and shrinks again when it's back", () => {
@@ -39,7 +46,7 @@ describe("the panel's mode", () => {
   });
 
   it("ignores on and off screen before the words are placed", () => {
-    expect(after([[0, on]], 5000).mode).toBe("full");
+    expect(after([[0, off]], 5000).mode).toBe("bar");
   });
 
   it("stays full for the rest of the reading once the words couldn't be placed or were lost", () => {
@@ -67,12 +74,18 @@ describe("the panel's mode", () => {
     expect(onTick(onState(shrunk, on, 2000), 2000 + HOLD_MS).mode).toBe("bar");
   });
 
-  it("can't shrink once the words were lost, or before they're placed", () => {
+  it("can shrink back while the words are being placed", () => {
+    const opened = openFull(start(true));
+    expect(canShrink(opened)).toBe(true);
+    expect(shrink(opened).mode).toBe("bar");
+  });
+
+  it("can't shrink once the words were lost, or when they don't go to the app", () => {
     const opened = openFull(after([[0, placed], [0, on]], HOLD_MS));
     const lost = onState(opened, { state: "lost", reason: "gone" }, 1000);
     expect(canShrink(lost)).toBe(false);
     expect(shrink(lost).mode).toBe("full");
-    expect(canShrink(openFull(START))).toBe(false);
+    expect(canShrink(openFull(start(false)))).toBe(false);
   });
 
   it("stays full once settled, whatever comes next", () => {

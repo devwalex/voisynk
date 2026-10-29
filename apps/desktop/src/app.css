@@ -62,6 +62,7 @@ body.panel { background: transparent; }
 /* The panel as a bar: while the spoken word is highlighted in the app */
 .panel-box.bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; cursor: grab; }
 .panel-box .bar-button { border: none; background: none; padding: 0 2px; font-size: 14px; }
+.panel-box .arrows { display: block; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: square; }
 .reading.compact { flex: 1; min-width: 0; }
 .reading.compact .reading-controls { margin-top: 0; flex-wrap: nowrap; }
 .reading.compact select { max-width: 9em; }

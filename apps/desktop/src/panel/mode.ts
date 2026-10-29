@@ -17,12 +17,20 @@ export interface Highlight {
   onScreen: boolean | null;
   /** The user opened the full panel: it stays full until they shrink it back to the bar. */
   pinned: boolean;
-  /** The words couldn't be placed or were lost, or the panel closed or shows a notice: full until the reading ends. */
+  /**
+   * Full until the reading ends: its words don't go to the app, couldn't be placed or were lost, or the panel closed
+   * or shows a notice.
+   */
   settled: boolean;
 }
 
-/** Each reading starts with the full panel. */
-export const START: Highlight = { mode: "full", pending: null, live: false, onScreen: null, pinned: false, settled: false };
+/**
+ * A reading whose words go to the app starts as the bar, which waits there (loading on play) while they're placed, so
+ * the full panel doesn't show only to shrink away; any other reading is full throughout.
+ */
+export function start(inApp: boolean): Highlight {
+  return { mode: inApp ? "bar" : "full", pending: null, live: false, onScreen: null, pinned: false, settled: !inApp };
+}
 
 /** The highlight after `state` arrived at `now` (milliseconds). */
 export function onState(highlight: Highlight, state: HighlightState, now: number): Highlight {
@@ -59,15 +67,15 @@ export function openFull(highlight: Highlight): Highlight {
   return { ...highlight, mode: "full", pending: null, pinned: true };
 }
 
-/** Whether the user can shrink the full panel they opened back to the bar: the words are still placed. */
+/** Whether the user can shrink the full panel they opened back to the bar: the words are placed, or being placed. */
 export function canShrink(highlight: Highlight): boolean {
-  return highlight.live && highlight.pinned && !highlight.settled;
+  return highlight.pinned && !highlight.settled;
 }
 
-/** The user shrank the panel back: the bar while the word is on screen, and the panel follows it again. */
+/** The user shrank the panel back: the bar unless the word is off screen, and the panel follows it again. */
 export function shrink(highlight: Highlight): Highlight {
   if (!canShrink(highlight)) return highlight;
-  return { ...highlight, mode: highlight.onScreen ? "bar" : "full", pending: null, pinned: false };
+  return { ...highlight, mode: highlight.onScreen === false ? "full" : "bar", pending: null, pinned: false };
 }
 
 /** Full until the reading ends: the words couldn't be placed or were lost, or the panel closed or shows a notice. */

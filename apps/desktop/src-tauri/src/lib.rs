@@ -53,6 +53,8 @@ struct AppState {
     highlight_generation: AtomicU64,
     /// The panel was placed in a bottom corner or above the picked text: it keeps its bottom edge as it resizes.
     panel_grows_up: AtomicBool,
+    /// The bar's height when it last showed: a reading in the app shows as the bar from the start (fit_panel).
+    bar_height: Mutex<f64>,
     /// The menu-bar items that show the two shortcuts.
     read_item: MenuItem<Wry>,
     pick_item: MenuItem<Wry>,
@@ -234,15 +236,23 @@ fn pointer(app: &AppHandle) -> (f64, f64) {
     placement::pointer_in_points((position.x, position.y), scale)
 }
 
-/// Show the panel next to `anchor` (picked text) or next to the pointer, without taking focus from the app.
-fn show_panel(app: &AppHandle, anchor: Option<Rect>) {
+/// The bar's height before it has shown once: the 32-point play button, its padding and border.
+const BAR_HEIGHT: f64 = 48.0;
+
+/// Show the panel next to `anchor` (picked text) or next to the pointer, without taking focus from the app. `bar`:
+/// shown as the bar, at its last height.
+fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let Some(panel) = window(app, "panel") else { return };
-    let size = panel
+    let mut size = panel
         .inner_size()
         .ok()
         .zip(panel.scale_factor().ok())
         .map(|(s, scale)| (s.width as f64 / scale, s.height as f64 / scale))
         .unwrap_or((420.0, 220.0));
+    if bar {
+        size.1 = *app.state::<AppState>().bar_height.lock().unwrap();
+        let _ = panel.set_size(LogicalSize::new(size.0, size.1));
+    }
     let pointer = pointer(app);
     let position = app.state::<AppState>().settings.lock().unwrap().panel_position;
     let (cx, cy) = anchor.map(|a| (a.x + a.width / 2.0, a.y + a.height / 2.0)).unwrap_or(pointer);
@@ -254,10 +264,11 @@ fn show_panel(app: &AppHandle, anchor: Option<Rect>) {
     let _ = panel.show();
 }
 
-/// Show the panel next to `anchor` with `text` to read (its words going to highlight session `highlight`, if any), or
-/// with a short notice when there's nothing to read. The last reading's highlight must already be ended.
+/// Show the panel next to `anchor` with `text` to read (its words going to highlight session `highlight`, if any: the
+/// panel then shows as the bar), or with a short notice when there's nothing to read. The last reading's highlight
+/// must already be ended.
 fn read_in_panel(app: &AppHandle, text: String, source: String, anchor: Option<Rect>, empty_notice: &str, highlight: Option<u64>) {
-    show_panel(app, anchor);
+    show_panel(app, anchor, highlight.is_some());
     if text.trim().is_empty() {
         let _ = app.emit_to("panel", "notice", empty_notice);
     } else {
@@ -267,7 +278,7 @@ fn read_in_panel(app: &AppHandle, text: String, source: String, anchor: Option<R
 
 /// A helper failure, shown in the panel: a missing permission offers to open System Settings.
 fn report(app: &AppHandle, error: HelperError) {
-    show_panel(app, None);
+    show_panel(app, None, false);
     let _ = app.emit_to("panel", "helper-error", error);
 }
 
@@ -478,9 +489,12 @@ fn highlight_end(app: AppHandle) {
 
 /// The panel's new height (it follows what it shows, the bar or the full panel): it's resized keeping its bottom edge
 /// when it was placed growing up (a bottom corner, above the text), else its top, and kept inside its screen's usable
-/// area.
+/// area. `bar`: it shows the bar, whose height is kept for the next reading in the app.
 #[tauri::command]
-fn fit_panel(app: AppHandle, height: f64) {
+fn fit_panel(app: AppHandle, height: f64, bar: bool) {
+    if bar {
+        *app.state::<AppState>().bar_height.lock().unwrap() = height;
+    }
     let Some(panel) = window(&app, "panel") else { return };
     let (Ok(scale), Ok(position), Ok(size)) = (panel.scale_factor(), panel.outer_position(), panel.inner_size()) else { return };
     let (x, y) = (position.x as f64 / scale, position.y as f64 / scale);
@@ -774,6 +788,7 @@ pub fn run() {
                 highlight: Mutex::new(None),
                 highlight_generation: AtomicU64::new(0),
                 panel_grows_up: AtomicBool::new(false),
+                bar_height: Mutex::new(BAR_HEIGHT),
                 read_item,
                 pick_item,
             });

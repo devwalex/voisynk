@@ -5,9 +5,21 @@ import { highlightNote } from "../reading/logbook";
 import { ReadingView } from "../reading/ReadingView";
 import { useReading } from "../reading/useReading";
 import { commands, type HelperError, type HighlightEvent, type ReadPayload } from "../tauri";
-import { canShrink, onState, onTick, openFull, settle, shrink, START, type Highlight } from "./mode";
+import { canShrink, onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
 
 const MAX_HEIGHT = 480;
+
+/** Two arrows: pointing in (back to the bar) or out (the full panel). */
+function Arrows({ inward }: { inward: boolean }) {
+  const path = inward
+    ? "M20 4 14 10M14 5v5h5M4 20l6-6M5 14h5v5"
+    : "M14 10l6-6M15 4h5v5M10 14l-6 6M4 15v5h5";
+  return (
+    <svg className="arrows" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  );
+}
 
 /**
  * The floating panel: reads what was picked in another app, next to it. While the spoken word is highlighted in that
@@ -18,7 +30,7 @@ export function Panel() {
   const [source, setSource] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<HelperError | null>(null);
-  const [highlight, setHighlight] = useState<Highlight>(START);
+  const [highlight, setHighlight] = useState<Highlight>(() => start(false));
   /** The highlight session of the reading on show: its words go to it, and another session's states are ignored. */
   const session = useRef<number | null>(null);
   const bar = highlight.mode === "bar" && !notice && !problem;
@@ -36,7 +48,7 @@ export function Panel() {
     setNotice(null);
     setProblem(null);
     session.current = payload.highlight;
-    setHighlight(START);
+    setHighlight(start(payload.highlight !== null));
     setSource(payload.source);
     reading.open(payload.text, payload.format, payload.source);
   });
@@ -114,11 +126,13 @@ export function Panel() {
     // state), so each change sends one line and nothing else does.
   }, [word?.start, word?.end, word === null, sentence?.start, sentence?.end]);
 
-  // The window follows the panel's height (up to MAX_HEIGHT; the text scrolls inside), kept on its screen.
+  // The window follows the panel's height (up to MAX_HEIGHT; the text scrolls inside), kept on its screen. The bar's
+  // height is remembered, so the next reading in the app shows as the bar from the start.
   useEffect(() => {
     if (!box.current) return;
     const observer = new ResizeObserver(([entry]) => {
-      void commands.fitPanel(Math.min(Math.ceil(entry.borderBoxSize[0].blockSize) + 2, MAX_HEIGHT)).catch(() => {});
+      const height = Math.min(Math.ceil(entry.borderBoxSize[0].blockSize) + 2, MAX_HEIGHT);
+      void commands.fitPanel(height, entry.target.classList.contains("bar")).catch(() => {});
     });
     observer.observe(box.current);
     return () => observer.disconnect();
@@ -132,7 +146,7 @@ export function Panel() {
         <span data-tauri-drag-region>{source ? `From ${source}` : "Voisynk"}</span>
         {canShrink(highlight) && !notice && !problem && (
           <button type="button" title="Back to the bar" aria-label="Back to the bar" onClick={() => setHighlight(shrink)}>
-            ▁
+            <Arrows inward />
           </button>
         )}
         <button type="button" title="Close (Esc)" aria-label="Close" onClick={close}>
@@ -160,7 +174,7 @@ export function Panel() {
             aria-label="Show the text"
             onClick={() => setHighlight(openFull)}
           >
-            ▤
+            <Arrows inward={false} />
           </button>
           <button type="button" className="bar-button" title="Close (Esc)" aria-label="Close" onClick={close}>
             ✕
