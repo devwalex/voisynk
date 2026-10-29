@@ -220,3 +220,11 @@ The reviews of the built code changed these (the plan's "What changed while exec
 - **Switches** are tried when the app reports no focused element too; the notPlaced reason says what each did.
 - **Sessions carry an id:** the "read" event, `highlight_word` and "highlight-state" all carry it, and anything for another session is dropped. A selection reading ends the last session and waits up to 2 s for its helper to exit, so the old helper's switch can't go off under the new reading. The screen picker opening and the setting turned off end the session and tell the panel (lost, so it goes full).
 - **The panel** resizes through `fit_panel`, which keeps it inside its screen's usable area; the bar drags from anywhere but its controls.
+
+## After the check on the Mac (2026-10-29)
+
+What the user asked for once they had run it:
+
+- **The bar** keeps previous and next sentence. Opening the full panel from the bar (▤) holds it full until the user shrinks it back with ▁ in its header, which shows while the words are placed; a text lost or never placed still settles it full. A panel placed in a bottom corner or above the text keeps its bottom edge as it resizes.
+- **The app's selection is taken away** once the words are placed (collapsed to its start, through the selected range, else the selected text markers, and asked back), so its blue doesn't mix with the spoken word's colour. `placed` says whether it worked (`deselected`), and the log line says "selection removed" or "selection kept". It isn't put back afterwards.
+- **⌥-click on a word of the text in the app reads from there**, as a click in the panel does. An event tap on a thread of its own sees left clicks; one with ⌥ alone, in the app's own window with nothing over it, on a word with a rectangle, is taken from the app (with its drags and release) and said as `{"state":"clicked","word":{"start","end"}}` (the word's range in the copy). Every other click goes on to the app at once, and an ⌥-click waits at most 0.5 s for the session's main thread. The word is found by halving through the lines (a few dozen rectangles), so text in columns side by side may not be found; such a click goes on to the app.

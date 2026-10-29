@@ -4,8 +4,9 @@ import os
 import VoisynkMacCore
 
 // `voisynk-mac highlight`: one reading's in-place highlighting. The desktop app writes lines of JSON to it (the text,
-// then each word and sentence); it finds the words in the front app, draws the spoken one over the app's text, follows
-// it every 100 ms, and writes back whether the words are placed and on screen. It ends when its input closes.
+// then each word and sentence); it finds the words in the front app, takes the app's selection away, draws the spoken
+// word over the app's text, follows it every 100 ms, and writes back whether the words are placed and on screen, and
+// which word the user ⌥-clicked. It ends when its input closes.
 
 /// How often the session asks again where the word is.
 let followInterval: TimeInterval = 0.1
@@ -32,6 +33,8 @@ final class Session {
     private var followQueued = false
     /// Made on the first drawing, and again when the screens change.
     private var layer: Layer?
+    /// Watching for ⌥-clicks on the text, once the words are placed.
+    private var clicks: ClickWatch?
 
     init(pid: pid_t, style: HighlightStyle) {
         self.application = AXUIElementCreateApplication(pid)
@@ -47,7 +50,10 @@ final class Session {
         switch attempt {
         case let .found(located):
             self.located = located
-            say(.placed(way: located.way, words: located.words.count, unmatched: located.unmatched))
+            let deselected = deselect(located.element)
+            say(.placed(way: located.way, words: located.words.count, unmatched: located.unmatched,
+                        deselected: deselected))
+            clicks = ClickWatch.start { [weak self] point in self?.click(at: point) ?? false }
         case let .failed(reason):
             say(.notPlaced(reason: reason))
         }
@@ -120,6 +126,20 @@ final class Session {
         draw(word: clipped(wordRects, to: window), sentence: clipped(bands, to: window))
     }
 
+    /// An ⌥-click at `point`: on a word of the text, in the app's own window with nothing over it there, it's said to
+    /// the panel (which reads from there) and taken from the app. Anywhere else it goes on to the app.
+    private func click(at point: CGPoint) -> Bool {
+        guard let located, !lost else { return false }
+        guard windowOwner(at: point, windows: onScreenWindows(), ownPID: getpid()) == pid else { return false }
+        let rect = { (index: Int) in
+            located.ranges[index].flatMap(located.rectangle).flatMap { isReal($0) ? $0 : nil }
+        }
+        guard let index = wordAt(point, count: located.words.count, rect: rect) else { return false }
+        let word = located.words[index].range
+        say(.clicked(word: Span(start: word.start, end: word.start + word.length)))
+        return true
+    }
+
     private func draw(word: [Bounds], sentence: [Bounds]) {
         if layer?.frames != NSScreen.screens.map(\.frame) {
             layer?.clear()
@@ -130,6 +150,8 @@ final class Session {
 
     private func lose(_ reason: String) {
         lost = true
+        clicks?.stop()
+        clicks = nil
         layer?.clear()
         layer = nil
         say(.lost(reason: reason))
@@ -137,6 +159,7 @@ final class Session {
 
     /// The input closed, or the session was told to stop: clear the highlight, put back any switch, and exit.
     func end() -> Never {
+        clicks?.stop()
         layer?.clear()
         if let change { setBack(change, on: application) }
         exit(0)

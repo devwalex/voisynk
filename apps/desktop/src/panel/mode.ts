@@ -33,6 +33,8 @@ export function onState(highlight: Highlight, state: HighlightState, now: number
     case "notPlaced":
     case "lost":
       return settle(highlight);
+    case "clicked":
+      return highlight;
     case "onScreen":
     case "offScreen": {
       if (!highlight.live) return highlight;

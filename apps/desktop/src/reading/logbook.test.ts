@@ -40,8 +40,11 @@ describe("engineRestarted", () => {
 
 describe("highlightNote", () => {
   it("says how the words were placed in the app, or why not", () => {
-    expect(highlightNote(at, { state: "placed", way: "static text", words: 212, unmatched: 3 })).toBe(
-      "── 11:05:02 · Highlight in the app: placed with static text (212 words, 3 unmatched) ──",
+    expect(highlightNote(at, { state: "placed", way: "static text", words: 212, unmatched: 3, deselected: true })).toBe(
+      "── 11:05:02 · Highlight in the app: placed with static text (212 words, 3 unmatched, selection removed) ──",
+    );
+    expect(highlightNote(at, { state: "placed", way: "text markers", words: 40, unmatched: 0, deselected: false })).toBe(
+      "── 11:05:02 · Highlight in the app: placed with text markers (40 words, 0 unmatched, selection kept) ──",
     );
     expect(highlightNote(at, { state: "notPlaced", reason: "every rectangle is 0×0" })).toBe(
       "── 11:05:02 · Highlight in the app: not placed (every rectangle is 0×0) ──",
@@ -54,5 +57,6 @@ describe("highlightNote", () => {
   it("leaves on and off screen out of the log", () => {
     expect(highlightNote(at, { state: "onScreen" })).toBeNull();
     expect(highlightNote(at, { state: "offScreen" })).toBeNull();
+    expect(highlightNote(at, { state: "clicked", word: { start: 0, end: 3 } })).toBeNull();
   });
 });

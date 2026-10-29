@@ -1,5 +1,5 @@
 import { voiceLabel } from "@voisynk/browser";
-import { spokenOffsetOf, type Range as TextRange } from "@voisynk/core";
+import type { Range as TextRange } from "@voisynk/core";
 import { useEffect, useRef, useState } from "react";
 import { EngineActions } from "./EngineActions";
 import { engineActions, statusLine } from "./statusLine";
@@ -114,10 +114,7 @@ export function ReadingView({
     const at = clickedOffset(document_.speakable.source, caret.offset);
     const word = wordAround(document_.speakable.source, at);
     setClicked(word);
-    // From the clicked word's start: seekTo lands on the first word at or after the offset.
-    reader.seekTo(spokenOffsetOf(document_.speakable, word?.start ?? at));
-    const status = reader.getState().status;
-    if (status !== "playing" && status !== "buffering") reader.play(); // clicking a word means "read from here"
+    reading.readFrom(word?.start ?? at);
   }
 
   const status = statusLine(reading, slow);

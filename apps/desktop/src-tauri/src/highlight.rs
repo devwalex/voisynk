@@ -26,14 +26,23 @@ pub struct Span {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum HighlightState {
-    /// The words are found: the way, and how many words, of which how many weren't matched.
-    Placed { way: String, words: usize, unmatched: usize },
+    /// The words are found: the way, and how many words, of which how many weren't matched; whether the app's
+    /// selection was taken away (so its colour doesn't mix with the word's).
+    Placed {
+        way: String,
+        words: usize,
+        unmatched: usize,
+        #[serde(default)]
+        deselected: bool,
+    },
     /// The words couldn't be placed; the session draws nothing.
     NotPlaced { reason: String },
     OnScreen,
     OffScreen,
     /// The text went away (the app quit, the window closed) or the helper stopped.
     Lost { reason: String },
+    /// The user ⌥-clicked this word of the copied text in the app: the panel reads from there.
+    Clicked { word: Span },
 }
 
 /// A state for the panel ("highlight-state"), with the session it's about: the panel ignores another reading's.
@@ -246,10 +255,14 @@ mod tests {
     #[test]
     fn reads_each_answer() {
         assert_eq!(
-            parse_line(r#"{"state":"placed","unmatched":3,"way":"static text","words":212}"#),
-            Some(HighlightState::Placed { way: "static text".into(), words: 212, unmatched: 3 })
+            parse_line(r#"{"deselected":true,"state":"placed","unmatched":3,"way":"static text","words":212}"#),
+            Some(HighlightState::Placed { way: "static text".into(), words: 212, unmatched: 3, deselected: true })
         );
         assert_eq!(parse_line(r#"{"reason":"none","state":"notPlaced"}"#), Some(HighlightState::NotPlaced { reason: "none".into() }));
+        assert_eq!(
+            parse_line(r#"{"state":"clicked","word":{"end":17,"start":12}}"#),
+            Some(HighlightState::Clicked { word: Span { start: 12, end: 17 } })
+        );
         assert_eq!(parse_line(r#"{"state":"onScreen"}"#), Some(HighlightState::OnScreen));
         assert_eq!(parse_line(r#"{"state":"offScreen"}"#), Some(HighlightState::OffScreen));
         assert_eq!(parse_line(r#"{"reason":"gone","state":"lost"}"#), Some(HighlightState::Lost { reason: "gone".into() }));
@@ -270,7 +283,7 @@ mod tests {
              while read line; do echo \"$line\" >> \"$DIR/in.log\"; echo '{\"state\":\"onScreen\"}'; done\n",
         );
         let (session, answers) = session(&helper);
-        assert_eq!(next(&answers), HighlightState::Placed { way: "plain ranges".into(), words: 2, unmatched: 0 });
+        assert_eq!(next(&answers), HighlightState::Placed { way: "plain ranges".into(), words: 2, unmatched: 0, deselected: false });
         session.word(Some(Span { start: 0, end: 5 }), None);
         assert_eq!(next(&answers), HighlightState::OnScreen);
         session.end();
@@ -301,6 +314,8 @@ mod tests {
     fn a_state_for_the_panel_names_its_session() {
         let event = HighlightEvent { session: 3, state: HighlightState::OffScreen };
         assert_eq!(serde_json::to_string(&event).unwrap(), r#"{"session":3,"state":"offScreen"}"#);
+        let clicked = HighlightEvent { session: 3, state: HighlightState::Clicked { word: Span { start: 12, end: 17 } } };
+        assert_eq!(serde_json::to_string(&clicked).unwrap(), r#"{"session":3,"state":"clicked","word":{"start":12,"end":17}}"#);
     }
 
     #[test]

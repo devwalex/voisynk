@@ -4,6 +4,7 @@ import { createHtmlAudio, createHttpEngine, voiceLabel } from "@voisynk/browser"
 import {
   createReader,
   createSpeechDocument,
+  spokenOffsetOf,
   type Reader,
   type ReaderState,
   type SourceFormat,
@@ -45,6 +46,8 @@ export interface Reading {
   open(text: string, format: SourceFormat, source: string): void;
   setVoice(voice: string): void;
   setSpeed(speed: number): void;
+  /** Read from `offset` of the text on show (its source), playing if it isn't: a word clicked in the panel or the app. */
+  readFrom(offset: number): void;
 }
 
 /**
@@ -237,6 +240,14 @@ export function useReading(): Reading {
     setSpeed(speed) {
       reader.setSpeed(speed);
       save({ speed });
+    },
+    readFrom(offset) {
+      const document = reader.getState().document;
+      if (!document || reader.getState().status === "loading") return;
+      // seekTo lands on the first word at or after the offset.
+      reader.seekTo(spokenOffsetOf(document.speakable, offset));
+      const status = reader.getState().status;
+      if (status !== "playing" && status !== "buffering") reader.play(); // clicking a word means "read from here"
     },
   };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canShrink, HOLD_MS, onState, onTick, openFull, settle, shrink, START } from "./mode";
 
-const placed = { state: "placed", way: "static text", words: 12, unmatched: 0 } as const;
+const placed = { state: "placed", way: "static text", words: 12, unmatched: 0, deselected: true } as const;
 const on = { state: "onScreen" } as const;
 const off = { state: "offScreen" } as const;
 
@@ -31,6 +31,11 @@ describe("the panel's mode", () => {
 
   it("doesn't flicker when the word is off screen for less than the hold", () => {
     expect(after([[0, placed], [0, on], [1000, off], [1200, on]], 3000).mode).toBe("bar");
+  });
+
+  it("doesn't change for a word clicked in the app", () => {
+    const bar = after([[0, placed], [0, on]], HOLD_MS);
+    expect(onState(bar, { state: "clicked", word: { start: 4, end: 9 } }, HOLD_MS + 10)).toEqual(bar);
   });
 
   it("ignores on and off screen before the words are placed", () => {

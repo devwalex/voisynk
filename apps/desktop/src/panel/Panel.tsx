@@ -43,6 +43,7 @@ export function Panel() {
 
   const onHighlight = useEffectEvent((event: HighlightEvent) => {
     if (event.session !== session.current) return;
+    if (event.state === "clicked") return reading.readFrom(event.word.start);
     const note = highlightNote(new Date(), event);
     if (note) void commands.logNote(note).catch(() => {});
     const now = Date.now();
