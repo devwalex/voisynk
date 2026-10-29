@@ -13,6 +13,8 @@ func color(for way: String) -> NSColor {
     switch way {
     case "plain ranges": .systemGreen
     case "text markers": .systemBlue
+    case "text markers, walked": .systemPurple
+    case "static text": .systemPink
     default: .systemOrange
     }
 }

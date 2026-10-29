@@ -27,15 +27,21 @@ func runWords(delay: Double, follow: Double?) throws -> URL {
     let screens = screenBounds()
     func locate() -> (AXUIElement?, [Located]) {
         guard let element = focusedElement(of: application) else {
-            let none = ["plain ranges", "text markers"].map {
+            let none = ["plain ranges", "text markers", "static text"].map {
                 Located(report: WayReport(name: $0, result: "fails", error: "the app reports no focused element"),
                         rectangles: { [] }, hasText: false)
             }
             return (nil, none)
         }
         let window = windowBounds(of: element)
-        return (element, [plainRanges(element, text: text, screens: screens, window: window),
-                          textMarkers(element, text: text, screens: screens, window: window)])
+        let markers = textMarkers(element, text: text, screens: screens, window: window)
+        var ways = [plainRanges(element, text: text, screens: screens, window: window), markers]
+        // Chromium's indexed markers land on the whole element: walking them shows whether that's the index's fault.
+        if markers.hasText, markers.report.wordRanges == "AXTextMarkerForIndex" {
+            ways.append(textMarkers(element, text: text, screens: screens, window: window, walk: true))
+        }
+        ways.append(staticText(element, text: text, screens: screens, window: window))
+        return (element, ways)
     }
     var (element, ways) = locate()
     // A switch set on the app goes back to its old value as soon as it's not needed: when it didn't help, when the

@@ -193,9 +193,11 @@ func plainRanges(_ element: AXUIElement, text: String, screens: [Bounds], window
 }
 
 /// Text markers: `AXSelectedTextMarkerRange`, `AXStringForTextMarkerRange` and `AXBoundsForTextMarkerRange`. Each
-/// word's marker range comes from `AXTextMarkerForIndex`, or else from walking the markers one character at a time.
-func textMarkers(_ element: AXUIElement, text: String, screens: [Bounds], window: Bounds?) -> Located {
-    var report = WayReport(name: "text markers", result: "works")
+/// word's marker range comes from `AXTextMarkerForIndex`, or else from walking the markers one character at a time;
+/// with `walk`, always from walking ("text markers, walked"), to compare where the index puts ranges on other text.
+func textMarkers(_ element: AXUIElement, text: String, screens: [Bounds], window: Bounds?,
+                 walk: Bool = false) -> Located {
+    var report = WayReport(name: walk ? "text markers, walked" : "text markers", result: "works")
     let (selectionValue, selectionError) = attribute(element, "AXSelectedTextMarkerRange")
     guard let selectionValue, CFGetTypeID(selectionValue) == AXTextMarkerRangeGetTypeID() else {
         report.result = result(for: selectionError)
@@ -225,7 +227,7 @@ func textMarkers(_ element: AXUIElement, text: String, screens: [Bounds], window
         else { return nil }
         return (value as! AXTextMarker)
     }
-    if byIndex(0) != nil {
+    if !walk, byIndex(0) != nil {
         report.wordRanges = "AXTextMarkerForIndex"
         marker = byIndex
     } else {
@@ -288,4 +290,111 @@ func textMarkers(_ element: AXUIElement, text: String, screens: [Bounds], window
             : "AXBoundsForTextMarkerRange: \(lastError == .success ? "no rectangles" : name(lastError))"
     }
     return Located(report: report, rectangles: { ask(timing: false) }, hasText: true)
+}
+
+/// How many elements `staticText` looks at before it stops: a long page has thousands, each a call or two.
+let staticTextLimit = 5000
+
+/// Static text: the `AXStaticText` elements inside the focused element, their values joined in order, and
+/// `AXBoundsForRange` on each word's part of each one. Chromium's page gives no usable ranges of its own.
+func staticText(_ element: AXUIElement, text: String, screens: [Bounds], window: Bounds?) -> Located {
+    var report = WayReport(name: "static text", result: "works")
+    let collectStart = DispatchTime.now().uptimeNanoseconds
+    var texts: [(element: AXUIElement, value: String)] = []
+    var visited = 0
+    func collect(_ node: AXUIElement) {
+        guard visited < staticTextLimit else { return }
+        visited += 1
+        if stringAttribute(node, kAXRoleAttribute) == kAXStaticTextRole {
+            texts.append((node, stringAttribute(node, kAXValueAttribute)))
+            return
+        }
+        (attribute(node, kAXChildrenAttribute).0 as? [AXUIElement])?.forEach(collect)
+    }
+    collect(element)
+    report.setupMs = milliseconds(since: collectStart)
+    report.wordRanges = "AXStaticText, \(texts.count) in \(visited) elements"
+        + (visited == staticTextLimit ? ", stopped at the limit" : "")
+    guard !texts.isEmpty else {
+        report.result = "not supported"
+        report.error = "no AXStaticText inside the focused element"
+        return Located(report: report, rectangles: { [] }, hasText: false)
+    }
+
+    let lengths = texts.map(\.value.utf16.count)
+    let joined = Array(texts.map(\.value).joined().utf16)
+    // Look first from the static text holding the selection's start, when the app says which one that is.
+    var hint = 0
+    if let selection = attribute(element, "AXSelectedTextMarkerRange").0,
+       CFGetTypeID(selection) == AXTextMarkerRangeGetTypeID(),
+       let first = parameterized(element, "AXUIElementForTextMarker",
+                                 AXTextMarkerRangeCopyStartMarker(selection as! AXTextMarkerRange)).0,
+       CFGetTypeID(first) == AXUIElementGetTypeID(),
+       let index = texts.firstIndex(where: { CFEqual($0.element, first) }) {
+        hint = lengths[..<index].reduce(0, +)
+    }
+    guard let found = findSelection(text, in: String(decoding: joined, as: UTF16.self), near: hint) else {
+        report.result = "fails"
+        report.error = "the selection isn't in the static text"
+        return Located(report: report, rectangles: { [] }, hasText: false)
+    }
+    report.textFrom = "AXStaticText values"
+    let appText = String(decoding: joined[found.start..<(found.start + found.length)], as: UTF16.self)
+
+    let words = ProbeCore.words(in: text)
+    let (match, ranges) = matchWords(copied: text, app: appText)
+    // Each word's parts, one for each static text it's in (a word can run across an inline element's edge).
+    let parts = ranges.map { range in
+        range.map { pieces(of: ProbeCore.TextRange(start: found.start + $0.start, length: $0.length), lengths: lengths) }
+    }
+    func parameter(_ range: ProbeCore.TextRange) -> AXValue? {
+        var range = CFRange(location: range.start, length: range.length)
+        return AXValueCreate(.cfRange, &range)
+    }
+    // Ask each word's parts back for their text, as the other ways do.
+    report.rangeTextMismatches = zip(words, parts).filter { word, parts in
+        guard let parts else { return false }
+        var back = ""
+        for part in parts {
+            guard let value = parameter(part.range),
+                  let piece = parameterized(texts[part.index].element, kAXStringForRangeParameterizedAttribute,
+                                            value).0 as? String
+            else { return false }  // a range the app can't be asked about isn't counted
+            back += piece
+        }
+        return !sameText(back, word.text)
+    }.count
+    var lastError = AXError.success
+    func ask() -> ([Bounds?], [Double]) {
+        var rects: [Bounds?] = [], times: [Double] = []
+        for parts in parts {
+            guard let parts else {
+                rects.append(nil)
+                continue
+            }
+            let start = DispatchTime.now().uptimeNanoseconds
+            var whole: CGRect?
+            for part in parts {
+                guard let value = parameter(part.range) else { continue }
+                let (rect, error) = parameterized(texts[part.index].element, kAXBoundsForRangeParameterizedAttribute,
+                                                  value)
+                if error != .success { lastError = error }
+                guard let rect = bounds(from: rect) else { continue }
+                let next = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+                whole = whole.map { $0.union(next) } ?? next
+            }
+            times.append(milliseconds(since: start))
+            rects.append(whole.map { Bounds(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) })
+        }
+        return (rects, times)
+    }
+    let (rects, times) = ask()
+    finish(&report, words: words, match: match, ranges: ranges, rects: rects, times: times, screens: screens,
+           window: window)
+    if !rects.contains(where: { $0 != nil }) {
+        report.result = lastError == .success ? "fails" : result(for: lastError)
+        report.error = !ranges.contains(where: { $0 != nil }) ? "no word matched the app's text"
+            : "AXBoundsForRange: \(lastError == .success ? "no rectangles" : name(lastError))"
+    }
+    return Located(report: report, rectangles: { ask().0 }, hasText: true)
 }

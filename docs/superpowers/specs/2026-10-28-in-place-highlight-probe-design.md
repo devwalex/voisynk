@@ -61,6 +61,8 @@ The probe tries each way in turn and records each one's result (works / fails wi
 - **Text markers:** `AXSelectedTextMarkerRange`, `AXStringForTextMarkerRange` and `AXBoundsForTextMarkerRange`. Expected in WebKit and Chromium: Safari, Chrome, Mail's message view, maybe a PDF in a browser.
   - A word's marker range is made with `AXTextMarkerForIndex` where the app supports it.
   - Otherwise the probe walks from the selection's start with `AXNextTextMarkerForTextMarker`, one character at a time. The walk's time is the report's `setupMs`.
+- **Text markers, walked** (added after the first runs): when `AXTextMarkerForIndex` works, the probe also walks the markers as a separate way, so a page where the index puts every word on the whole element (Chromium) shows whether walking does better.
+- **Static text** (added after the first runs): the `AXStaticText` elements inside the focused element, up to 5,000 elements looked at, their values joined in order. The probe finds the copied text in the joined values (its first 32 non-whitespace characters, from the static text that `AXUIElementForTextMarker` gives for the selection's start where the app says), then calls `AXBoundsForRange` on each word's part of each static text it's in. The look-through's time is `setupMs`; `wordRanges` gives the count.
 - **Chrome and Electron:** each run goes first without any switch. When that finds no text, the probe sets `AXManualAccessibility` (Electron, VS Code), then `AXEnhancedUserInterface` (Chrome), to true on the application element, asking again every 0.25 s for up to 3 s while the app builds its tree. The report records the switches tried and the one that helped; when none helps, its results are from the run before any switch. The user notes any side effect, such as stuttering window animations, which `AXEnhancedUserInterface` is known to cause. The probe sets the attribute back to its old value as soon as the outlines are gone (before the question), on Ctrl-C while they show, and on any error.
 
 ### 2. Whether the copied text matches the app's text
@@ -89,7 +91,7 @@ For each way that works: the median, 95th percentile and total time to get every
 ## The overlay
 
 - One borderless, transparent window per screen. It ignores the mouse, sits at the status-window level (25), and shows on every Space and over full-screen apps, like the app's panel (can join all Spaces, full-screen auxiliary, stationary, ignores the window cycle).
-- It draws 1-pt outlines: **green** for plain ranges, **blue** for text markers, **orange** for OCR.
+- It draws 1-pt outlines: **green** for plain ranges, **blue** for text markers, **purple** for walked text markers, **pink** for static text, **orange** for OCR.
 - **Coordinates:** Accessibility gives global points with a top-left origin at the main screen's top-left. The overlay converts them to AppKit's bottom-left origin with the main screen's height (`y' = mainHeight − y − height`), then into each screen window's own coordinates.
 - **Mixed scales:** the developer's Mac has two displays, an external 1080p screen (the main display) and the built-in Retina screen. At least one app is probed on each, to check the conversion where the scales differ.
 

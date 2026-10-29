@@ -16,7 +16,7 @@ swift build
 .build/debug/probe ocr                # Vision's word boxes in the front app's window
 ```
 
-Outlines: **green** plain ranges, **blue** text markers, **orange** OCR. After the outlines go, answer "Were the outlines on the words?" with y, n or partly, and add a note if anything looked off (outlines trailing the scroll, a switch's side effects).
+Outlines: **green** plain ranges, **blue** text markers, **purple** walked text markers, **pink** static text, **orange** OCR. After the outlines go, answer "Were the outlines on the words?" with y, n or partly, and add a note if anything looked off (outlines trailing the scroll, a switch's side effects).
 
 Reading the reports:
 - **`rangeTextMismatches` above 0** means some ranges sit on other characters, however believable their rectangles. Trust those outlines only as far as the answer says.
