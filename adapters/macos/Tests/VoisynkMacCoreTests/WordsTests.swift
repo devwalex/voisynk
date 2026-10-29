@@ -160,4 +160,34 @@ final class WordsTests: XCTestCase {
         let few = (1...5).map { "w\($0)" }.joined(separator: " ")
         XCTAssertEqual(matchWords(copied: "start \(few) tail end", app: "start tail end").ranges.last, TextRange(start: 11, length: 3))
     }
+
+    // MARK: Shifted ranges
+
+    func testARangeOnItsWordStays() {
+        let text = "Dear Salami,"
+        XCTAssertEqual(shiftedRange(TextRange(start: 0, length: 4), word: "Dear", textAt: { slice(text, $0) }), TextRange(start: 0, length: 4))
+    }
+
+    func testARangeOneCharacterOverIsShiftedBack() {
+        // Mail: after a leading tab every range sat one character to the right.
+        let text = "\tDear Salami,"
+        XCTAssertEqual(shiftedRange(TextRange(start: 2, length: 4), word: "Dear", textAt: { slice(text, $0) }), TextRange(start: 1, length: 4))
+        XCTAssertEqual(shiftedRange(TextRange(start: 3, length: 7), word: "Salami,", textAt: { slice(text, $0) }), TextRange(start: 6, length: 7))
+    }
+
+    func testARangeMoreThanThreeOverIsDropped() {
+        let text = "abcd word"
+        XCTAssertNil(shiftedRange(TextRange(start: 0, length: 4), word: "word", textAt: { slice(text, $0) }))
+    }
+
+    func testARangeTheAppCantBeAskedAboutStays() {
+        XCTAssertEqual(shiftedRange(TextRange(start: 5, length: 2), word: "hi", textAt: { _ in nil }), TextRange(start: 5, length: 2))
+    }
+}
+
+/// `text`'s units in `range`, or nil when the range runs outside it (as an app answers).
+private func slice(_ text: String, _ range: VoisynkMacCore.TextRange) -> String? {
+    let units = Array(text.utf16)
+    guard range.start >= 0, range.start + range.length <= units.count else { return nil }
+    return String(decoding: units[range.start..<(range.start + range.length)], as: UTF16.self)
 }

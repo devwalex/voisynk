@@ -147,6 +147,18 @@ public func matchWords(copied: String, app: String) -> (match: TextMatch, ranges
     return (match, ranges)
 }
 
+/// `range` when the app's text there is `word` (or the app can't say), else the first of the range shifted by 1, 2 or 3
+/// units either way that is; nil when none is. Mail put every range one character over after a leading tab.
+public func shiftedRange(_ range: TextRange, word: String, textAt: (TextRange) -> String?) -> TextRange? {
+    guard let here = textAt(range) else { return range }  // a range the app can't be asked about is kept
+    if sameText(here, word) { return range }
+    for shift in [-1, 1, -2, 2, -3, 3] where range.start + shift >= 0 {
+        let moved = TextRange(start: range.start + shift, length: range.length)
+        if let there = textAt(moved), sameText(there, word) { return moved }
+    }
+    return nil
+}
+
 /// Whether two texts are the same unit by unit once whitespace is left out: a word's range, asked back for its text.
 public func sameText(_ a: String, _ b: String) -> Bool {
     a.utf16.filter { !isWhitespace($0) } == b.utf16.filter { !isWhitespace($0) }

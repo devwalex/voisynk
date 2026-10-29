@@ -77,3 +77,44 @@ final class StaticTextTests: XCTestCase {
         XCTAssertNil(commonAncestor([1], [2], same: ==))
     }
 }
+
+/// A tree for `collectStaticTexts`: each node's children, and the text of the static ones.
+struct StandInTree {
+    var children: [Int: [Int]]
+    var texts: [Int: String]
+}
+
+final class CollectStaticTextsTests: XCTestCase {
+    // 1 ─┬─ 2 "Hello "
+    //    ├─ 3 ─┬─ 4 "big "
+    //    │     └─ 5 "world"
+    //    └─ 6 "!"
+    let tree = StandInTree(children: [1: [2, 3, 6], 3: [4, 5]], texts: [2: "Hello ", 4: "big ", 5: "world", 6: "!"])
+
+    func testCollectsTheStaticTextsInOrder() {
+        let found = collectStaticTexts(from: 1, children: { self.tree.children[$0] ?? [] }, text: { self.tree.texts[$0] },
+                                       timeUp: { false })
+        XCTAssertEqual(found.texts.map(\.element), [2, 4, 5, 6])
+        XCTAssertEqual(found.texts.map(\.text).joined(), "Hello big world!")
+        XCTAssertEqual(found.visited, 6)
+        XCTAssertFalse(found.stopped)
+    }
+
+    func testDoesNotLookInsideAStaticText() {
+        let tree = StandInTree(children: [1: [2], 2: [3]], texts: [2: "outer", 3: "inner"])
+        let found = collectStaticTexts(from: 1, children: { tree.children[$0] ?? [] }, text: { tree.texts[$0] }, timeUp: { false })
+        XCTAssertEqual(found.texts.map(\.text), ["outer"])
+    }
+
+    func testStopsWhenTimeIsUpAndKeepsWhatItFound() {
+        var looked = 0
+        let found = collectStaticTexts(from: 1, children: { self.tree.children[$0] ?? [] }, text: { self.tree.texts[$0] },
+                                       timeUp: {
+                                           looked += 1
+                                           return looked > 4  // a clock that runs out after four elements
+                                       })
+        XCTAssertEqual(found.texts.map(\.element), [2, 4])
+        XCTAssertEqual(found.visited, 4)
+        XCTAssertTrue(found.stopped)
+    }
+}

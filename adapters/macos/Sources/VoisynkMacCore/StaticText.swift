@@ -64,3 +64,39 @@ public func pieces(of range: TextRange, lengths: [Int]) -> [Piece] {
 public func commonAncestor<Element>(_ a: [Element], _ b: [Element], same: (Element, Element) -> Bool) -> Element? {
     b.first { element in a.contains { same($0, element) } }
 }
+
+/// A static text found by `collectStaticTexts`: the element and its text.
+public struct FoundText<Element> {
+    public var element: Element
+    public var text: String
+}
+
+/// What `collectStaticTexts` found: the static texts in order, how many elements it looked at, and whether it stopped
+/// because time was up.
+public struct StaticTexts<Element> {
+    public var texts: [FoundText<Element>]
+    public var visited: Int
+    public var stopped: Bool
+}
+
+/// The static texts under `root` in order (`text` gives a static text's text, nil for any other element), without
+/// looking inside one. Before each element it asks `timeUp`, and stops once that says so, keeping what it found.
+public func collectStaticTexts<Element>(from root: Element, children: (Element) -> [Element],
+                                        text: (Element) -> String?, timeUp: () -> Bool) -> StaticTexts<Element> {
+    var found = StaticTexts<Element>(texts: [], visited: 0, stopped: false)
+    func look(_ element: Element) {
+        guard !found.stopped else { return }
+        if timeUp() {
+            found.stopped = true
+            return
+        }
+        found.visited += 1
+        if let value = text(element) {
+            found.texts.append(FoundText(element: element, text: value))
+            return
+        }
+        children(element).forEach(look)
+    }
+    look(root)
+    return found
+}
