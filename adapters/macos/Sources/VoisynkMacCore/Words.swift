@@ -159,6 +159,19 @@ public func shiftedRange(_ range: TextRange, word: String, textAt: (TextRange) -
     return nil
 }
 
+/// The app's text under `span` of the copy: for each matched word the span touches, that word's part of the span, at
+/// the same place in the word's app range, or the whole app range when the app's word isn't the same length (an
+/// ignored character inside it). `ranges` are `matchWords`' ranges for `words`.
+public func appRanges(of span: Span, words: [Word], ranges: [TextRange?]) -> [TextRange] {
+    zip(words, ranges).compactMap { word, range in
+        guard let range else { return nil }
+        let start = max(span.start, word.range.start), end = min(span.end, word.range.start + word.range.length)
+        guard start < end else { return nil }
+        guard range.length == word.range.length else { return range }
+        return TextRange(start: range.start + start - word.range.start, length: end - start)
+    }
+}
+
 /// Whether two texts are the same unit by unit once whitespace is left out: a word's range, asked back for its text.
 public func sameText(_ a: String, _ b: String) -> Bool {
     a.utf16.filter { !isWhitespace($0) } == b.utf16.filter { !isWhitespace($0) }

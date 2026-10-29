@@ -185,6 +185,39 @@ final class WordsTests: XCTestCase {
     }
 }
 
+final class AppRangesTests: XCTestCase {
+    // The copy "Dear Salami," found in the app's text "\tDear Salami,".
+    let words = VoisynkMacCore.words(in: "Dear Salami,")
+    let ranges: [VoisynkMacCore.TextRange?] = [TextRange(start: 1, length: 4), TextRange(start: 6, length: 7)]
+
+    func testAWholeWord() {
+        XCTAssertEqual(appRanges(of: Span(start: 0, end: 4), words: words, ranges: ranges), [TextRange(start: 1, length: 4)])
+    }
+
+    func testPartOfAWord() {
+        // Core's word "Salami" without the comma.
+        XCTAssertEqual(appRanges(of: Span(start: 5, end: 11), words: words, ranges: ranges), [TextRange(start: 6, length: 6)])
+    }
+
+    func testASentenceGivesEachWordsPart() {
+        XCTAssertEqual(appRanges(of: Span(start: 0, end: 12), words: words, ranges: ranges),
+                       [TextRange(start: 1, length: 4), TextRange(start: 6, length: 7)])
+    }
+
+    func testUnmatchedWordsAndWhitespaceGiveNothing() {
+        XCTAssertEqual(appRanges(of: Span(start: 0, end: 12), words: words, ranges: [nil, TextRange(start: 6, length: 7)]),
+                       [TextRange(start: 6, length: 7)])
+        XCTAssertEqual(appRanges(of: Span(start: 4, end: 5), words: words, ranges: ranges), [])
+    }
+
+    func testAWordTheAppSpellsLongerIsTakenWhole() {
+        // "abc" matched "ab\u{200B}c": the parts no longer line up one to one.
+        let words = VoisynkMacCore.words(in: "abc")
+        XCTAssertEqual(appRanges(of: Span(start: 0, end: 2), words: words, ranges: [TextRange(start: 0, length: 4)]),
+                       [TextRange(start: 0, length: 4)])
+    }
+}
+
 /// `text`'s units in `range`, or nil when the range runs outside it (as an app answers).
 private func slice(_ text: String, _ range: VoisynkMacCore.TextRange) -> String? {
     let units = Array(text.utf16)
