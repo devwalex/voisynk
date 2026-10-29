@@ -101,6 +101,10 @@ export function createHtmlAudio(el: HTMLAudioElement): AudioPort {
       el.pause();
     },
     seek(seconds) {
+      // WebKit can play an element that has played to its end from the start after a seek, while its time stays at
+      // the target (seen after it sat ended for a while). Loading the source again (from the cache) avoids it; the time
+      // set right after is where it starts.
+      if (el.ended) el.src = el.src;
       el.currentTime = seconds;
     },
     currentTime: () => el.currentTime,
