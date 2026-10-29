@@ -5,6 +5,7 @@ import { engineSummary } from "../reading/setup";
 import { settingsActions } from "../reading/statusLine";
 import { commands, message, type EngineStatus, type PanelPosition, type Settings, type Shortcuts } from "../tauri";
 import { recordKey, shortcutLabel } from "./accelerator";
+import { CacheRow } from "./CacheRow";
 import { PermissionList } from "./PermissionList";
 
 const POSITIONS: { value: PanelPosition; label: string }[] = [
@@ -21,7 +22,7 @@ const SHORTCUTS: { key: keyof Shortcuts; label: string }[] = [
   { key: "pickFromScreen", label: "Pick from screen" },
 ];
 
-/** Settings: the two shortcuts, where the engine runs, launch at login, and the permissions. */
+/** Settings: the two shortcuts, where the engine runs, its speech cache, launch at login, and the permissions. */
 export function SettingsWindow() {
   const [settings, setSettings] = useState<Settings | null>(null);
   // What's on screen, at once: two quick changes each build on the one before, not on the last render.
@@ -190,6 +191,7 @@ export function SettingsWindow() {
           <EngineActions actions={settingsActions(engine)} />
         </span>
       </div>
+      <CacheRow engine={engine} />
       <div className="settings-row">
         <label>
           <input type="checkbox" checked={settings.launchAtLogin} onChange={(e) => save({ launchAtLogin: e.target.checked })} />{" "}

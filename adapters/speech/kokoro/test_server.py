@@ -18,6 +18,7 @@ from unittest import mock
 
 import kokoro_engine
 import server
+import speech_cache
 
 logging.getLogger("voisynk").addHandler(logging.NullHandler())  # keep log lines out of the test output
 
@@ -55,10 +56,13 @@ class ServerTest(unittest.TestCase):
         idle: float | None = None,
         read_timeout: float = server.READ_TIMEOUT,
         allowed_origins: frozenset[str] = frozenset(),
+        limit: int = speech_cache.LIMIT,
     ):
         self.synth = synth or FakeSynth()
         self.cache_dir = cache_dir or Path(tempfile.mkdtemp(prefix="voisynk-test-cache-"))
-        service = server.SpeechService(self.cache_dir, VOICES, self.synth, "test-engine/1")
+        # Plenty of free space, so the tests don't depend on the disk they run on.
+        cache = speech_cache.SpeechCache(self.cache_dir, limit=limit, free_bytes=lambda: 10**12)
+        service = server.SpeechService(cache, VOICES, self.synth, "test-engine/1")
         self.server = server.EngineServer(("127.0.0.1", 0), service, idle, read_timeout, allowed_origins)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.thread.start()
@@ -199,6 +203,119 @@ class ServerTest(unittest.TestCase):
         status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
         self.assertEqual((status, again), (200, first))
         self.assertEqual(len(self.synth.calls), 2)
+
+    def age(self, audio: str, seconds: float = 2 * speech_cache.PROTECT) -> Path:
+        """Make the entry behind an audio URL look last used `seconds` ago (both its files); its .json."""
+        path = self.cache_dir / audio.split("/")[-1].replace(".wav", ".json")
+        moment = time.time() - seconds
+        os.utime(path, (moment, moment))
+        os.utime(path.with_suffix(".wav"), (moment, moment))
+        return path
+
+    def test_an_answer_from_the_cache_counts_as_a_use(self) -> None:
+        self.start()
+        _, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        entry = self.age(body["audio"])
+        self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertAlmostEqual(entry.stat().st_mtime, time.time(), delta=5)
+
+    def test_every_audio_request_counts_as_a_use(self) -> None:
+        self.start()
+        _, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        entry = self.age(body["audio"])
+        self.request("GET", body["audio"], headers={"Range": "bytes=2-5"})
+        self.assertAlmostEqual(entry.stat().st_mtime, time.time(), delta=5)
+
+    def test_a_new_entry_trims_the_cache(self) -> None:
+        self.start(limit=100)  # smaller than one entry: only the piece in use stays
+        _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.age(first["audio"])
+        _, second = self.speak({"text": "Hello.", "voice": "af_heart"})
+        self.assertEqual(self.request("GET", first["audio"])[0], 404)
+        self.assertEqual(self.request("GET", second["audio"])[0], 200)
+
+    def test_reports_the_cache_size(self) -> None:
+        self.start()
+        self.speak({"text": "Hi.", "voice": "af_heart"})
+        status, _, data = self.request("GET", "/api/cache")
+        stats = json.loads(data)
+        size = sum(path.stat().st_size for path in self.cache_dir.iterdir())
+        self.assertEqual((status, stats), (200, {"bytes": size, "pieces": 1, "limit": speech_cache.LIMIT, "lowDisk": False}))
+
+    def test_clears_the_cache_but_keeps_the_pieces_in_use(self) -> None:
+        self.start()
+        _, old = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.age(old["audio"])
+        _, new = self.speak({"text": "Hello.", "voice": "af_heart"})
+        sizes = {audio: sum(p.stat().st_size for p in self.cache_dir.glob(audio.split("/")[-1].replace(".wav", ".*")))
+                 for audio in (old["audio"], new["audio"])}
+        status, _, data = self.request("POST", "/api/cache/clear", b"{}")
+        self.assertEqual((status, json.loads(data)), (200, {"cleared": sizes[old["audio"]], "kept": sizes[new["audio"]]}))
+        self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual(len(self.synth.calls), 3)  # the cleared piece was made again
+
+    def test_clear_keeps_pieces_used_in_the_last_hour(self) -> None:
+        self.start()
+        _, recent = self.speak({"text": "Hi.", "voice": "af_heart"})
+        _, old = self.speak({"text": "Hello.", "voice": "af_heart"})
+        self.age(recent["audio"], 1800)
+        self.age(old["audio"], 2 * speech_cache.PROTECT)
+        status, _, data = self.request("POST", "/api/cache/clear", b"{}")
+        self.assertEqual(status, 200)
+        body = json.loads(data)
+        self.assertGreater(body["cleared"], 0)
+        self.assertGreater(body["kept"], 0)
+        self.assertEqual(self.request("GET", recent["audio"])[0], 200)
+        self.assertEqual(self.request("GET", old["audio"])[0], 404)
+
+    def test_clearing_needs_an_empty_json_object(self) -> None:
+        self.start()
+        _, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.age(body["audio"])
+        for sent, content_type, expected in ((b"{}", "text/plain", 415), (b"[]", "application/json", 400),
+                                             (b"not json", "application/json", 400),
+                                             (b'{"all": true}', "application/json", 400)):
+            status, _, data = self.request("POST", "/api/cache/clear", sent, {"Content-Type": content_type})
+            self.assertEqual(status, expected, sent)
+            self.assertIn("error", json.loads(data))
+        self.assertEqual(self.request("GET", body["audio"])[0], 200)  # none of them cleared anything
+
+    def test_a_piece_that_cant_be_marked_as_used_is_still_answered(self) -> None:
+        self.start()
+        _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
+        with mock.patch.object(speech_cache.os, "utime", side_effect=PermissionError(1, "Operation not permitted")):
+            status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
+            self.assertEqual((status, again), (200, first))
+            self.assertEqual(self.request("GET", first["audio"])[0], 200)
+
+    def test_answers_404_for_a_piece_deleted_while_it_was_being_served(self) -> None:
+        self.start()
+        gone = self.cache_dir / ("0" * 64 + ".wav")
+        with mock.patch.object(server.SpeechService, "audio_file", return_value=gone):
+            self.assertEqual(self.request("GET", f"/api/audio/{gone.name}")[0], 404)
+
+    def test_answers_500_when_the_cache_size_cant_be_read(self) -> None:
+        self.start()
+        with mock.patch.object(speech_cache.SpeechCache, "stats", side_effect=OSError("disk gone")):
+            status, _, data = self.request("GET", "/api/cache")
+        self.assertEqual(status, 500)
+        self.assertIn("cache", json.loads(data)["error"])
+
+    def test_answers_500_when_the_cache_cant_be_cleared(self) -> None:
+        self.start()
+        with mock.patch.object(speech_cache.SpeechCache, "clear", side_effect=OSError("disk gone")):
+            status, _, data = self.request("POST", "/api/cache/clear", b"{}")
+        self.assertEqual(status, 500)
+        self.assertIn("cache", json.loads(data)["error"])
+
+    def test_answers_500_naming_the_cache_for_an_unexpected_error_while_clearing(self) -> None:
+        self.start()
+        with mock.patch.object(speech_cache.SpeechCache, "clear", side_effect=RuntimeError("boom")):
+            with self.assertLogs("voisynk", "ERROR") as logs:
+                status, _, data = self.request("POST", "/api/cache/clear", b"{}")
+        self.assertEqual(status, 500)
+        self.assertEqual(json.loads(data), {"error": "Speech cache error: boom"})
+        self.assertIn("cache request failed", logs.output[0])
 
     def test_synthesizes_identical_concurrent_requests_once(self) -> None:
         gate = threading.Event()
@@ -450,6 +567,7 @@ class BrowserAccessTest(unittest.TestCase):
         self.server.server_close()
 
     request = ServerTest.request
+    age = ServerTest.age
 
     def test_answers_an_allowed_origin_and_says_so(self) -> None:
         body = json.dumps({"text": "Hi.", "voice": "af_heart"}).encode()
@@ -479,6 +597,19 @@ class BrowserAccessTest(unittest.TestCase):
         status, _, _ = self.request("POST", "/api/speech", body, {"Host": f"127.0.0.1:{self.port + 1}"})
         self.assertEqual(status, 403)
         self.assertEqual(self.synth.calls, [])
+
+    def test_refuses_to_clear_the_cache_for_another_origin(self) -> None:
+        _, _, data = self.request("POST", "/api/speech", json.dumps({"text": "Hi.", "voice": "af_heart"}).encode())
+        audio = json.loads(data)["audio"]
+        self.age(audio)  # old enough that a clear would delete it
+        status, _, _ = self.request("POST", "/api/cache/clear", b"{}", {"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+        self.assertEqual(self.request("GET", audio)[0], 200)
+        self.age(audio)  # that GET counted as a use
+        status, _, data = self.request("POST", "/api/cache/clear", b"{}", {"Origin": self.APP})
+        self.assertEqual(status, 200)
+        self.assertGreater(json.loads(data)["cleared"], 0)
+        self.assertEqual(self.request("GET", audio)[0], 404)
 
     def test_answers_a_malformed_request_line_with_400(self) -> None:
         with socket.create_connection(("127.0.0.1", self.port), timeout=3) as sock:
