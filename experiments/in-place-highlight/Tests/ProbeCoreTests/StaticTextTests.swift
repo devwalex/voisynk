@@ -59,4 +59,21 @@ final class StaticTextTests: XCTestCase {
         XCTAssertEqual(pieces(of: TextRange(start: 2, length: 5), lengths: [3]),
                        [Piece(index: 0, range: TextRange(start: 2, length: 1))])
     }
+
+    func testTheNearestCommonAncestorOfTwoChains() {
+        // Each chain runs from an element up to the root.
+        XCTAssertEqual(commonAncestor([1, 10, 100, 1000], [2, 20, 100, 1000], same: ==), 100)
+    }
+
+    func testTheSameElementIsItsOwnCommonAncestor() {
+        XCTAssertEqual(commonAncestor([1, 10], [1, 10], same: ==), 1)
+    }
+
+    func testAnElementInsideTheOtherHasTheOtherAsCommonAncestor() {
+        XCTAssertEqual(commonAncestor([1, 10, 100], [10, 100], same: ==), 10)
+    }
+
+    func testChainsWithNothingInCommonHaveNoCommonAncestor() {
+        XCTAssertNil(commonAncestor([1], [2], same: ==))
+    }
 }

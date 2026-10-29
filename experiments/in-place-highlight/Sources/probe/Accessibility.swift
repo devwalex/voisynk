@@ -292,6 +292,16 @@ func textMarkers(_ element: AXUIElement, text: String, screens: [Bounds], window
     return Located(report: report, rectangles: { ask(timing: false) }, hasText: true)
 }
 
+/// An element and its parents, up to the top.
+func ancestors(of element: AXUIElement) -> [AXUIElement] {
+    var chain = [element]
+    while chain.count < 500, let parent = attribute(chain[chain.count - 1], kAXParentAttribute).0,
+          CFGetTypeID(parent) == AXUIElementGetTypeID() {
+        chain.append(parent as! AXUIElement)
+    }
+    return chain
+}
+
 /// How many elements `staticText` looks at before it stops: a long page has thousands, each a call or two.
 let staticTextLimit = 5000
 
@@ -300,6 +310,26 @@ let staticTextLimit = 5000
 func staticText(_ element: AXUIElement, text: String, screens: [Bounds], window: Bounds?) -> Located {
     var report = WayReport(name: "static text", result: "works")
     let collectStart = DispatchTime.now().uptimeNanoseconds
+    // Look only under the nearest element holding both ends of the selection, when the app says where they are: a
+    // long page or conversation has far more static texts than the limit.
+    var root = element, rootName = "the focused element"
+    var first: AXUIElement?
+    if let selection = attribute(element, "AXSelectedTextMarkerRange").0,
+       CFGetTypeID(selection) == AXTextMarkerRangeGetTypeID() {
+        let range = selection as! AXTextMarkerRange
+        func holder(of marker: AXTextMarker) -> AXUIElement? {
+            guard let value = parameterized(element, "AXUIElementForTextMarker", marker).0,
+                  CFGetTypeID(value) == AXUIElementGetTypeID()
+            else { return nil }
+            return (value as! AXUIElement)
+        }
+        first = holder(of: AXTextMarkerRangeCopyStartMarker(range))
+        if let first, let last = holder(of: AXTextMarkerRangeCopyEndMarker(range)),
+           let common = commonAncestor(ancestors(of: first), ancestors(of: last), same: { CFEqual($0, $1) }) {
+            root = common
+            rootName = "the selection's common ancestor"
+        }
+    }
     var texts: [(element: AXUIElement, value: String)] = []
     var visited = 0
     func collect(_ node: AXUIElement) {
@@ -311,13 +341,13 @@ func staticText(_ element: AXUIElement, text: String, screens: [Bounds], window:
         }
         (attribute(node, kAXChildrenAttribute).0 as? [AXUIElement])?.forEach(collect)
     }
-    collect(element)
+    collect(root)
     report.setupMs = milliseconds(since: collectStart)
-    report.wordRanges = "AXStaticText, \(texts.count) in \(visited) elements"
+    report.wordRanges = "AXStaticText, \(texts.count) in \(visited) elements under \(rootName)"
         + (visited == staticTextLimit ? ", stopped at the limit" : "")
     guard !texts.isEmpty else {
         report.result = "not supported"
-        report.error = "no AXStaticText inside the focused element"
+        report.error = "no AXStaticText inside \(rootName)"
         return Located(report: report, rectangles: { [] }, hasText: false)
     }
 
@@ -325,12 +355,7 @@ func staticText(_ element: AXUIElement, text: String, screens: [Bounds], window:
     let joined = Array(texts.map(\.value).joined().utf16)
     // Look first from the static text holding the selection's start, when the app says which one that is.
     var hint = 0
-    if let selection = attribute(element, "AXSelectedTextMarkerRange").0,
-       CFGetTypeID(selection) == AXTextMarkerRangeGetTypeID(),
-       let first = parameterized(element, "AXUIElementForTextMarker",
-                                 AXTextMarkerRangeCopyStartMarker(selection as! AXTextMarkerRange)).0,
-       CFGetTypeID(first) == AXUIElementGetTypeID(),
-       let index = texts.firstIndex(where: { CFEqual($0.element, first) }) {
+    if let first, let index = texts.firstIndex(where: { CFEqual($0.element, first) }) {
         hint = lengths[..<index].reduce(0, +)
     }
     guard let found = findSelection(text, in: String(decoding: joined, as: UTF16.self), near: hint) else {

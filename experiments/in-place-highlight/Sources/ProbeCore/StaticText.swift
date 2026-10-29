@@ -58,3 +58,9 @@ public func pieces(of range: TextRange, lengths: [Int]) -> [Piece] {
     }
     return found
 }
+
+/// The first element of `b`'s chain that's also in `a`'s, each chain running from an element up to the root: the
+/// nearest element holding both. Nil when they share none.
+public func commonAncestor<Element>(_ a: [Element], _ b: [Element], same: (Element, Element) -> Bool) -> Element? {
+    b.first { element in a.contains { same($0, element) } }
+}
