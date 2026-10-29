@@ -75,7 +75,10 @@ export function shrink(highlight: Highlight): Highlight {
   return { ...highlight, mode: "bar", pending: null, pinned: false };
 }
 
-/** Full, and the word no longer moves it: the words couldn't be placed or were lost, or the panel closed or shows a notice. */
+/**
+ * Full, and the word no longer moves it: the words couldn't be placed or were lost, or the panel closed or shows a
+ * notice.
+ */
 export function settle(highlight: Highlight): Highlight {
   return { ...highlight, mode: "full", pending: null, live: false, settled: true };
 }
