@@ -28,6 +28,23 @@
 
 ---
 
+## What changed while executing (2026-10-29)
+
+Task 0 and the first two tasks ran as subagents; the permission check then refused further subagent starts, so, as agreed with the user, Tasks 3–12 were applied in the main session straight from this plan's text, and each commit was compared with the prototype's commit for that task: all twelve came out identical. A review agent read each layer once it was done, and their findings were fixed in four commits:
+
+| After | Commit | What changed, and why |
+| --- | --- | --- |
+| 6 (pure logic) | `3149a63` | An ignored character the copy has too is matched (text copied from the web keeps U+200B); a range running past the end of the text is still shifted (Mail's last word); `findSelection` skips what only apps' text has, so static text finds a selection past U+200B; the pick-up skips 20 words, not 19; a floating window is found, and only windows in its layer cover it; a colour must be ASCII hex; an error quotes only the first 80 characters of a line. Swift 86 → 92. |
+| 7 (the session) | `49b5d44` | A hung app, or a matched word that loses its rectangle (a re-rendered page), is lost after 2 s (`LossWatch`); lines are followed once per run-loop turn and not after the input closes; 0×0 rectangles are neither drawn nor used; words and bands are cut to the app's window (`clipped`); the switches are tried when there's no focused element, and the reason says what each did; SIGPIPE is ignored and SIGTERM/SIGINT clear up; the layer is made on the first drawing and again when the screens change; the session's own windows don't count as covering; Voisynk in front is notPlaced. Swift 92 → 97. |
+| 10 (Rust) | `4f8398d` | A selection reading ends the last highlight and waits up to 2 s for its helper to exit before reading, so the old helper's switch can't go off under the new one; each session has an id carried by "read", `highlight_word` and "highlight-state"; lines go through a writer thread; a session ended while it started is ended, not orphaned; opening the screen picker and turning the setting off end the highlight and tell the panel; a native close ends it; `fit_panel` replaces the panel's `setSize` and keeps it on its screen; a colour that isn't #rrggbb falls back to the default; the helper tests take turns (on macOS another test's helper could inherit a pipe). Rust 87 → 91. |
+| 12 (the panel) | `2de5193` | A notice, a helper error and closing settle the panel full; one tree keeps the reading view mounted between the bar and the full panel; the bar drags from anywhere but its controls (`data-tauri-drag-region="deep"`); the panel uses the session id; the hold timer fires at its own time; the colour is saved once it rests for 150 ms; the bar's voice menu is capped so its buttons stay. |
+
+Final counts: Swift 97, the probe 20, Rust 91, desktop 60; Core 339 and browser 17 unchanged.
+
+Left as they are, by decision: a pick-up may land inside an app's word (requiring word starts would break texts an app runs together); lines mixing kinds are accepted (the app writes every line); `collectStaticTexts` checks its time between elements only (each call has the 1 s messaging timeout); the slot-and-id logic in `lib.rs` has no unit tests of its own (it needs the app; the session's end is tested in `highlight.rs`, the rest is the check on the Mac).
+
+---
+
 ## File map
 
 | File | Task | Responsibility |

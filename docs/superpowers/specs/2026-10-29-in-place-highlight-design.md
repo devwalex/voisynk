@@ -210,3 +210,13 @@ The user runs, on the Mac, from a checklist in the plan:
 - Asking browsers for positions early, so pages opened later have them.
 - Scrolling the app to keep the word in view.
 - Clipboard reads and the main reader window.
+
+## After review (2026-10-29)
+
+The reviews of the built code changed these (the plan's "What changed while executing" has the details):
+
+- **Lost** also when the app stops answering for 2 s, or the matched spoken word gets no rectangle for 2 s (the page re-rendered). A session that never starts is notPlaced; one that crashes after placing the words is lost.
+- **Drawing:** 0×0 rectangles are neither drawn nor used to decide on or off screen; words and bands are cut to the app's window.
+- **Switches** are tried when the app reports no focused element too; the notPlaced reason says what each did.
+- **Sessions carry an id:** the "read" event, `highlight_word` and "highlight-state" all carry it, and anything for another session is dropped. A selection reading ends the last session and waits up to 2 s for its helper to exit, so the old helper's switch can't go off under the new reading. The screen picker opening and the setting turned off end the session and tell the panel (lost, so it goes full).
+- **The panel** resizes through `fit_panel`, which keeps it inside its screen's usable area; the bar drags from anywhere but its controls.
