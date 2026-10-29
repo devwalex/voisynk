@@ -144,3 +144,16 @@ final class OnScreenTests: XCTestCase {
         XCTAssertFalse(isOnScreen(word(100, 100), window: window, screens: screens, above: nil))
     }
 }
+
+final class ClippedTests: XCTestCase {
+    let window = Bounds(x: 0, y: 100, width: 800, height: 600)
+
+    func testRectanglesAreCutToTheWindowAndThoseOutsideDropped() {
+        let rects = [word(100, 200), Bounds(x: 100, y: 690, width: 300, height: 20), word(100, 750)]
+        XCTAssertEqual(clipped(rects, to: window), [word(100, 200), Bounds(x: 100, y: 690, width: 300, height: 10)])
+    }
+
+    func testWithoutAWindowNothingIsCut() {
+        XCTAssertEqual(clipped([word(100, 950)], to: nil), [word(100, 950)])
+    }
+}

@@ -5,6 +5,8 @@ import VoisynkMacCore
 /// shows on every Space and over full-screen apps, like the app's panel.
 @MainActor
 final class Layer {
+    /// The screens' frames when the layer was made: a layer for other screens must be made again.
+    let frames = NSScreen.screens.map(\.frame)
     private var windows: [(NSWindow, HighlightView)] = []
     private var shown: (word: [Bounds], sentence: [Bounds], style: HighlightStyle?) = ([], [], nil)
 

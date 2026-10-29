@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import os
 import VoisynkMacCore
 
 // `voisynk-mac highlight`: one reading's in-place highlighting. The desktop app writes lines of JSON to it (the text,
@@ -8,6 +9,12 @@ import VoisynkMacCore
 
 /// How often the session asks again where the word is.
 let followInterval: TimeInterval = 0.1
+
+/// How long the app may stop answering, or the matched word go without a rectangle, before the text counts as lost.
+let lossLimit: TimeInterval = 2
+
+/// Set by the reading thread when the input closes: the main thread then stops following, and ends.
+let inputClosed = OSAllocatedUnfairLock(initialState: false)
 
 @MainActor
 final class Session {
@@ -21,7 +28,10 @@ final class Session {
     /// What the app was last told: nil until the first word is placed.
     private var onScreen: Bool?
     private var lost = false
-    private let layer = Layer()
+    private var watch = LossWatch(limit: lossLimit)
+    private var followQueued = false
+    /// Made on the first drawing, and again when the screens change.
+    private var layer: Layer?
 
     init(pid: pid_t, style: HighlightStyle) {
         self.application = AXUIElementCreateApplication(pid)
@@ -31,6 +41,7 @@ final class Session {
 
     /// Find the words and say whether they're placed.
     func start(text: String) {
+        guard pid != getppid() else { return say(.notPlaced(reason: "Voisynk is in front")) }
         let (attempt, change) = locate(application, text: text)
         self.change = change
         switch attempt {
@@ -50,53 +61,83 @@ final class Session {
             case let .word(word, sentence):
                 self.word = word
                 self.sentence = sentence
-                follow()
+                queueFollow()
             case let .style(style):
                 self.style = style
-                follow()
+                queueFollow()
             }
         } catch {
             FileHandle.standardError.write(Data("voisynk-mac highlight: \(error)\n".utf8))
         }
     }
 
-    /// Ask where the word and sentence are now, say when the word comes on or goes off screen, and draw them.
-    func follow() {
-        guard let located, !lost else { return }
-        if NSRunningApplication(processIdentifier: pid)?.isTerminated ?? true {
-            return lose("the app quit")
+    /// Follow once in this turn of the run loop, however many lines arrived in it.
+    private func queueFollow() {
+        guard !followQueued else { return }
+        followQueued = true
+        onMain {
+            self.followQueued = false
+            self.follow()
         }
-        if isGone(located.element) { return lose("the text is gone") }
-        let wordRects = word.map { appRanges(of: $0, words: located.words, ranges: located.ranges) }
-            .map { $0.compactMap(located.rectangle) } ?? []
-        let sentenceRects = style.sentenceBand ? sentence.map {
-            lineBands(appRanges(of: $0, words: located.words, ranges: located.ranges).compactMap(located.rectangle))
-        } ?? [] : []
+    }
+
+    /// Ask where the word and sentence are now, say when the word comes on or goes off screen, and draw them, cut to
+    /// the app's window.
+    func follow() {
+        guard let located, !lost, !inputClosed.withLock({ $0 }) else { return }
+        guard kill(pid, 0) == 0 || errno == EPERM else { return lose("the app quit") }
+        switch liveness(located.element) {
+        case .gone:
+            return lose("the text is gone")
+        case .notAnswering:
+            if let reason = watch.check(answering: false, wordWithoutRectangle: false, now: Date()) { lose(reason) }
+            return
+        case .alive:
+            break
+        }
+        let wordRanges = word.map { appRanges(of: $0, words: located.words, ranges: located.ranges) } ?? []
+        let wordRects = wordRanges.compactMap(located.rectangle).filter(isReal)
+        if let reason = watch.check(answering: true, wordWithoutRectangle: !wordRanges.isEmpty && wordRects.isEmpty,
+                                    now: Date()) {
+            return lose(reason)
+        }
+        let window = windowBounds(of: located.element)
         // A word without a rectangle (unmatched, or no word) keeps the last state.
         if let first = wordRects.first {
-            let window = windowBounds(of: located.element)
-            let above = window.flatMap {
-                windowsAbove(onScreenWindows(), appPID: pid, appWindow: $0, ownPID: getppid())
-            }
+            let others = onScreenWindows().filter { $0.pid != getpid() }  // not this session's own layer
+            let above = window.flatMap { windowsAbove(others, appPID: pid, appWindow: $0, ownPID: getppid()) }
             let visible = isOnScreen(first, window: window, screens: screenBounds(), above: window == nil ? [] : above)
             if visible != onScreen {
                 onScreen = visible
                 say(visible ? .onScreen : .offScreen)
             }
         }
-        let showing = onScreen == true
-        layer.show(word: showing ? wordRects : [], sentence: showing ? sentenceRects : [], style: style)
+        guard onScreen == true else { return layer?.show(word: [], sentence: [], style: style) ?? () }
+        let bands = style.sentenceBand ? sentence.map {
+            lineBands(appRanges(of: $0, words: located.words, ranges: located.ranges).compactMap(located.rectangle)
+                .filter(isReal))
+        } ?? [] : []
+        draw(word: clipped(wordRects, to: window), sentence: clipped(bands, to: window))
+    }
+
+    private func draw(word: [Bounds], sentence: [Bounds]) {
+        if layer?.frames != NSScreen.screens.map(\.frame) {
+            layer?.clear()
+            layer = Layer()
+        }
+        layer?.show(word: word, sentence: sentence, style: style)
     }
 
     private func lose(_ reason: String) {
         lost = true
-        layer.clear()
+        layer?.clear()
+        layer = nil
         say(.lost(reason: reason))
     }
 
-    /// The input closed: clear the highlight, put back any switch, and exit.
+    /// The input closed, or the session was told to stop: clear the highlight, put back any switch, and exit.
     func end() -> Never {
-        layer.clear()
+        layer?.clear()
         if let change { setBack(change, on: application) }
         exit(0)
     }
@@ -107,10 +148,17 @@ final class Session {
     }
 }
 
+/// A rectangle above 0×0: Chromium gives 0×0 for some words (at one point), which must be neither drawn nor used.
+func isReal(_ rect: Bounds) -> Bool {
+    rect.width > 0 && rect.height > 0
+}
+
 /// Run a session: read the first line, find the words, then follow each word until the input closes.
 @MainActor
 func runHighlight() throws -> Never {
     guard AXIsProcessTrusted() else { throw Failure.accessibility }
+    // A closed output (Voisynk gone) must not kill the session before it puts a switch back: writes just fail.
+    signal(SIGPIPE, SIG_IGN)
     guard let first = readLine() else { exit(0) }
     guard case let .start(text, style) = try parseInput(first) else {
         throw Failure("The first line must carry the text and the style.")
@@ -124,22 +172,33 @@ func runHighlight() throws -> Never {
 
     // Lines are read on another thread and handled on the main one, where the windows are.
     let reader = Thread {
-        let main = CFRunLoopGetMain()
         while let line = readLine() {
-            CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
-                MainActor.assumeIsolated { session.receive(line) }
-            }
-            CFRunLoopWakeUp(main)
+            onMain { session.receive(line) }
         }
-        CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
-            MainActor.assumeIsolated { () -> Void in session.end() }
-        }
-        CFRunLoopWakeUp(main)
+        inputClosed.withLock { $0 = true }
+        onMain { session.end() }
     }
     reader.start()
+    // Told to stop (Voisynk quitting, or killed by a terminal), it still clears up.
+    let stops = [SIGTERM, SIGINT].map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+        source.setEventHandler { onMain { session.end() } }
+        source.resume()
+        return source
+    }
     let timer = Timer(timeInterval: followInterval, repeats: true) { _ in
         MainActor.assumeIsolated { session.follow() }
     }
     RunLoop.main.add(timer, forMode: .common)
-    while true { RunLoop.main.run(until: .distantFuture) }
+    withExtendedLifetime(stops) { () -> Never in
+        while true { RunLoop.main.run(until: .distantFuture) }
+    }
+}
+
+/// Run `work` on the main thread, through its run loop: the session's async main spins RunLoop.main itself, inside
+/// which the main dispatch queue never runs, so DispatchQueue.main and main-actor tasks would never start.
+func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated(work) }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
 }

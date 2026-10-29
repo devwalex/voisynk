@@ -160,22 +160,17 @@ func ancestors(of element: AXUIElement) -> [AXUIElement] {
     return chain
 }
 
-/// Whether a way's words are in place: at least half of them with a rectangle above 0×0.
-func placed(_ located: Located) -> Bool {
-    placesWords(located.ranges.map { $0.flatMap(located.rectangle) }, rangeTextMismatches: 0)
-}
-
-/// The three ways in order: the first that places the words, or why none did.
+/// The three ways in order: the first that places at least half the words with a rectangle above 0×0, or why none
+/// did. Each way's rectangles are asked for once.
 func findWords(_ element: AXUIElement, text: String) -> Attempt {
     var reasons: [String] = []
     for way in [plainRanges, textMarkers, staticText] {
         switch way(element, text) {
-        case let .found(located) where placed(located):
-            return .found(located)
         case let .found(located):
-            let rects = located.ranges.compactMap { $0.flatMap(located.rectangle) }
-            reasons.append(rects.isEmpty ? "\(located.way): no rectangles"
-                                         : "\(located.way): fewer than half the words placed (0×0 or none)")
+            let rects = located.ranges.map { $0.flatMap(located.rectangle) }
+            if placesWords(rects, rangeTextMismatches: 0) { return .found(located) }
+            let why = rects.contains { $0 != nil } ? "fewer than half the words placed (0×0 or none)" : "no rectangles"
+            reasons.append("\(located.way): \(why)")
         case let .failed(reason):
             reasons.append(reason)
         }
@@ -195,33 +190,40 @@ let switches = ["AXManualAccessibility", "AXEnhancedUserInterface"]
 /// How long to wait for the app to build its tree after a switch.
 let switchWait: TimeInterval = 3
 
-/// Find the words in the front app's focused element, setting a Chromium switch when no way places them: asked again
-/// every 0.25 s for up to 3 s. A switch that doesn't help is set back at once; the one that helps is returned, to be
-/// set back when the session ends.
+/// Find the words in the front app's focused element, setting a Chromium switch when no way places them (or when the
+/// app reports no focused element: an Electron app may have none until its tree is built), asked again every 0.25 s
+/// for up to 3 s. A switch that doesn't help is set back at once; the one that helps is returned, to be set back when
+/// the session ends. The reason for not placing them says what each switch did.
 @MainActor
 func locate(_ application: AXUIElement, text: String) -> (Attempt, Switch?) {
-    func focused() -> AXUIElement? {
-        if let element = focusedElement(of: application) { return element }
-        Thread.sleep(forTimeInterval: 0.3)  // five apps in the probe needed a second ask
-        return focusedElement(of: application)
+    func attempt() -> Attempt {
+        guard let element = focusedElement(of: application) else {
+            return .failed("the app reports no focused element")
+        }
+        return findWords(element, text: text)
     }
-    guard let element = focused() else { return (.failed("the app reports no focused element"), nil) }
-    let first = findWords(element, text: text)
-    if case .found = first { return (first, nil) }
+    var first = attempt()
+    if case .failed = first, focusedElement(of: application) == nil {
+        Thread.sleep(forTimeInterval: 0.3)  // five apps in the probe needed a second ask
+        first = attempt()
+    }
+    guard case let .failed(reason) = first else { return (first, nil) }
+    var tried: [String] = []
     for name in switches {
         let was = attribute(application, name).0 as? Bool ?? false
-        guard AXUIElementSetAttributeValue(application, name as CFString, kCFBooleanTrue) == .success else { continue }
+        guard AXUIElementSetAttributeValue(application, name as CFString, kCFBooleanTrue) == .success else {
+            tried.append("\(name) refused")
+            continue
+        }
         let deadline = Date(timeIntervalSinceNow: switchWait)
         repeat {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
-            if let element = focusedElement(of: application),
-               case let .found(located) = findWords(element, text: text) {
-                return (.found(located), Switch(name: name, was: was))
-            }
+            if case let .found(located) = attempt() { return (.found(located), Switch(name: name, was: was)) }
         } while Date() < deadline
         AXUIElementSetAttributeValue(application, name as CFString, was ? kCFBooleanTrue : kCFBooleanFalse)
+        tried.append("\(name) didn't help")
     }
-    return (first, nil)
+    return (.failed(([reason] + tried).joined(separator: "; ")), nil)
 }
 
 /// Put a switch back as it was.

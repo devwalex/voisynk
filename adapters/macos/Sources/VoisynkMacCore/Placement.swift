@@ -92,3 +92,14 @@ public func isOnScreen(_ word: Bounds, window: Bounds?, screens: [Bounds], above
     let middle = CGPoint(x: rect.midX, y: rect.midY)
     return screens.contains { cgRect($0).contains(middle) } && !above.contains { cgRect($0).contains(middle) }
 }
+
+/// The rectangles cut to the app's window, dropping those wholly outside it, so nothing is drawn over other windows
+/// or the Dock; unchanged when the window isn't known.
+public func clipped(_ rects: [Bounds], to window: Bounds?) -> [Bounds] {
+    guard let window else { return rects }
+    return rects.compactMap { rect in
+        let part = cgRect(rect).intersection(cgRect(window))
+        guard !part.isNull, part.width > 0, part.height > 0 else { return nil }
+        return Bounds(x: part.minX, y: part.minY, width: part.width, height: part.height)
+    }
+}

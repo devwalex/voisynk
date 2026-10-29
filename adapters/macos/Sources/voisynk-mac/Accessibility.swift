@@ -60,9 +60,18 @@ func rangeValue(location: Int, length: Int) -> AXValue? {
     return AXValueCreate(.cfRange, &range)
 }
 
-/// Whether the element is gone (its window closed, the page went away).
-func isGone(_ element: AXUIElement) -> Bool {
-    attribute(element, kAXRoleAttribute).1 == .invalidUIElement
+/// Whether an element still answers: gone (its window closed, the page went away), not answering (the app hung: a call
+/// gives up after the messaging timeout), or alive.
+enum Liveness {
+    case alive, gone, notAnswering
+}
+
+func liveness(_ element: AXUIElement) -> Liveness {
+    switch attribute(element, kAXRoleAttribute).1 {
+    case .invalidUIElement: .gone
+    case .cannotComplete: .notAnswering
+    default: .alive
+    }
 }
 
 /// Every screen's frame in Accessibility's space.
