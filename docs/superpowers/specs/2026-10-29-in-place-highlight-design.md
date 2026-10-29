@@ -1,6 +1,6 @@
 # In-place highlighting: selections, through Accessibility
 
-> Status: Draft, for review.
+> Status: Approved. Plan: `docs/superpowers/plans/2026-10-29-in-place-highlight.md`.
 > Date: 2026-10-29
 > Core sub-project 4e, step 2a. Built from the probe's findings (`experiments/in-place-highlight/FINDINGS.md`, spec `2026-10-28-in-place-highlight-probe-design.md`).
 > Next: **4e step 2b**, in-place highlighting for screen-picker reads (Vision's word boxes), then **4e step 2c**, OCR for selections in apps that give no positions. Each gets its own spec. 4d (reading quality) is separate.
@@ -29,10 +29,11 @@ adapters/macos/
 ├── Sources/VoisynkMacCore/
 │   ├── Words.swift          # moved from the probe's ProbeCore: words, matching (now forgiving), sameText
 │   ├── StaticText.swift     # moved: findSelection, pieces, commonAncestor
-│   ├── Placement.swift      # moved: placesWords; new: line bands, the off-screen rule
+│   ├── Placement.swift      # moved: placesWords and the coordinate functions; new: line bands, the off-screen rule
 │   └── HighlightMessage.swift  # new: the session's input and output lines
 ├── Sources/voisynk-mac/
-│   ├── main.swift           # gains the "highlight" command
+│   ├── VoisynkMac.swift     # was main.swift; gains the "highlight" command
+│   ├── Accessibility.swift  # the Accessibility calls, the screens and the on-screen windows
 │   ├── Locate.swift         # the three ways, the switch, the time limit (from the probe's Accessibility.swift)
 │   ├── Session.swift        # the input loop, the 100 ms follow, the state reports
 │   └── Layer.swift          # the see-through windows and their drawing (from the probe's Overlay.swift)
@@ -48,6 +49,8 @@ apps/desktop/src/
 ├── panel/mode.ts            # new: bar or panel, from the session's states (pure, tested)
 └── settings/SettingsWindow.tsx  # the "Highlight in the app" section
 ```
+
+`main.swift` becomes `VoisynkMac.swift`: once the target has more than one file, SwiftPM compiles a file named `main.swift` as top-level code, which can't sit beside `@main`.
 
 The probe (`experiments/in-place-highlight/`) imports the moved code from `VoisynkMacCore` instead of keeping its own, so it keeps building. Its ProbeCore keeps only what the helper doesn't need (the rectangle checks, coordinates and timing figures).
 
@@ -133,7 +136,8 @@ A style line redraws at once.
 - The panel sends word and sentence ranges with a Tauri command (`highlight_word`); the app writes them to the session's input. Style changes go the same way.
 - The session's output lines become `highlight-state` events to the panel.
 - The session ends (its input is closed) when a new reading starts, when the panel closes, and when Voisynk quits. It isn't ended when the reading reaches its end, so playing again from the start highlights again.
-- The session exiting on its own, or not starting, counts as lost.
+- The session exiting on its own counts as lost once it has placed the words; before it has answered at all, as notPlaced. One that can't start is notPlaced.
+- Turning the setting off during a reading ends the session and sends the panel notPlaced ("Highlight in the app is off"), so it goes full.
 
 ### Bar or panel (`mode.ts`)
 
@@ -144,7 +148,9 @@ A pure function of the session's states, the time each arrived, and whether the 
 - **offScreen**, held for 0.5 s: **full**; back **onScreen** for 0.5 s: **bar**.
 - **notPlaced**, **lost**, or the full-panel button pressed: **full** until the reading ends.
 
-The bar is about 300 × 44 pt, placed like the panel (next to the text, the pointer or a corner, by the panel-position setting), and the panel window resizes between the two.
+The bar keeps the panel's width (420 pt) and is one row high: play/pause, speed, voice, "Show the text" (▤) and close. The window stays where the panel was placed (next to the text, the pointer or a corner, by the panel-position setting) and resizes between the two.
+
+The panel sends the word and sentence on every change of Core's state. While Core has no current word (starting, buffering) it sends nothing, so the last word stays highlighted; a stopped or finished reading, and a word Core couldn't place, send `null`.
 
 ### Settings
 
@@ -163,7 +169,7 @@ The Settings window gets a "Highlight in the app" section: a switch, a style pic
 
 ### The reading log
 
-One line per selection reading: "Highlight in the app: placed with static text (212 words, 3 unmatched)", or "Highlight in the app: not placed (every rectangle 0×0)", or "… lost (the window closed)". It's the place to look when an app misbehaves.
+The panel writes it (`log_note`) when the session says placed, notPlaced or lost: one line per selection reading, "Highlight in the app: placed with static text (212 words, 3 unmatched)", or "Highlight in the app: not placed (every rectangle 0×0)", or "… lost (the window closed)". It's the place to look when an app misbehaves.
 
 ## Error handling
 
