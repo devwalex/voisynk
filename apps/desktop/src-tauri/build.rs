@@ -12,6 +12,8 @@ const COMMANDS: &[&str] = &[
     "open_permission_settings",
     "picker_done",
     "open_text_file",
+    "highlight_word",
+    "highlight_end",
 ];
 
 fn main() {

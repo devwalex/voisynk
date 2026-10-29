@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "panel",
-  "description": "The panel: reads the picked text, saves the voice and speed, and offers System Settings when a permission is missing.",
+  "description": "The panel: reads the picked text, saves the voice and speed, offers System Settings when a permission is missing, and sends the spoken word to the highlight in the app.",
   "windows": [
     "panel"
   ],
@@ -17,6 +17,8 @@
     "allow-log-note",
     "allow-get-settings",
     "allow-update-settings",
-    "allow-open-permission-settings"
+    "allow-open-permission-settings",
+    "allow-highlight-word",
+    "allow-highlight-end"
   ]
 }

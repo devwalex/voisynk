@@ -15,7 +15,7 @@ mod setup;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
@@ -32,6 +32,7 @@ use tauri_plugin_store::StoreExt;
 
 use engine::{Engine, EngineStatus};
 use helper::{Capture, HelperError, Permissions, Selection};
+use highlight::{HighlightSession, HighlightState, Span};
 use paths::Paths;
 use placement::{place, Rect};
 use settings::Settings;
@@ -46,6 +47,10 @@ struct AppState {
     reading: AtomicBool,
     /// While the picker is open: the reading it belongs to, ended by picker_done or by closing the picker.
     picking: Mutex<Option<Reading>>,
+    /// The reading's highlight in the app it came from, while a selection reading is open in the panel.
+    highlight: Mutex<Option<HighlightSession>>,
+    /// Counts highlight sessions: an answer from a session that has since ended (or been replaced) isn't passed on.
+    highlight_generation: AtomicU64,
     /// The menu-bar items that show the two shortcuts.
     read_item: MenuItem<Wry>,
     pick_item: MenuItem<Wry>,
@@ -244,8 +249,10 @@ fn show_panel(app: &AppHandle, anchor: Option<Rect>) {
     let _ = panel.show();
 }
 
-/// Show the panel next to `anchor` with `text` to read, or with a short notice when there's nothing to read.
+/// Show the panel next to `anchor` with `text` to read, or with a short notice when there's nothing to read. A new
+/// reading ends the last one's highlight in the app.
 fn read_in_panel(app: &AppHandle, text: String, source: String, anchor: Option<Rect>, empty_notice: &str) {
+    end_highlight(app);
     show_panel(app, anchor);
     if text.trim().is_empty() {
         let _ = app.emit_to("panel", "notice", empty_notice);
@@ -260,15 +267,60 @@ fn report(app: &AppHandle, error: HelperError) {
     let _ = app.emit_to("panel", "helper-error", error);
 }
 
+// MARK: - highlighting in the app
+
+/// Highlight the reading of `text` in place, in the app in front, when the setting is on. The session's answers go to
+/// the panel as "highlight-state"; one that can't start is NotPlaced, so the panel stays full.
+fn start_highlight(app: &AppHandle, text: &str) {
+    end_highlight(app);
+    let state = app.state::<AppState>();
+    let settings = state.settings.lock().unwrap().highlight.clone();
+    if !settings.enabled || text.trim().is_empty() {
+        return;
+    }
+    let generation = state.highlight_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let handle = app.clone();
+    let on_state = move |answer: HighlightState| {
+        if handle.state::<AppState>().highlight_generation.load(Ordering::SeqCst) == generation {
+            let _ = handle.emit_to("panel", "highlight-state", answer);
+        }
+    };
+    let started = match &state.paths.helper {
+        Ok(helper) => HighlightSession::start(helper, text, &settings, on_state),
+        Err(error) => Err(error.clone()),
+    };
+    match started {
+        Ok(session) => *state.highlight.lock().unwrap() = Some(session),
+        Err(reason) => {
+            let _ = app.emit_to("panel", "highlight-state", HighlightState::NotPlaced { reason });
+        }
+    }
+}
+
+/// End the highlight in the app, if there is one: the helper clears it and exits.
+fn end_highlight(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.highlight_generation.fetch_add(1, Ordering::SeqCst);
+    let session = state.highlight.lock().unwrap().take();
+    if let Some(session) = session {
+        session.end();
+    }
+}
+
 // MARK: - the three ways to read
 
 fn read_selection(app: AppHandle) {
     let Some(reading) = begin_reading(&app) else { return };
     thread::spawn(move || {
         let _reading = reading;
+        end_highlight(&app);
         let helper = app.state::<AppState>().paths.helper.clone();
         match helper::run::<Selection>(&helper, &["selection"]) {
-            Ok(selection) => read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected"),
+            Ok(selection) => {
+                let text = selection.text.clone();
+                read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected");
+                start_highlight(&app, &text);
+            }
             Err(error) => report(&app, error),
         }
     });
@@ -369,6 +421,20 @@ fn log_note(state: State<AppState>, text: String) {
     state.engine.note(truncate(&text, LOG_NOTE_LIMIT));
 }
 
+/// The spoken word and its sentence, from the panel, for the highlight in the app.
+#[tauri::command]
+fn highlight_word(state: State<AppState>, word: Option<Span>, sentence: Option<Span>) {
+    if let Some(session) = state.highlight.lock().unwrap().as_mut() {
+        session.word(word, sentence);
+    }
+}
+
+/// The panel closed: the highlight in the app ends with it.
+#[tauri::command]
+fn highlight_end(app: AppHandle) {
+    end_highlight(&app);
+}
+
 #[tauri::command]
 fn get_settings(state: State<AppState>) -> Settings {
     state.settings.lock().unwrap().clone()
@@ -425,6 +491,18 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
     }
     if previous.device != saved.device {
         restart_engine_in_background(&app);
+    }
+    if previous.highlight != saved.highlight {
+        // A reading under way takes the new style at once; turned off, its highlight ends and the panel goes full.
+        if saved.highlight.enabled {
+            if let Some(session) = state.highlight.lock().unwrap().as_mut() {
+                session.style(&saved.highlight);
+            }
+        } else if state.highlight.lock().unwrap().is_some() {
+            end_highlight(&app);
+            let reason = "Highlight in the app is off".to_string();
+            let _ = app.emit_to("panel", "highlight-state", HighlightState::NotPlaced { reason });
+        }
     }
     let _ = app.emit("settings-changed", saved.clone());
     match problem {
@@ -612,6 +690,8 @@ pub fn run() {
             open_permission_settings,
             picker_done,
             open_text_file,
+            highlight_word,
+            highlight_end,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -629,6 +709,8 @@ pub fn run() {
                 settings: Mutex::new(settings.clone()),
                 reading: AtomicBool::new(false),
                 picking: Mutex::new(None),
+                highlight: Mutex::new(None),
+                highlight_generation: AtomicU64::new(0),
                 read_item,
                 pick_item,
             });
@@ -665,6 +747,7 @@ pub fn run() {
         .expect("error while building Voisynk")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                end_highlight(app);
                 app.state::<AppState>().engine.shutdown();
             }
         });
@@ -728,7 +811,7 @@ mod tests {
         let picker = include_str!("../capabilities/picker.json");
         let settings = include_str!("../capabilities/settings.json");
         let welcome = include_str!("../capabilities/welcome.json");
-        assert_eq!(allowed(panel), with(&["open_permission_settings"]));
+        assert_eq!(allowed(panel), with(&["highlight_end", "highlight_word", "open_permission_settings"]));
         assert_eq!(allowed(reader), with(&["open_text_file"]));
         assert_eq!(allowed(picker), ["picker_done"]);
         assert_eq!(
@@ -758,7 +841,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 11, "found: {commands:?}");
+        assert_eq!(commands.len(), 13, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
