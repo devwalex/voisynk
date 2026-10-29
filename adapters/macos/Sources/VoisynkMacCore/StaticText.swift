@@ -1,19 +1,24 @@
 import Foundation
 
 /// Where the copied text starts in `text` (an app's static texts joined end to end), skipping whitespace on either
-/// side: the first place from `hint` on where its first 32 non-whitespace characters line up, else the first before
-/// `hint`. The range ends at the copy's last character; at a difference it runs on past the copy's length, so
-/// `matchWords` shows where they part. Nil when the copy isn't there.
+/// side, and in `text` the units only an app's text has (`isIgnored`) unless the copy has them too: the first place
+/// from `hint` on where its first 32 non-whitespace characters line up, else the first before `hint`. The range ends
+/// at the copy's last character; at a difference it runs on past the copy's length, so `matchWords` shows where they
+/// part. Nil when the copy isn't there.
 public func findSelection(_ copied: String, in text: String, near hint: Int) -> TextRange? {
     let wanted = copied.utf16.filter { !isWhitespace($0) }
     guard !wanted.isEmpty else { return nil }
     let units = Array(text.utf16)
     let prefix = min(32, wanted.count)
+    /// Whether `text`'s unit at `j` is passed over before comparing it with the copy's `unit`.
+    func skipped(_ j: Int, before unit: UInt16) -> Bool {
+        isWhitespace(units[j]) || (isIgnored(units[j]) && units[j] != unit)
+    }
     func starts(at index: Int) -> Bool {
-        guard !isWhitespace(units[index]) else { return false }
+        guard !skipped(index, before: wanted[0]) else { return false }
         var j = index
         for n in 0..<prefix {
-            while j < units.count, isWhitespace(units[j]) { j += 1 }
+            while j < units.count, skipped(j, before: wanted[n]) { j += 1 }
             guard j < units.count, units[j] == wanted[n] else { return false }
             j += 1
         }
@@ -24,7 +29,7 @@ public func findSelection(_ copied: String, in text: String, near hint: Int) -> 
 
     var j = start
     for unit in wanted {
-        while j < units.count, isWhitespace(units[j]) { j += 1 }
+        while j < units.count, skipped(j, before: unit) { j += 1 }
         guard j < units.count, units[j] == unit else {
             return TextRange(start: start, length: min(units.count, start + copied.utf16.count + 64) - start)
         }

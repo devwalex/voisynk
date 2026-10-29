@@ -28,10 +28,19 @@ final class HighlightMessageTests: XCTestCase {
             #"{"text":"Hi"}"#,  // a first line without its style
             ##"{"style":{"color":"#ffe066","kind":"glow","sentenceBand":true}}"##,
             #"{"style":{"color":"yellow","kind":"fill","sentenceBand":true}}"#,
+            ##"{"style":{"color":"#ＦＦ0000","kind":"fill","sentenceBand":true}}"##,  // fullwidth digits
             #"{"word":{"end":2,"start":5}}"#,
             #"{"word":{"end":2,"start":-1}}"#,
         ] {
             XCTAssertThrowsError(try parseInput(line), line)
+        }
+    }
+
+    func testAnErrorQuotesOnlyTheStartOfALongLine() {
+        // The first line holds the whole copied text, which can be long or private.
+        let line = "not json " + String(repeating: "x", count: 500)
+        XCTAssertThrowsError(try parseInput(line)) { error in
+            XCTAssertLessThan((error as? Failure)?.error.count ?? .max, 120)
         }
     }
 

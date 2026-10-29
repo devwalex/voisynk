@@ -24,7 +24,7 @@ public struct Word: Equatable {
 
 /// How the copied text compares with the app's own text for the selection.
 public struct TextMatch: Codable, Equatable {
-    /// "exact", "whitespace only" or "different".
+    /// "exact", "whitespace only" (whitespace, or characters only the app's text has: `isIgnored`) or "different".
     public var kind: String
     /// For "different": the first difference's offset in the copied text, and the text around it in each, with
     /// "|" where they part.
@@ -68,8 +68,8 @@ let pickUpWords = 20
 ///
 /// At a difference the match picks up again: it looks for the next copied word, with the one after it, in the next
 /// `pickUpReach` units of the app's text, skipping ahead in the copy a word at a time up to `pickUpWords` words. The
-/// words passed over are nil; when nothing ahead lines up, every later word is. The match reports the first
-/// difference.
+/// words passed over are nil; when nothing ahead lines up, every later word is. A word on its own between two
+/// differences stays nil, since a pick-up needs two words. The match reports the first difference.
 public func matchWords(copied: String, app: String) -> (match: TextMatch, ranges: [TextRange?]) {
     let left = Array(copied.utf16), right = Array(app.utf16)
     let copiedWords = words(in: copied)
@@ -80,7 +80,11 @@ public func matchWords(copied: String, app: String) -> (match: TextMatch, ranges
     func advance(_ i: inout Int, _ j: inout Int, to end: Int, record: Bool) -> Bool {
         while true {
             while i < end, isWhitespace(left[i]) { i += 1 }
-            while j < right.count, isWhitespace(right[j]) || isIgnored(right[j]) { j += 1 }
+            // An ignored unit is skipped unless the copy has it next (text copied from the web can keep them).
+            while j < right.count,
+                  isWhitespace(right[j]) || (isIgnored(right[j]) && !(i < end && left[i] == right[j])) {
+                j += 1
+            }
             if i == end { return true }
             if j == right.count || left[i] != right[j] {
                 // Two characters that share a lead surrogate differ in the second half: start the difference at the
@@ -102,7 +106,7 @@ public func matchWords(copied: String, app: String) -> (match: TextMatch, ranges
     func pickUp(after i: Int, from j: Int) -> (Int, Int)? {
         // From the word starting at the difference, else the next one: a word the difference fell inside can't match.
         guard let first = copiedWords.firstIndex(where: { $0.range.start >= i }) else { return nil }
-        for candidate in first..<min(copiedWords.count, first + pickUpWords) {
+        for candidate in first..<min(copiedWords.count, first + pickUpWords + 1) {
             let start = copiedWords[candidate].range.start
             let last = copiedWords[min(candidate + 1, copiedWords.count - 1)].range
             for place in j..<min(right.count, j + pickUpReach)
@@ -147,16 +151,17 @@ public func matchWords(copied: String, app: String) -> (match: TextMatch, ranges
     return (match, ranges)
 }
 
-/// `range` when the app's text there is `word` (or the app can't say), else the first of the range shifted by 1, 2 or 3
-/// units either way that is; nil when none is. Mail put every range one character over after a leading tab.
+/// `range` when the app's text there is `word`, else the first of the range shifted by 1, 2 or 3 units either way that
+/// is; nil when none is. Mail put every range one character over after a leading tab. A range the app can't be asked
+/// about (one running past the end of its text, say) is kept when no shift fits either.
 public func shiftedRange(_ range: TextRange, word: String, textAt: (TextRange) -> String?) -> TextRange? {
-    guard let here = textAt(range) else { return range }  // a range the app can't be asked about is kept
-    if sameText(here, word) { return range }
+    let here = textAt(range)
+    if let here, sameText(here, word) { return range }
     for shift in [-1, 1, -2, 2, -3, 3] where range.start + shift >= 0 {
         let moved = TextRange(start: range.start + shift, length: range.length)
         if let there = textAt(moved), sameText(there, word) { return moved }
     }
-    return nil
+    return here == nil ? range : nil
 }
 
 /// The app's text under `span` of the copy: for each matched word the span touches, that word's part of the span, at

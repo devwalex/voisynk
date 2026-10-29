@@ -22,6 +22,11 @@ final class StaticTextTests: XCTestCase {
         XCTAssertEqual(findSelection("abc", in: "abc def", near: 4), TextRange(start: 0, length: 3))
     }
 
+    func testZeroWidthSpacesBetweenPiecesDoNotMatter() {
+        // Chrome and Obsidian put U+200B between blocks.
+        XCTAssertEqual(findSelection("Get Started", in: "Home\u{200B}Get\u{200B} Started", near: 0), TextRange(start: 5, length: 12))
+    }
+
     func testTextThatIsNotThereIsNotFound() {
         XCTAssertNil(findSelection("one six", in: "one two three", near: 0))
         XCTAssertNil(findSelection(" \n", in: "one", near: 0))

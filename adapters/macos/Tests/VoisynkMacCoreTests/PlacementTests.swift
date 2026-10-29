@@ -72,6 +72,10 @@ final class LineBandsTests: XCTestCase {
         XCTAssertEqual(lineBands(words), [Bounds(x: 100, y: 50, width: 70, height: 16), wrapped, Bounds(x: 140, y: 70, width: 30, height: 16)])
     }
 
+    func testOneLineIsOneBand() {
+        XCTAssertEqual(lineBands([word(100, 50), word(140, 50)]), [Bounds(x: 100, y: 50, width: 70, height: 16)])
+    }
+
     func testNoWordsNoBands() {
         XCTAssertEqual(lineBands([]), [])
     }
@@ -93,6 +97,18 @@ final class WindowsAboveTests: XCTestCase {
             WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 900, height: 700), layer: 0, alpha: 1),  // behind
         ]
         XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [dialog])
+    }
+
+    func testAFloatingAppWindowIsFoundAndOnlyItsLayerCovers() {
+        // A note set to float on top is in a higher layer than ordinary windows.
+        let note = Bounds(x: 200, y: 200, width: 300, height: 300)
+        let ahead = Bounds(x: 250, y: 250, width: 100, height: 100)
+        let windows = [
+            WindowInfo(pid: 0, bounds: Bounds(x: 0, y: 0, width: 1440, height: 25), layer: 25, alpha: 1),  // the menu bar
+            WindowInfo(pid: other, bounds: ahead, layer: 3, alpha: 1),
+            WindowInfo(pid: app, bounds: note, layer: 3, alpha: 1),
+        ]
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: note, ownPID: voisynk), [ahead])
     }
 
     func testAnAppWindowNotOnScreenHasNone() {

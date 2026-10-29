@@ -153,12 +153,20 @@ final class WordsTests: XCTestCase {
     }
 
     func testSkipsAtMostTwentyWordsOfTheCopy() {
-        let skipped = (1...25).map { "w\($0)" }.joined(separator: " ")
-        let match = matchWords(copied: "start \(skipped) tail end", app: "start tail end")
-        XCTAssertEqual(match.ranges.first, TextRange(start: 0, length: 5))
-        XCTAssertNil(match.ranges.last!)  // "tail" is 26 words past the difference
-        let few = (1...5).map { "w\($0)" }.joined(separator: " ")
-        XCTAssertEqual(matchWords(copied: "start \(few) tail end", app: "start tail end").ranges.last, TextRange(start: 11, length: 3))
+        // The difference is at w1; "tail" is as many words past it as there are fillers.
+        func tail(after fillers: Int) -> VoisynkMacCore.TextRange? {
+            let skipped = (1...fillers).map { "w\($0)" }.joined(separator: " ")
+            return matchWords(copied: "start \(skipped) tail end", app: "start tail end").ranges.last!
+        }
+        XCTAssertEqual(tail(after: 20), TextRange(start: 11, length: 3))
+        XCTAssertNil(tail(after: 21))
+    }
+
+    func testACharacterOnlyAppsUsuallyHaveIsMatchedWhenTheCopyHasItToo() {
+        // Text copied from the web can keep its zero-width spaces.
+        let match = matchWords(copied: "a\u{200B}b c", app: "a\u{200B}b c")
+        XCTAssertEqual(match.match, TextMatch(kind: "exact"))
+        XCTAssertEqual(match.ranges, [TextRange(start: 0, length: 3), TextRange(start: 4, length: 1)])
     }
 
     // MARK: Shifted ranges
@@ -173,6 +181,12 @@ final class WordsTests: XCTestCase {
         let text = "\tDear Salami,"
         XCTAssertEqual(shiftedRange(TextRange(start: 2, length: 4), word: "Dear", textAt: { slice(text, $0) }), TextRange(start: 1, length: 4))
         XCTAssertEqual(shiftedRange(TextRange(start: 3, length: 7), word: "Salami,", textAt: { slice(text, $0) }), TextRange(start: 6, length: 7))
+    }
+
+    func testTheLastWordOneCharacterOverIsShiftedBack() {
+        // The range runs past the end of the text, where the app gives no text at all.
+        let text = "\tDear Salami,"
+        XCTAssertEqual(shiftedRange(TextRange(start: 7, length: 7), word: "Salami,", textAt: { slice(text, $0) }), TextRange(start: 6, length: 7))
     }
 
     func testARangeMoreThanThreeOverIsDropped() {

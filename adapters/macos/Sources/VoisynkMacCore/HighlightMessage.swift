@@ -77,27 +77,29 @@ private struct InputLine: Decodable {
 
 /// Read a line in, or throw a `Failure` saying what's wrong with it.
 public func parseInput(_ line: String) throws -> SessionInput {
+    // The first line holds the whole copied text: an error quotes only its start.
+    let quoted = line.count > 80 ? line.prefix(80) + "…" : line
     guard let input = try? JSONDecoder().decode(InputLine.self, from: Data(line.utf8)) else {
-        throw Failure("Not a highlight message: \(line)")
+        throw Failure("Not a highlight message: \(quoted)")
     }
     for span in [input.word, input.sentence].compactMap({ $0 }) where span.start < 0 || span.end < span.start {
-        throw Failure("A range needs 0 ≤ start ≤ end: \(line)")
+        throw Failure("A range needs 0 ≤ start ≤ end: \(quoted)")
     }
     if let style = input.style, !isColor(style.color) {
-        throw Failure("A colour is #rrggbb: \(line)")
+        throw Failure("A colour is #rrggbb: \(quoted)")
     }
     if let text = input.text {
-        guard let style = input.style else { throw Failure("The first line needs the style too: \(line)") }
+        guard let style = input.style else { throw Failure("The first line needs the style too: \(quoted)") }
         return .start(text: text, style: style)
     }
     if input.hasWord { return .word(word: input.word, sentence: input.sentence) }
     if let style = input.style { return .style(style) }
-    throw Failure("Not a highlight message: \(line)")
+    throw Failure("Not a highlight message: \(quoted)")
 }
 
-/// "#" and six hex digits.
+/// "#" and six ASCII hex digits.
 private func isColor(_ text: String) -> Bool {
-    text.count == 7 && text.first == "#" && text.dropFirst().allSatisfy(\.isHexDigit)
+    text.count == 7 && text.first == "#" && text.dropFirst().allSatisfy { $0.isASCII && $0.isHexDigit }
 }
 
 private struct OutputLine: Encodable {
