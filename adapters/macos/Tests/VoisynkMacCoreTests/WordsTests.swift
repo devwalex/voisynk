@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProbeCore
+@testable import VoisynkMacCore
 
 final class WordsTests: XCTestCase {
     func testSplitsAtWhitespaceWithUTF16Ranges() {

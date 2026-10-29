@@ -1,5 +1,5 @@
 import XCTest
-@testable import ProbeCore
+@testable import VoisynkMacCore
 
 final class StaticTextTests: XCTestCase {
     func testFindsASelectionThatStartsInsideAPiece() {
