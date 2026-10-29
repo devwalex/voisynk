@@ -31,14 +31,14 @@ Runs of 2026-10-28 and 29, macOS 26.4, 78 reports in `reports/`, kept out of git
 | App | Word rectangles | Way | Text match | Follows scrolling | Time per word | Switch needed |
 | --- | --- | --- | --- | --- | --- | --- |
 | Safari 26.4 | **Yes** (y, y, y) | text markers, by index | exact; 0 ranges on other text | yes: 69 and 16 polls with changes, the longest 87 ms | 0.12–0.14 ms | no |
-| Chrome 156 | **No** (n, n, n). Plain ranges are all 0×0; every word's marker range gives the whole page's rectangle (the one blue box), 297 of 297 ranges on other text | — | exact | the one box moves with the page | 0.02 ms plain, 0.05 ms markers | no: the tree was already on in every run |
+| Chrome 156 | **No** with these two ways (n, n, n); **yes** with static text, below. Plain ranges are all 0×0; every word's marker range gives the whole page's rectangle (the one blue box), 297 of 297 ranges on other text | — | exact | the one box moves with the page | 0.02 ms plain, 0.05 ms markers | no: the tree was already on in every run |
 | TextEdit 1.20 | **Yes** (y, y) | plain ranges | exact | yes: 16 polls with changes, the longest 80 ms | 0.04–0.05 ms | no |
 | Notes 4.13 | **Yes** (y, y) | plain ranges | exact | yes: 16, the longest 207 ms | 0.04 ms | no |
 | Mail 16 (message) | **Yes** (y, y, y, y). In one email every range sat one character over after a leading tab (76 of 76 on other text), too little to see; 2 of 153 in another | text markers, by index | exact or whitespace only | yes: 29, the longest 49 ms | 0.12–0.25 ms | no |
 | Mail 16 (compose) | **Yes, partly** (y, partly). The app's text had "1." list numbers the copy didn't, and the match stopped there: 112 of 231 words unmatched | text markers, by index | different at the list | not run | 0.16 ms | no |
 | Pages 14.5 | **Yes** (y) | plain ranges | exact | not run | 0.03 ms | no |
 | VS Code 1.143 (editor) | **No** (n, n, n). The editor gives no text for the selection, with the switch on | — | — | — | — | AXManualAccessibility accepted, didn't help |
-| VS Code (Markdown preview) | **No** (n). The Chromium pattern: plain 0×0, markers all one box | — | whitespace only | — | — | no |
+| VS Code (Markdown preview) | **No** (n); **yes** with static text, below. The Chromium pattern: plain 0×0, markers all one box | — | whitespace only | — | — | no |
 | Terminal | Not run | | | | | |
 | iTerm2 3.7.3 | **Partly** (y, y, partly ×6, then y). Where words matched, the rectangles were right. The app's text has NUL characters for tab cells and zero-width spaces (U+200B) the copy doesn't, and the match stops at the first | plain ranges | different | yes: 13–26, the longest 117 ms | 0.03–0.07 ms | no |
 | Warp | **No** (n, n). Neither way supported | — | — | — | — | no |
@@ -57,13 +57,28 @@ More apps, run as well:
 | Reminders 7 | **Yes** (y, y) | plain ranges | exact | not run | 0.10–0.12 ms | no |
 | Journal 2 | **Yes** (y) | plain ranges | exact | not run | 0.09 ms | no |
 | Zoom 7.1.9 | **Yes** (y ×5). A 608-word selection had 108 rectangles off screen | text markers, by index | exact | yes: 54–65, the longest 328 ms (608 words) | 0.15 ms | no |
-| Slack 4.52 | **No** (n, n, n). The Chromium pattern; twice the copy had "@channel", the app's text didn't, and nothing matched | — | exact, or different from the first word | — | — | no |
-| Obsidian 1.12 | **No** (n, n). The Chromium pattern | — | different or whitespace only | — | — | AXManualAccessibility |
+| Slack 4.52 | **No** (n, n, n); **yes** with static text, below. The Chromium pattern; twice the copy had "@channel", the app's text didn't, and nothing matched | — | exact, or different from the first word | — | — | no |
+| Obsidian 1.12 | **No** (n, n); **partly** with static text, below. The Chromium pattern | — | different or whitespace only | — | — | AXManualAccessibility |
 | MongoDB Compass 1.53 | **No** (n). The Chromium pattern | — | whitespace only | — | — | AXManualAccessibility |
 | WhatsApp 26.35 | **No** (n, n). AXStringForRange gives no value | — | — | — | — | no |
 | Tips 26.4 | **No** (n). The app reports no focused element | — | — | — | — | — |
 
 A first run in VS Code, LibreOffice, Mail and Zoom also found no focused element; a second run, after clicking into the text, did. The reports don't record which display each run was on.
+
+### Chromium follow-up (2026-10-29)
+
+Chromium failed both ways, so the probe got two more: **text markers, walked** (the markers stepped one character at a time, even where the index works) and **static text** (`AXBoundsForRange` on each `AXStaticText` inside the focused element; see the spec). 17 more runs:
+
+| App | Static text (pink) | Walked text markers (purple) | Follows scrolling | Time per word | Setup |
+| --- | --- | --- | --- | --- | --- |
+| Chrome 156 | **Yes** (y, y, y: "pink was on the words"). 0 words unmatched, 0 ranges on other text | **No**: 86–125 of 122–130 ranges on other text ("showed in a weird way") | yes: 22 polls with changes, the longest 7 ms | 0.02 ms | 155 static texts in 428 elements, 20 ms |
+| Slack 4.52 | **Yes** (y, y, y). Partly (one y, one partly) when a message had an emoji: the copy has ":smile:", the app's text nothing, and the match stopped there | Right in 2 runs, wrong in 3 (up to 53 of 53 ranges on other text; "words I didn't select in purple") | yes: 26, the longest 6 ms | 0.02 ms | 2–10 static texts, 1.4–2.4 ms |
+| VS Code (Markdown preview) | **Yes** (y, y, y: "pink was on the words") | **No**: 66 ranges on other text | yes: 8, the longest 10 ms | 0.02 ms | 22 static texts in 53 elements, 2.5 ms |
+| Obsidian 1.12 | **Partly** (partly, partly). Right up to two zero-width spaces before a list, where the match stopped | **No** | yes: 8, the longest 3 ms | 0.02 ms | 357 static texts in 586 elements, 21–25 ms |
+| Safari 26.4 | **Yes** (y), as good as the indexed markers | **No**: 99 of 116 ranges on other text | not run | 0.08 ms | 70 static texts in 156 elements, 5.6 ms |
+| VS Code 1.143 (editor) | **No** (n ×3). The focused element has no children and gives no text, with AXManualAccessibility set | — | — | — | — |
+
+Static text's ask-back counted 0 ranges on other text in every run; the answers back that up.
 
 ### OCR
 
@@ -80,14 +95,14 @@ A first run in VS Code, LibreOffice, Mail and Zoom also found no focused element
 
 ## Recommendation for step 2
 
-**Build in-place highlighting for the two ways that worked, keep the panel for everything else, and settle Chromium with a short probe change before deciding on OCR.**
+**Build in-place highlighting on three Accessibility ways, tried in order, with OCR for the apps that give nothing and the panel for anything still left over.**
 
 1. **Plain ranges, for AppKit text views.** TextEdit, Notes, Pages, Console, DBeaver, IntelliJ, Reminders, Journal, and Messages and LibreOffice within a paragraph: exact rectangles at 0.02–0.14 ms a word, with no switch. Read the text from AXStringForRange, or from AXSelectedText when that has the selection's length (IntelliJ).
 2. **Text markers by index, for WebKit.** Safari, Mail and Zoom: exact at 0.12–0.25 ms a word. Ask each word's range back for its text, as the probe does. When it's off (Mail, after a leading tab), shift the offsets until it matches, and drop the word if it doesn't.
-3. **Chromium and Electron are the gap.** Chrome, Slack, Obsidian, Compass and VS Code's previews give 0×0 plain ranges, and `AXTextMarkerForIndex` puts every word on the whole element. Chrome is too common to leave out, so before step 2 the probe should try two more things there: walking the markers (`AXNextTextMarkerForTextMarker`) when the indexed ranges come back on other text, and `AXBoundsForRange` on the AXStaticText elements inside the selection. It's a small change to `textMarkers`, then one more Chrome run.
-4. **OCR as the fallback, if Chromium stays out.** It boxed every word on a browser page, a PDF and the VS Code editor, but it takes 0.3–1 s to recognise a window, and it boxes the whole window. Step 2 would have to find the selected text inside the recognised text to box only those words, and run again after a scroll, since it can't follow. PDFs (Preview, Chrome), the VS Code editor, Warp and WhatsApp have no other way.
-5. **Match the texts more forgivingly.** Ignore NUL, U+200B and U+FFFC, which iTerm2, Chrome and Obsidian put in the app's text, and pick up again after a difference instead of stopping. Then one "@channel" or "1." doesn't leave every later word unmatched. Words still unmatched go without an outline, and the panel shows them.
+3. **Static text, for Chromium and Electron.** Chrome, Slack and VS Code's previews: each word right at 0.02 ms, after 2–25 ms to collect the static texts, and it follows scrolling. It worked in Safari too, so it's also the fallback when the markers' ask-back fails. Collect the static texts once for each reading, with a limit, and again only when the page changes. Set AXManualAccessibility for Electron apps (Obsidian, Compass needed it). Walking the markers is out: it put most ranges on other text in Chrome and in Safari.
+4. **OCR for the apps that give nothing.** The VS Code editor, PDFs (Preview, Chrome), Warp and WhatsApp. It boxed every word, but it takes 0.3–1 s to recognise a window and it boxes the whole window. Step 2 has to find the selected text inside the recognised text to box only those words, and run it again after a scroll, since it can't follow.
+5. **Match the texts more forgivingly.** Ignore NUL, U+200B and U+FFFC, which iTerm2, Chrome, Obsidian and Slack put in the app's text, and pick up again after a difference instead of stopping. Then one "@channel", ":smile:" or "1." doesn't leave every later word unmatched. That's what turned Obsidian, Slack, iTerm2 and Mail compose into "partly". Words still unmatched go without an outline, and the panel shows them.
 6. **Follow only the spoken word.** Asking every word again each 100 ms took up to 330 ms for 600 words (Zoom, DBeaver). Asking one word takes 0.02–0.25 ms, so step 2 asks for the current word's rectangle when it changes and on scroll, and hides an outline that falls outside the window.
 7. **Retry the focused element.** Five apps had no focused element on a first run. Ask again after a short wait before falling back to the panel.
 
-Terminal wasn't run, and Chrome never needed a switch (its tree was already on), so those two remain untested.
+Still untested: Terminal; whether Chrome needs a switch (its tree was already on in every run); static text in a PDF in Chrome; and Monaco's own accessibility mode (`editor.accessibilitySupport`) in the VS Code editor.
