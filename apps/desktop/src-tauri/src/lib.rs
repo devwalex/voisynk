@@ -6,6 +6,7 @@ mod catalog;
 mod download;
 mod engine;
 mod helper;
+mod highlight;
 mod paths;
 mod placement;
 mod settings;
