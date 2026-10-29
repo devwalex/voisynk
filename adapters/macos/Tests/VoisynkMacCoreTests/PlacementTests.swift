@@ -49,3 +49,82 @@ final class CoordinatesTests: XCTestCase {
         XCTAssertEqual(local, CGRect(x: 12, y: 932, width: 40, height: 20))  // 982 − 30 − 20
     }
 }
+
+/// A word's rectangle, 16 pt tall unless said otherwise.
+private func word(_ x: Double, _ y: Double, width: Double = 30, height: Double = 16) -> Bounds {
+    Bounds(x: x, y: y, width: width, height: height)
+}
+
+final class LineBandsTests: XCTestCase {
+    func testOneBandPerLine() {
+        let words = [word(100, 50), word(140, 50), word(180, 51), word(100, 70), word(140, 70), word(100, 90)]
+        XCTAssertEqual(lineBands(words), [
+            Bounds(x: 100, y: 50, width: 110, height: 17),
+            Bounds(x: 100, y: 70, width: 70, height: 16),
+            Bounds(x: 100, y: 90, width: 30, height: 16),
+        ])
+    }
+
+    func testAWordWrappedOntoTwoLinesIsLeftWhole() {
+        // Its rectangle covers the end of one line and the start of the next.
+        let wrapped = Bounds(x: 100, y: 50, width: 300, height: 36)
+        let words = [word(100, 50), word(140, 50), wrapped, word(140, 70)]
+        XCTAssertEqual(lineBands(words), [Bounds(x: 100, y: 50, width: 70, height: 16), wrapped, Bounds(x: 140, y: 70, width: 30, height: 16)])
+    }
+
+    func testNoWordsNoBands() {
+        XCTAssertEqual(lineBands([]), [])
+    }
+}
+
+final class WindowsAboveTests: XCTestCase {
+    let app: Int32 = 10, voisynk: Int32 = 99, other: Int32 = 20
+    let frame = Bounds(x: 0, y: 25, width: 800, height: 600)
+
+    func testWindowsInFrontOfTheAppsWindow() {
+        let dialog = Bounds(x: 100, y: 100, width: 300, height: 200)
+        let windows = [
+            WindowInfo(pid: 0, bounds: Bounds(x: 0, y: 0, width: 1440, height: 25), layer: 25, alpha: 1),  // the menu bar
+            WindowInfo(pid: voisynk, bounds: Bounds(x: 500, y: 500, width: 420, height: 60), layer: 25, alpha: 1),
+            WindowInfo(pid: voisynk, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 1),
+            WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 0),  // see-through
+            WindowInfo(pid: other, bounds: dialog, layer: 0, alpha: 1),
+            WindowInfo(pid: app, bounds: Bounds(x: 0.4, y: 25, width: 800, height: 600.5), layer: 0, alpha: 1),
+            WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 900, height: 700), layer: 0, alpha: 1),  // behind
+        ]
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [dialog])
+    }
+
+    func testAnAppWindowNotOnScreenHasNone() {
+        let windows = [WindowInfo(pid: other, bounds: frame, layer: 0, alpha: 1)]
+        XCTAssertNil(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk))
+    }
+}
+
+final class OnScreenTests: XCTestCase {
+    let screens = [Bounds(x: 0, y: 0, width: 1440, height: 900)]
+    let window = Bounds(x: 0, y: 25, width: 800, height: 600)
+
+    func testAWordInTheWindowOnAScreenWithNothingAboveIsOnScreen() {
+        XCTAssertTrue(isOnScreen(word(100, 100), window: window, screens: screens, above: []))
+    }
+
+    func testAWordScrolledOutOfTheWindowIsNot() {
+        XCTAssertFalse(isOnScreen(word(100, 700), window: window, screens: screens, above: []))
+        XCTAssertTrue(isOnScreen(word(100, 620), window: window, screens: screens, above: []))  // partly inside
+    }
+
+    func testAWordOffEveryScreenIsNot() {
+        XCTAssertFalse(isOnScreen(word(100, 950), window: nil, screens: screens, above: []))
+    }
+
+    func testAWordUnderAnotherWindowIsNot() {
+        let over = Bounds(x: 50, y: 50, width: 200, height: 200)
+        XCTAssertFalse(isOnScreen(word(100, 100), window: window, screens: screens, above: [over]))
+        XCTAssertTrue(isOnScreen(word(400, 100), window: window, screens: screens, above: [over]))
+    }
+
+    func testNoAppWindowOnScreenMeansNot() {
+        XCTAssertFalse(isOnScreen(word(100, 100), window: window, screens: screens, above: nil))
+    }
+}

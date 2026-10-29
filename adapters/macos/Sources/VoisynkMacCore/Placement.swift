@@ -25,3 +25,71 @@ public func placesWords(_ rects: [Bounds?], rangeTextMismatches: Int?) -> Bool {
     let real = rects.filter { rect in rect.map { $0.width > 0 && $0.height > 0 } ?? false }.count
     return real > 0 && 2 * (real - (rangeTextMismatches ?? 0)) >= rects.count
 }
+
+/// One band per line for a sentence's word rectangles, in reading order: rectangles overlapping by at least half
+/// their height are on the same line, and a line's band spans them all. A rectangle taller than 1.5 times the median
+/// (a word wrapped onto two lines, whose rectangle covers both) is kept as it is.
+public func lineBands(_ rects: [Bounds]) -> [Bounds] {
+    guard !rects.isEmpty else { return [] }
+    let heights = rects.map(\.height).sorted()
+    let median = heights[(heights.count - 1) / 2]
+    var bands: [(rect: CGRect, merges: Bool)] = []
+    for bounds in rects {
+        let rect = cgRect(bounds)
+        guard rect.height <= 1.5 * median else {
+            bands.append((rect, false))
+            continue
+        }
+        let line = bands.firstIndex { band in
+            band.merges && min(band.rect.maxY, rect.maxY) - max(band.rect.minY, rect.minY) >= rect.height / 2
+        }
+        if let line {
+            bands[line].rect = bands[line].rect.union(rect)
+        } else {
+            bands.append((rect, true))
+        }
+    }
+    return bands.map { Bounds(x: $0.rect.minX, y: $0.rect.minY, width: $0.rect.width, height: $0.rect.height) }
+}
+
+/// An on-screen window, as `CGWindowListCopyWindowInfo` describes it.
+public struct WindowInfo: Equatable {
+    public var pid: Int32
+    /// In Accessibility's space (top-left origin), like `kCGWindowBounds`.
+    public var bounds: Bounds
+    /// 0 for an app's ordinary windows; the menu bar, the Dock and floating panels are higher.
+    public var layer: Int
+    public var alpha: Double
+
+    public init(pid: Int32, bounds: Bounds, layer: Int, alpha: Double) {
+        self.pid = pid
+        self.bounds = bounds
+        self.layer = layer
+        self.alpha = alpha
+    }
+}
+
+/// The ordinary windows in front of the app's window, given the on-screen windows front to back: the app's window is
+/// the first of its process within 1 pt of `appWindow` (its Accessibility frame). Voisynk's own windows (`ownPID`)
+/// and see-through ones don't count. Nil when the app's window isn't on screen (another Space, minimised).
+public func windowsAbove(_ windows: [WindowInfo], appPID: Int32, appWindow: Bounds, ownPID: Int32) -> [Bounds]? {
+    func close(_ a: Bounds, _ b: Bounds) -> Bool {
+        abs(a.x - b.x) <= 1 && abs(a.y - b.y) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
+    }
+    var above: [Bounds] = []
+    for window in windows where window.layer == 0 {
+        if window.pid == appPID, close(window.bounds, appWindow) { return above }
+        if window.alpha > 0, window.pid != ownPID { above.append(window.bounds) }
+    }
+    return nil
+}
+
+/// Whether the spoken word can be seen: some of it inside the app's window (when that's known), its middle on a
+/// screen and under none of the windows `above` the app's. `above` is nil when the app's window isn't on screen.
+public func isOnScreen(_ word: Bounds, window: Bounds?, screens: [Bounds], above: [Bounds]?) -> Bool {
+    guard let above else { return false }
+    let rect = cgRect(word)
+    if let window, !rect.intersects(cgRect(window)) { return false }
+    let middle = CGPoint(x: rect.midX, y: rect.midY)
+    return screens.contains { cgRect($0).contains(middle) } && !above.contains { cgRect($0).contains(middle) }
+}
