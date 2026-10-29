@@ -103,7 +103,7 @@ impl Ending {
     /// Wait up to `limit` for the helper to exit (having cleared the highlight and put back any switch); whether it
     /// did.
     pub fn wait(self, limit: Duration) -> bool {
-        self.exited.map_or(true, |exited| !matches!(exited.recv_timeout(limit), Err(RecvTimeoutError::Timeout)))
+        self.exited.is_none_or(|exited| !matches!(exited.recv_timeout(limit), Err(RecvTimeoutError::Timeout)))
     }
 }
 

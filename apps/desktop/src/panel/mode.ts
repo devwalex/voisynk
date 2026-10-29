@@ -13,12 +13,16 @@ export interface Highlight {
   pending: { mode: PanelMode; at: number } | null;
   /** The words are placed in the app. */
   live: boolean;
-  /** The words couldn't be placed, were lost, or the user opened the full panel: full until the reading ends. */
+  /** Whether the word was last said to be on screen; null until it's said. */
+  onScreen: boolean | null;
+  /** The user opened the full panel: it stays full until they shrink it back to the bar. */
+  pinned: boolean;
+  /** The words couldn't be placed or were lost, or the panel closed or shows a notice: full until the reading ends. */
   settled: boolean;
 }
 
 /** Each reading starts with the full panel. */
-export const START: Highlight = { mode: "full", pending: null, live: false, settled: false };
+export const START: Highlight = { mode: "full", pending: null, live: false, onScreen: null, pinned: false, settled: false };
 
 /** The highlight after `state` arrived at `now` (milliseconds). */
 export function onState(highlight: Highlight, state: HighlightState, now: number): Highlight {
@@ -28,13 +32,15 @@ export function onState(highlight: Highlight, state: HighlightState, now: number
       return { ...highlight, live: true };
     case "notPlaced":
     case "lost":
-      return { mode: "full", pending: null, live: false, settled: true };
+      return settle(highlight);
     case "onScreen":
     case "offScreen": {
       if (!highlight.live) return highlight;
-      const mode = state.state === "onScreen" ? "bar" : "full";
-      if (mode === highlight.mode) return { ...highlight, pending: null };
-      return { ...highlight, pending: { mode, at: now + HOLD_MS } };
+      const onScreen = state.state === "onScreen";
+      if (highlight.pinned) return { ...highlight, onScreen };
+      const mode = onScreen ? "bar" : "full";
+      if (mode === highlight.mode) return { ...highlight, onScreen, pending: null };
+      return { ...highlight, onScreen, pending: { mode, at: now + HOLD_MS } };
     }
   }
 }
@@ -45,7 +51,23 @@ export function onTick(highlight: Highlight, now: number): Highlight {
   return { ...highlight, mode: highlight.pending.mode, pending: null };
 }
 
-/** The user opened the full panel: it stays for the rest of the reading. */
+/** The user opened the full panel: it stays until they shrink it back. */
 export function openFull(highlight: Highlight): Highlight {
-  return { ...highlight, mode: "full", pending: null, settled: true };
+  return { ...highlight, mode: "full", pending: null, pinned: true };
+}
+
+/** Whether the user can shrink the full panel they opened back to the bar: the words are still placed. */
+export function canShrink(highlight: Highlight): boolean {
+  return highlight.live && highlight.pinned && !highlight.settled;
+}
+
+/** The user shrank the panel back: the bar while the word is on screen, and the panel follows it again. */
+export function shrink(highlight: Highlight): Highlight {
+  if (!canShrink(highlight)) return highlight;
+  return { ...highlight, mode: highlight.onScreen ? "bar" : "full", pending: null, pinned: false };
+}
+
+/** Full until the reading ends: the words couldn't be placed or were lost, or the panel closed or shows a notice. */
+export function settle(highlight: Highlight): Highlight {
+  return { ...highlight, mode: "full", pending: null, live: false, settled: true };
 }

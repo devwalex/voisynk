@@ -44,8 +44,8 @@ function useSlow(waiting: boolean, ms: number): boolean {
 
 /**
  * The text being read, with the moving highlight, click-to-seek, the controls and a status line. `compact` (the
- * panel's bar, while the word is highlighted in the app) keeps play/pause, speed and voice, and the status line only
- * for a problem.
+ * panel's bar, while the word is highlighted in the app) keeps previous/next, play/pause, speed and voice, and the
+ * status line only for a problem.
  */
 export function ReadingView({
   reading,
@@ -143,7 +143,6 @@ export function ReadingView({
           type="button"
           title="Previous sentence (←)"
           aria-label="Previous sentence"
-          hidden={compact}
           onClick={() => reader.previousSentence()}
         >
           ⏮
@@ -162,7 +161,6 @@ export function ReadingView({
           type="button"
           title="Next sentence (→)"
           aria-label="Next sentence"
-          hidden={compact}
           onClick={() => reader.nextSentence()}
         >
           ⏭

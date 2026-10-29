@@ -89,6 +89,20 @@ pub fn fit_inside(position: (f64, f64), size: (f64, f64), area: Rect) -> (f64, f
     (clamp(position.0, area.x, area.right() - size.0), clamp(position.1, area.y, area.bottom() - size.1))
 }
 
+/// Whether a panel placed at `position`, with its top at `y` and `height` tall, keeps its bottom edge as it changes
+/// height (a bottom corner, or above the picked text), rather than its top.
+pub fn grows_up(position: PanelPosition, y: f64, height: f64, anchor: Option<Rect>) -> bool {
+    matches!(position, PanelPosition::BottomLeft | PanelPosition::BottomRight)
+        || (position == PanelPosition::Text && anchor.is_some_and(|text| y + height <= text.y))
+}
+
+/// Top-left corner for a window at `position`, `old_height` tall, resized to `size`: its bottom edge stays where it was
+/// when it `grows_up`, else its top, and it's kept inside `area`.
+pub fn resized(position: (f64, f64), old_height: f64, size: (f64, f64), grows_up: bool, area: Rect) -> (f64, f64) {
+    let y = if grows_up { position.1 + old_height - size.1 } else { position.1 };
+    fit_inside((position.0, y), size, area)
+}
+
 fn clamp(value: f64, low: f64, high: f64) -> f64 {
     value.min(high).max(low)
 }
@@ -164,6 +178,29 @@ mod tests {
         assert_eq!(fit_inside((1000.0, 760.0), (420.0, 300.0), work), (1000.0, 525.0));
         assert_eq!(fit_inside((1200.0, 10.0), (420.0, 100.0), work), (1020.0, 25.0));
         assert_eq!(fit_inside((100.0, 100.0), (420.0, 100.0), work), (100.0, 100.0));
+    }
+
+    #[test]
+    fn grows_up_in_a_bottom_corner_and_above_the_text() {
+        assert!(grows_up(PanelPosition::BottomRight, 600.0, 200.0, None));
+        assert!(grows_up(PanelPosition::BottomLeft, 600.0, 200.0, None));
+        assert!(!grows_up(PanelPosition::TopRight, 41.0, 200.0, None));
+        assert!(!grows_up(PanelPosition::Pointer, 316.0, 200.0, text(100.0, 800.0)));
+        // Above the text (no room below), and below it.
+        assert!(grows_up(PanelPosition::Text, 592.0, 200.0, text(100.0, 800.0)));
+        assert!(!grows_up(PanelPosition::Text, 148.0, 200.0, text(100.0, 100.0)));
+    }
+
+    #[test]
+    fn a_resized_window_keeps_its_bottom_edge_when_it_grows_up() {
+        let work = Rect { x: 0.0, y: 25.0, width: 1440.0, height: 800.0 };
+        // The full panel at the bottom right shrinks to the bar, and grows back.
+        assert_eq!(resized((1004.0, 509.0), 300.0, (420.0, 44.0), true, work), (1004.0, 765.0));
+        assert_eq!(resized((1004.0, 765.0), 44.0, (420.0, 300.0), true, work), (1004.0, 509.0));
+        // At the top it keeps its top edge.
+        assert_eq!(resized((1004.0, 41.0), 300.0, (420.0, 44.0), false, work), (1004.0, 41.0));
+        // Kept inside the area either way.
+        assert_eq!(resized((1004.0, 100.0), 44.0, (420.0, 300.0), true, work), (1004.0, 25.0));
     }
 
     #[test]

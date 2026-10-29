@@ -51,6 +51,8 @@ struct AppState {
     highlight: Mutex<Option<HighlightSession>>,
     /// Counts highlight sessions: an answer from a session that has since ended (or been replaced) isn't passed on.
     highlight_generation: AtomicU64,
+    /// The panel was placed in a bottom corner or above the picked text: it keeps its bottom edge as it resizes.
+    panel_grows_up: AtomicBool,
     /// The menu-bar items that show the two shortcuts.
     read_item: MenuItem<Wry>,
     pick_item: MenuItem<Wry>,
@@ -247,6 +249,7 @@ fn show_panel(app: &AppHandle, anchor: Option<Rect>) {
     // Corners and "next to the pointer" use the screen the pointer is on; "next to the text" the text's screen.
     let (_, work_area) = if position == placement::PanelPosition::Text { display_at(app, cx, cy) } else { display_at(app, pointer.0, pointer.1) };
     let (x, y) = place(position, size, anchor, pointer, work_area);
+    app.state::<AppState>().panel_grows_up.store(placement::grows_up(position, y, size.1, anchor), Ordering::SeqCst);
     let _ = panel.set_position(LogicalPosition::new(x, y));
     let _ = panel.show();
 }
@@ -473,15 +476,18 @@ fn highlight_end(app: AppHandle) {
     end_highlight(&app);
 }
 
-/// The panel's new height (it follows what it shows, the bar or the full panel): it's resized, and moved only as much
-/// as needed to stay inside its screen's usable area.
+/// The panel's new height (it follows what it shows, the bar or the full panel): it's resized keeping its bottom edge
+/// when it was placed growing up (a bottom corner, above the text), else its top, and kept inside its screen's usable
+/// area.
 #[tauri::command]
 fn fit_panel(app: AppHandle, height: f64) {
     let Some(panel) = window(&app, "panel") else { return };
     let (Ok(scale), Ok(position), Ok(size)) = (panel.scale_factor(), panel.outer_position(), panel.inner_size()) else { return };
-    let (x, y, width) = (position.x as f64 / scale, position.y as f64 / scale, size.width as f64 / scale);
+    let (x, y) = (position.x as f64 / scale, position.y as f64 / scale);
+    let (width, old_height) = (size.width as f64 / scale, size.height as f64 / scale);
     let (_, work_area) = display_at(&app, x + width / 2.0, y);
-    let (fitted_x, fitted_y) = placement::fit_inside((x, y), (width, height), work_area);
+    let grows_up = app.state::<AppState>().panel_grows_up.load(Ordering::SeqCst);
+    let (fitted_x, fitted_y) = placement::resized((x, y), old_height, (width, height), grows_up, work_area);
     let _ = panel.set_size(LogicalSize::new(width, height));
     if (fitted_x, fitted_y) != (x, y) {
         let _ = panel.set_position(LogicalPosition::new(fitted_x, fitted_y));
@@ -767,6 +773,7 @@ pub fn run() {
                 picking: Mutex::new(None),
                 highlight: Mutex::new(None),
                 highlight_generation: AtomicU64::new(0),
+                panel_grows_up: AtomicBool::new(false),
                 read_item,
                 pick_item,
             });

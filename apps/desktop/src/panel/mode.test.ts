@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOLD_MS, onState, onTick, openFull, START } from "./mode";
+import { canShrink, HOLD_MS, onState, onTick, openFull, settle, shrink, START } from "./mode";
 
 const placed = { state: "placed", way: "static text", words: 12, unmatched: 0 } as const;
 const on = { state: "onScreen" } as const;
@@ -42,11 +42,38 @@ describe("the panel's mode", () => {
     expect(after([[0, placed], [0, on], [1000, { state: "lost", reason: "gone" }], [1100, on]], 5000).mode).toBe("full");
   });
 
-  it("stays full once the user opened the full panel", () => {
+  it("stays full once the user opened the full panel, until they shrink it back", () => {
     const bar = after([[0, placed], [0, on]], HOLD_MS);
     expect(bar.mode).toBe("bar");
     const opened = openFull(bar);
     expect(opened.mode).toBe("full");
-    expect(onTick(onState(opened, on, 1000), 5000).mode).toBe("full");
+    const held = onTick(onState(opened, on, 1000), 5000);
+    expect(held.mode).toBe("full");
+    expect(canShrink(held)).toBe(true);
+    expect(shrink(held).mode).toBe("bar");
+  });
+
+  it("stays full when shrunk back while the word is off screen, and becomes the bar once it's back", () => {
+    const opened = openFull(after([[0, placed], [0, on]], HOLD_MS));
+    const away = onState(opened, off, 1000);
+    const shrunk = shrink(away);
+    expect(shrunk.mode).toBe("full");
+    expect(shrunk.pinned).toBe(false);
+    expect(onTick(onState(shrunk, on, 2000), 2000 + HOLD_MS).mode).toBe("bar");
+  });
+
+  it("can't shrink once the words were lost, or before they're placed", () => {
+    const opened = openFull(after([[0, placed], [0, on]], HOLD_MS));
+    const lost = onState(opened, { state: "lost", reason: "gone" }, 1000);
+    expect(canShrink(lost)).toBe(false);
+    expect(shrink(lost).mode).toBe("full");
+    expect(canShrink(openFull(START))).toBe(false);
+  });
+
+  it("stays full once settled, whatever comes next", () => {
+    const settled = settle(after([[0, placed], [0, on]], HOLD_MS));
+    expect(settled.mode).toBe("full");
+    expect(onTick(onState(settled, on, 1000), 5000).mode).toBe("full");
+    expect(canShrink(openFull(settled))).toBe(false);
   });
 });

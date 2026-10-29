@@ -5,7 +5,7 @@ import { highlightNote } from "../reading/logbook";
 import { ReadingView } from "../reading/ReadingView";
 import { useReading } from "../reading/useReading";
 import { commands, type HelperError, type HighlightEvent, type ReadPayload } from "../tauri";
-import { onState, onTick, openFull, START, type Highlight } from "./mode";
+import { canShrink, onState, onTick, openFull, settle, shrink, START, type Highlight } from "./mode";
 
 const MAX_HEIGHT = 480;
 
@@ -27,7 +27,7 @@ export function Panel() {
 
   function close() {
     reading.reader.pause();
-    setHighlight(openFull);
+    setHighlight(settle);
     void commands.highlightEnd().catch(() => {});
     void panel.hide();
   }
@@ -58,12 +58,12 @@ export function Panel() {
       listen<string>("notice", (event) => {
         setProblem(null);
         setNotice(event.payload);
-        setHighlight(openFull);
+        setHighlight(settle);
       }),
       listen<HelperError>("helper-error", (event) => {
         setNotice(null);
         setProblem(event.payload);
-        setHighlight(openFull);
+        setHighlight(settle);
       }),
     ];
     return () => {
@@ -129,6 +129,11 @@ export function Panel() {
     <div className={`panel-box${bar ? " bar" : ""}`} ref={box} data-tauri-drag-region={bar ? "deep" : undefined}>
       <div className="panel-header" data-tauri-drag-region hidden={bar}>
         <span data-tauri-drag-region>{source ? `From ${source}` : "Voisynk"}</span>
+        {canShrink(highlight) && !notice && !problem && (
+          <button type="button" title="Back to the bar" aria-label="Back to the bar" onClick={() => setHighlight(shrink)}>
+            ▁
+          </button>
+        )}
         <button type="button" title="Close (Esc)" aria-label="Close" onClick={close}>
           ✕
         </button>
