@@ -21,6 +21,19 @@ export interface Shortcuts {
 /** Where the panel goes: next to the picked text, next to the pointer, or a corner of the screen. */
 export type PanelPosition = "text" | "pointer" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
+/** How the spoken word is drawn on the app's text. */
+export type HighlightStyle = "fill" | "underline" | "outline";
+
+/** Highlighting the spoken word in place, on the text of the app a selection came from. */
+export interface HighlightSettings {
+  enabled: boolean;
+  style: HighlightStyle;
+  /** "#rrggbb". */
+  color: string;
+  /** A faint band over the current sentence. */
+  sentenceBand: boolean;
+}
+
 export interface Settings {
   voice: string;
   speed: number;
@@ -31,7 +44,22 @@ export interface Settings {
   /** Start reading as soon as text is picked or opened. */
   autoplay: boolean;
   panelPosition: PanelPosition;
+  highlight: HighlightSettings;
 }
+
+/** Core's Range in the copied text, as the highlight in the app takes it. */
+export interface Span {
+  start: number;
+  end: number;
+}
+
+/** What the highlight in the app says ("highlight-state" event). */
+export type HighlightState =
+  | { state: "placed"; way: string; words: number; unmatched: number }
+  | { state: "notPlaced"; reason: string }
+  | { state: "onScreen" }
+  | { state: "offScreen" }
+  | { state: "lost"; reason: string };
 
 export interface Permissions {
   accessibility: boolean;
@@ -80,6 +108,10 @@ export const commands = {
   pickerDone: (rect: Rect | null) => invoke<void>("picker_done", { rect }),
   /** Shows the Open… dialog; null when cancelled. */
   openTextFile: () => invoke<OpenedFile | null>("open_text_file"),
+  /** The spoken word and its sentence, for the highlight in the app; null hides that part. */
+  highlightWord: (word: Span | null, sentence: Span | null) => invoke<void>("highlight_word", { word, sentence }),
+  /** Ends the highlight in the app (the panel closed). */
+  highlightEnd: () => invoke<void>("highlight_end"),
 };
 
 /** A readable message for anything thrown, including the helper's and commands' error objects. */

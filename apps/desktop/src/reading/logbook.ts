@@ -1,6 +1,7 @@
 // Lines the app adds to the engine log (~/Library/Logs/Voisynk/engine.log, or "Voisynk Dev" under tauri dev), so each
-// reading is easy to find among the engine's own lines: a header where a reading starts, and a note when the voice
-// changes or the engine restarts.
+// reading is easy to find among the engine's own lines: a header where a reading starts, a note when the voice changes
+// or the engine restarts, and how the highlight in the app went.
+import type { HighlightState } from "../tauri";
 
 /** How much of a reading its header quotes. */
 const QUOTE_LENGTH = 70;
@@ -28,6 +29,20 @@ export function readingHeader(now: Date, source: string, voice: string, text: st
 /** The note when the voice changes: the same text is read again, from the same place. */
 export function voiceChange(now: Date, voice: string): string {
   return `── ${clock(now)} · Same text, now in the voice ${voice} ──`;
+}
+
+/** The note saying how the highlight in the app went: placed (which way), not placed or lost (why). Null for on and
+ * off screen, which change too often to log. */
+export function highlightNote(now: Date, state: HighlightState): string | null {
+  const said =
+    state.state === "placed"
+      ? `placed with ${state.way} (${state.words} words, ${state.unmatched} unmatched)`
+      : state.state === "notPlaced"
+        ? `not placed (${state.reason})`
+        : state.state === "lost"
+          ? `lost (${state.reason})`
+          : null;
+  return said && `── ${clock(now)} · Highlight in the app: ${said} ──`;
 }
 
 /** The note when the engine restarted under a reading: the same text is made again, read from the same place. */

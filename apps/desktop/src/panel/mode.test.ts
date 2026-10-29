@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { HOLD_MS, onState, onTick, openFull, START } from "./mode";
+
+const placed = { state: "placed", way: "static text", words: 12, unmatched: 0 } as const;
+const on = { state: "onScreen" } as const;
+const off = { state: "offScreen" } as const;
+
+/** The highlight after `states`, each arriving at its time, then ticked at `now`. */
+function after(states: [number, Parameters<typeof onState>[1]][], now: number) {
+  let highlight = START;
+  for (const [at, state] of states) highlight = onTick(onState(onTick(highlight, at), state, at), at);
+  return onTick(highlight, now);
+}
+
+describe("the panel's mode", () => {
+  it("starts full", () => {
+    expect(START.mode).toBe("full");
+  });
+
+  it("shrinks to the bar once the placed word has been on screen for the hold", () => {
+    expect(after([[0, placed], [10, on]], 10 + HOLD_MS - 1).mode).toBe("full");
+    expect(after([[0, placed], [10, on]], 10 + HOLD_MS).mode).toBe("bar");
+  });
+
+  it("opens in full while the word is off screen, and shrinks again when it's back", () => {
+    const states: [number, typeof placed | typeof on | typeof off][] = [[0, placed], [0, on], [1000, off]];
+    expect(after(states, 1000 + HOLD_MS - 1).mode).toBe("bar");
+    expect(after(states, 1000 + HOLD_MS).mode).toBe("full");
+    expect(after([...states, [2000, on]], 2000 + HOLD_MS).mode).toBe("bar");
+  });
+
+  it("doesn't flicker when the word is off screen for less than the hold", () => {
+    expect(after([[0, placed], [0, on], [1000, off], [1200, on]], 3000).mode).toBe("bar");
+  });
+
+  it("ignores on and off screen before the words are placed", () => {
+    expect(after([[0, on]], 5000).mode).toBe("full");
+  });
+
+  it("stays full for the rest of the reading once the words couldn't be placed or were lost", () => {
+    expect(after([[0, { state: "notPlaced", reason: "none" }], [10, on]], 5000).mode).toBe("full");
+    expect(after([[0, placed], [0, on], [1000, { state: "lost", reason: "gone" }], [1100, on]], 5000).mode).toBe("full");
+  });
+
+  it("stays full once the user opened the full panel", () => {
+    const bar = after([[0, placed], [0, on]], HOLD_MS);
+    expect(bar.mode).toBe("bar");
+    const opened = openFull(bar);
+    expect(opened.mode).toBe("full");
+    expect(onTick(onState(opened, on, 1000), 5000).mode).toBe("full");
+  });
+});
