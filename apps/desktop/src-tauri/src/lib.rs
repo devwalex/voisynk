@@ -32,7 +32,7 @@ use tauri_plugin_store::StoreExt;
 
 use engine::{Engine, EngineStatus};
 use helper::{Capture, HelperError, Permissions, Selection};
-use highlight::{HighlightSession, HighlightState, Span};
+use highlight::{Ending, HighlightEvent, HighlightSession, HighlightState, Span};
 use paths::Paths;
 use placement::{place, Rect};
 use settings::Settings;
@@ -79,6 +79,8 @@ struct ReadPayload {
     format: &'static str,
     /// Where the text came from, shown as "From …".
     source: String,
+    /// The highlight-in-the-app session this reading's words go to, if it has one: "highlight-state" names it too.
+    highlight: Option<u64>,
 }
 
 /// The repository `tauri dev` runs the engine and helper from: $VOISYNK_REPO, else the one it was built from.
@@ -249,15 +251,14 @@ fn show_panel(app: &AppHandle, anchor: Option<Rect>) {
     let _ = panel.show();
 }
 
-/// Show the panel next to `anchor` with `text` to read, or with a short notice when there's nothing to read. A new
-/// reading ends the last one's highlight in the app.
-fn read_in_panel(app: &AppHandle, text: String, source: String, anchor: Option<Rect>, empty_notice: &str) {
-    end_highlight(app);
+/// Show the panel next to `anchor` with `text` to read (its words going to highlight session `highlight`, if any), or
+/// with a short notice when there's nothing to read. The last reading's highlight must already be ended.
+fn read_in_panel(app: &AppHandle, text: String, source: String, anchor: Option<Rect>, empty_notice: &str, highlight: Option<u64>) {
     show_panel(app, anchor);
     if text.trim().is_empty() {
         let _ = app.emit_to("panel", "notice", empty_notice);
     } else {
-        let _ = app.emit_to("panel", "read", ReadPayload { text, format: "text", source });
+        let _ = app.emit_to("panel", "read", ReadPayload { text, format: "text", source, highlight });
     }
 }
 
@@ -269,20 +270,23 @@ fn report(app: &AppHandle, error: HelperError) {
 
 // MARK: - highlighting in the app
 
-/// Highlight the reading of `text` in place, in the app in front, when the setting is on. The session's answers go to
-/// the panel as "highlight-state"; one that can't start is NotPlaced, so the panel stays full.
-fn start_highlight(app: &AppHandle, text: &str) {
-    end_highlight(app);
+/// A number for a new selection reading's highlight session, when the setting is on and there's text: the "read"
+/// event, the panel's words and the session's answers all carry it. `start_highlight` starts the session.
+fn new_highlight(app: &AppHandle, text: &str) -> Option<u64> {
+    let state = app.state::<AppState>();
+    let enabled = state.settings.lock().unwrap().highlight.enabled;
+    (enabled && !text.trim().is_empty()).then(|| state.highlight_generation.fetch_add(1, Ordering::SeqCst) + 1)
+}
+
+/// Start highlight session `session` on `text`, in the app in front. Its answers go to the panel as "highlight-state"
+/// while it's the current session; one that can't start is NotPlaced, so the panel stays full.
+fn start_highlight(app: &AppHandle, session: u64, text: &str) {
     let state = app.state::<AppState>();
     let settings = state.settings.lock().unwrap().highlight.clone();
-    if !settings.enabled || text.trim().is_empty() {
-        return;
-    }
-    let generation = state.highlight_generation.fetch_add(1, Ordering::SeqCst) + 1;
     let handle = app.clone();
     let on_state = move |answer: HighlightState| {
-        if handle.state::<AppState>().highlight_generation.load(Ordering::SeqCst) == generation {
-            let _ = handle.emit_to("panel", "highlight-state", answer);
+        if handle.state::<AppState>().highlight_generation.load(Ordering::SeqCst) == session {
+            let _ = handle.emit_to("panel", "highlight-state", HighlightEvent { session, state: answer });
         }
     };
     let started = match &state.paths.helper {
@@ -290,22 +294,44 @@ fn start_highlight(app: &AppHandle, text: &str) {
         Err(error) => Err(error.clone()),
     };
     match started {
-        Ok(session) => *state.highlight.lock().unwrap() = Some(session),
+        Ok(started) => {
+            // Ended while it started (the panel closed, the setting turned off): end it rather than leave it running.
+            let mut slot = state.highlight.lock().unwrap();
+            if state.highlight_generation.load(Ordering::SeqCst) == session {
+                *slot = Some(started);
+            } else {
+                drop(slot);
+                started.end();
+            }
+        }
         Err(reason) => {
-            let _ = app.emit_to("panel", "highlight-state", HighlightState::NotPlaced { reason });
+            let event = HighlightEvent { session, state: HighlightState::NotPlaced { reason } };
+            let _ = app.emit_to("panel", "highlight-state", event);
         }
     }
 }
 
-/// End the highlight in the app, if there is one: the helper clears it and exits.
-fn end_highlight(app: &AppHandle) {
+/// End the highlight in the app, if there is one: its helper clears it, puts back any switch, and exits. The `Ending`
+/// can wait for that.
+fn end_highlight(app: &AppHandle) -> Option<Ending> {
     let state = app.state::<AppState>();
     state.highlight_generation.fetch_add(1, Ordering::SeqCst);
     let session = state.highlight.lock().unwrap().take();
-    if let Some(session) = session {
-        session.end();
+    session.map(HighlightSession::end)
+}
+
+/// End the highlight in the app for a reason other than a new reading, and tell the panel, so it shows in full.
+fn end_highlight_telling(app: &AppHandle, reason: &str) {
+    let session = app.state::<AppState>().highlight_generation.load(Ordering::SeqCst);
+    if end_highlight(app).is_some() {
+        let event = HighlightEvent { session, state: HighlightState::Lost { reason: reason.into() } };
+        let _ = app.emit_to("panel", "highlight-state", event);
     }
 }
+
+/// How long a new reading waits for the last one's helper to clear up. It puts back a Chromium switch as it exits, and
+/// the new reading, often in the same app, must not start before that or the switch could go off under it.
+const HIGHLIGHT_END_WAIT: Duration = Duration::from_secs(2);
 
 // MARK: - the three ways to read
 
@@ -313,13 +339,18 @@ fn read_selection(app: AppHandle) {
     let Some(reading) = begin_reading(&app) else { return };
     thread::spawn(move || {
         let _reading = reading;
-        end_highlight(&app);
+        if let Some(ending) = end_highlight(&app) {
+            ending.wait(HIGHLIGHT_END_WAIT);
+        }
         let helper = app.state::<AppState>().paths.helper.clone();
         match helper::run::<Selection>(&helper, &["selection"]) {
             Ok(selection) => {
                 let text = selection.text.clone();
-                read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected");
-                start_highlight(&app, &text);
+                let session = new_highlight(&app, &text);
+                read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected", session);
+                if let Some(session) = session {
+                    start_highlight(&app, session, &text);
+                }
             }
             Err(error) => report(&app, error),
         }
@@ -339,6 +370,8 @@ fn pick_from_screen(app: &AppHandle) {
         return;
     }
     let Some(reading) = begin_reading(app) else { return };
+    // The highlight would show in the picked box's capture.
+    end_highlight_telling(app, "the screen picker opened");
     let Some(picker) = window(app, "picker") else { return };
     *app.state::<AppState>().picking.lock().unwrap() = Some(reading);
     let (px, py) = pointer(app);
@@ -351,7 +384,8 @@ fn pick_from_screen(app: &AppHandle) {
 
 fn read_clipboard(app: &AppHandle) {
     let text = app.clipboard().read_text().unwrap_or_default();
-    read_in_panel(app, text, "Clipboard".into(), None, "The clipboard has no text");
+    end_highlight(app);
+    read_in_panel(app, text, "Clipboard".into(), None, "The clipboard has no text", None);
 }
 
 fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
@@ -421,11 +455,15 @@ fn log_note(state: State<AppState>, text: String) {
     state.engine.note(truncate(&text, LOG_NOTE_LIMIT));
 }
 
-/// The spoken word and its sentence, from the panel, for the highlight in the app.
+/// The spoken word and its sentence, from the panel, for highlight session `session`: words from another reading's
+/// panel, still on their way, are dropped.
 #[tauri::command]
-fn highlight_word(state: State<AppState>, word: Option<Span>, sentence: Option<Span>) {
-    if let Some(session) = state.highlight.lock().unwrap().as_mut() {
-        session.word(word, sentence);
+fn highlight_word(state: State<AppState>, session: u64, word: Option<Span>, sentence: Option<Span>) {
+    if state.highlight_generation.load(Ordering::SeqCst) != session {
+        return;
+    }
+    if let Some(current) = state.highlight.lock().unwrap().as_ref() {
+        current.word(word, sentence);
     }
 }
 
@@ -433,6 +471,21 @@ fn highlight_word(state: State<AppState>, word: Option<Span>, sentence: Option<S
 #[tauri::command]
 fn highlight_end(app: AppHandle) {
     end_highlight(&app);
+}
+
+/// The panel's new height (it follows what it shows, the bar or the full panel): it's resized, and moved only as much
+/// as needed to stay inside its screen's usable area.
+#[tauri::command]
+fn fit_panel(app: AppHandle, height: f64) {
+    let Some(panel) = window(&app, "panel") else { return };
+    let (Ok(scale), Ok(position), Ok(size)) = (panel.scale_factor(), panel.outer_position(), panel.inner_size()) else { return };
+    let (x, y, width) = (position.x as f64 / scale, position.y as f64 / scale, size.width as f64 / scale);
+    let (_, work_area) = display_at(&app, x + width / 2.0, y);
+    let (fitted_x, fitted_y) = placement::fit_inside((x, y), (width, height), work_area);
+    let _ = panel.set_size(LogicalSize::new(width, height));
+    if (fitted_x, fitted_y) != (x, y) {
+        let _ = panel.set_position(LogicalPosition::new(fitted_x, fitted_y));
+    }
 }
 
 #[tauri::command]
@@ -445,6 +498,7 @@ fn get_settings(state: State<AppState>) -> Settings {
 #[tauri::command]
 fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Result<Settings, String> {
     let previous = state.settings.lock().unwrap().clone();
+    let next = next.checked();
     let mut saved = next.clone();
     let mut problem = None;
     for (old, new, slot) in [
@@ -495,13 +549,11 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
     if previous.highlight != saved.highlight {
         // A reading under way takes the new style at once; turned off, its highlight ends and the panel goes full.
         if saved.highlight.enabled {
-            if let Some(session) = state.highlight.lock().unwrap().as_mut() {
+            if let Some(session) = state.highlight.lock().unwrap().as_ref() {
                 session.style(&saved.highlight);
             }
-        } else if state.highlight.lock().unwrap().is_some() {
-            end_highlight(&app);
-            let reason = "Highlight in the app is off".to_string();
-            let _ = app.emit_to("panel", "highlight-state", HighlightState::NotPlaced { reason });
+        } else {
+            end_highlight_telling(&app, "turned off in Settings");
         }
     }
     let _ = app.emit("settings-changed", saved.clone());
@@ -549,7 +601,10 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
         let helper = app.state::<AppState>().paths.helper.clone();
         let arg = format!("{},{},{},{}", area.x, area.y, area.width, area.height);
         match helper::run::<Capture>(&helper, &["capture-text", "--rect", &arg]) {
-            Ok(capture) => read_in_panel(&app, capture.text, "Screen".into(), Some(area), "No text found"),
+            Ok(capture) => {
+                end_highlight(&app);
+                read_in_panel(&app, capture.text, "Screen".into(), Some(area), "No text found", None);
+            }
             Err(error) => report(&app, error),
         }
     });
@@ -692,6 +747,7 @@ pub fn run() {
             open_text_file,
             highlight_word,
             highlight_end,
+            fit_panel,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -734,6 +790,9 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                if window.label() == "panel" {
+                    end_highlight(window.app_handle());
+                }
                 if window.label() == "picker" {
                     // A closed picker ends its reading, as cancelling does.
                     if let Some(state) = window.try_state::<AppState>() {
@@ -811,7 +870,7 @@ mod tests {
         let picker = include_str!("../capabilities/picker.json");
         let settings = include_str!("../capabilities/settings.json");
         let welcome = include_str!("../capabilities/welcome.json");
-        assert_eq!(allowed(panel), with(&["highlight_end", "highlight_word", "open_permission_settings"]));
+        assert_eq!(allowed(panel), with(&["fit_panel", "highlight_end", "highlight_word", "open_permission_settings"]));
         assert_eq!(allowed(reader), with(&["open_text_file"]));
         assert_eq!(allowed(picker), ["picker_done"]);
         assert_eq!(
@@ -823,7 +882,7 @@ mod tests {
             ["engine_status", "get_settings", "open_permission_settings", "permissions", "repair_engine", "restart_engine", "show_log"]
         );
 
-        assert_eq!(window_permissions(panel), ["core:window:allow-hide", "core:window:allow-set-size", "core:window:allow-start-dragging"]);
+        assert_eq!(window_permissions(panel), ["core:window:allow-hide", "core:window:allow-start-dragging"]);
         assert_eq!(window_permissions(welcome), ["core:window:allow-hide"]);
         for none in [reader, picker, settings] {
             assert!(window_permissions(none).is_empty());
@@ -841,7 +900,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 13, "found: {commands:?}");
+        assert_eq!(commands.len(), 14, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");

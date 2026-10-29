@@ -82,7 +82,23 @@ pub const FILE: &str = "settings.json";
 
 /// Settings from a stored value: missing fields (or an unreadable value) take their defaults.
 pub fn from_stored(value: Option<serde_json::Value>) -> Settings {
-    value.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    value.and_then(|v| serde_json::from_value::<Settings>(v).ok()).unwrap_or_default().checked()
+}
+
+/// Whether `color` is "#" and six ASCII hex digits, the form the macOS helper takes.
+fn is_color(color: &str) -> bool {
+    color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+impl Settings {
+    /// These settings with any value the app can't use put back to its default: a highlight colour that isn't
+    /// #rrggbb would make every highlight fail to start.
+    pub fn checked(mut self) -> Settings {
+        if !is_color(&self.highlight.color) {
+            self.highlight.color = HighlightSettings::default().color;
+        }
+        self
+    }
 }
 
 #[cfg(test)]
@@ -105,6 +121,17 @@ mod tests {
             settings.highlight,
             HighlightSettings { enabled: true, style: HighlightStyle::Fill, color: "#ffe066".into(), sentence_band: true }
         );
+    }
+
+    #[test]
+    fn a_colour_that_is_not_rrggbb_falls_back_to_the_default() {
+        for bad in ["yellow", "#fff", "#ffe06g", "#ＦＦ0000"] {
+            let settings = from_stored(Some(json!({ "highlight": { "color": bad } })));
+            assert_eq!(settings.highlight.color, "#ffe066", "{bad}");
+        }
+        let mut settings = Settings::default();
+        settings.highlight.color = "red".into();
+        assert_eq!(settings.checked().highlight.color, "#ffe066");
     }
 
     #[test]

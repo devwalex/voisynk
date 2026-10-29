@@ -83,6 +83,12 @@ pub fn place(position: PanelPosition, size: (f64, f64), anchor: Option<Rect>, po
     }
 }
 
+/// Top-left corner that keeps a window of `size` at `position` inside `area`, moving it as little as possible: the
+/// panel placed as the small bar keeps its place as it grows into the full panel, unless that runs off the area.
+pub fn fit_inside(position: (f64, f64), size: (f64, f64), area: Rect) -> (f64, f64) {
+    (clamp(position.0, area.x, area.right() - size.0), clamp(position.1, area.y, area.bottom() - size.1))
+}
+
 fn clamp(value: f64, low: f64, high: f64) -> f64 {
     value.min(high).max(low)
 }
@@ -149,6 +155,15 @@ mod tests {
     fn names_positions_in_kebab_case() {
         assert_eq!(serde_json::to_value(PanelPosition::BottomRight).unwrap(), serde_json::json!("bottom-right"));
         assert_eq!(serde_json::from_value::<PanelPosition>(serde_json::json!("text")).unwrap(), PanelPosition::Text);
+    }
+
+    #[test]
+    fn a_window_that_grows_is_kept_inside_the_usable_area() {
+        let work = Rect { x: 0.0, y: 25.0, width: 1440.0, height: 800.0 };
+        // Placed as the bar at the bottom right, then grown to the full panel.
+        assert_eq!(fit_inside((1000.0, 760.0), (420.0, 300.0), work), (1000.0, 525.0));
+        assert_eq!(fit_inside((1200.0, 10.0), (420.0, 100.0), work), (1020.0, 25.0));
+        assert_eq!(fit_inside((100.0, 100.0), (420.0, 100.0), work), (100.0, 100.0));
     }
 
     #[test]

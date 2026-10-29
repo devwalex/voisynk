@@ -1,13 +1,14 @@
 //! One reading's in-place highlighting: runs `voisynk-mac highlight` for as long as the reading is open, writes it the
 //! text and then each spoken word (lines of JSON), and hands each of its answers to `on_state`.
 
-
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -21,7 +22,7 @@ pub struct Span {
     pub end: usize,
 }
 
-/// What the session says, passed on to the panel as "highlight-state".
+/// What the session says.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum HighlightState {
@@ -35,6 +36,14 @@ pub enum HighlightState {
     Lost { reason: String },
 }
 
+/// A state for the panel ("highlight-state"), with the session it's about: the panel ignores another reading's.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct HighlightEvent {
+    pub session: u64,
+    #[serde(flatten)]
+    pub state: HighlightState,
+}
+
 /// The style part of a line: how the helper draws.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,14 +53,14 @@ struct Style<'a> {
     sentence_band: bool,
 }
 
-fn style(settings: &HighlightSettings) -> serde_json::Value {
+fn style_value(settings: &HighlightSettings) -> serde_json::Value {
     serde_json::to_value(Style { kind: settings.style, color: &settings.color, sentence_band: settings.sentence_band })
         .unwrap_or_default()
 }
 
 /// The first line: the copied text and how to draw.
 pub fn start_line(text: &str, settings: &HighlightSettings) -> String {
-    json!({ "text": text, "style": style(settings) }).to_string()
+    json!({ "text": text, "style": style_value(settings) }).to_string()
 }
 
 /// The current word and sentence; None hides that part.
@@ -61,7 +70,7 @@ pub fn word_line(word: Option<Span>, sentence: Option<Span>) -> String {
 
 /// A change of style during the reading.
 pub fn style_line(settings: &HighlightSettings) -> String {
-    json!({ "style": style(settings) }).to_string()
+    json!({ "style": style_value(settings) }).to_string()
 }
 
 #[derive(Deserialize)]
@@ -77,11 +86,25 @@ pub fn parse_line(line: &str) -> Option<HighlightState> {
         .or_else(|| serde_json::from_str::<FailureJson>(line).ok().map(|failure| HighlightState::NotPlaced { reason: failure.error }))
 }
 
-/// A running session. Ending it (or dropping it) closes the helper's input: the helper clears the highlight, puts
-/// back any switch it set, and exits.
+/// A running session. Its lines go through a writer thread, so a busy helper never blocks the caller. Ending it (or
+/// dropping it) closes the helper's input: the helper clears the highlight, puts back any switch it set, and exits.
 pub struct HighlightSession {
-    input: Option<ChildStdin>,
+    lines: Option<mpsc::Sender<String>>,
     ended: Arc<AtomicBool>,
+    exited: Option<mpsc::Receiver<()>>,
+}
+
+/// A session being ended, whose helper may still be clearing up.
+pub struct Ending {
+    exited: Option<mpsc::Receiver<()>>,
+}
+
+impl Ending {
+    /// Wait up to `limit` for the helper to exit (having cleared the highlight and put back any switch); whether it
+    /// did.
+    pub fn wait(self, limit: Duration) -> bool {
+        self.exited.map_or(true, |exited| !matches!(exited.recv_timeout(limit), Err(RecvTimeoutError::Timeout)))
+    }
 }
 
 impl HighlightSession {
@@ -95,10 +118,24 @@ impl HighlightSession {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|err| format!("Could not run the macOS helper: {err}"))?;
-        let output = child.stdout.take().ok_or("The macOS helper has no output")?;
-        let mut session = HighlightSession { input: child.stdin.take(), ended: Arc::new(AtomicBool::new(false)) };
-        session.write(&start_line(text, settings));
-        let ended = session.ended.clone();
+        let (Some(mut input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("The macOS helper has no input or output".into());
+        };
+        let (lines, queue) = mpsc::channel::<String>();
+        thread::spawn(move || {
+            // Ends when the session is ended (the sender dropped), which drops `input`: the helper's end of input.
+            for line in queue {
+                if writeln!(input, "{line}").and_then(|()| input.flush()).is_err() {
+                    break; // the helper has stopped: the reading thread reports it
+                }
+            }
+        });
+        let _ = lines.send(start_line(text, settings));
+        let ended = Arc::new(AtomicBool::new(false));
+        let (exit_signal, exited) = mpsc::channel();
+        let ended_for_reader = ended.clone();
         thread::spawn(move || {
             let mut answered = false;
             let mut placed = false;
@@ -110,41 +147,42 @@ impl HighlightSession {
                 }
             }
             let _ = child.wait();
-            if !ended.load(Ordering::SeqCst) {
+            if !ended_for_reader.load(Ordering::SeqCst) {
                 if placed {
                     on_state(HighlightState::Lost { reason: "the macOS helper stopped".into() });
                 } else if !answered {
                     on_state(HighlightState::NotPlaced { reason: "the macOS helper stopped before answering".into() });
                 }
             }
+            let _ = exit_signal.send(());
         });
-        Ok(session)
+        Ok(HighlightSession { lines: Some(lines), ended, exited: Some(exited) })
     }
 
     /// The current word and sentence.
-    pub fn word(&mut self, word: Option<Span>, sentence: Option<Span>) {
-        self.write(&word_line(word, sentence));
+    pub fn word(&self, word: Option<Span>, sentence: Option<Span>) {
+        self.write(word_line(word, sentence));
     }
 
     /// The highlight settings changed.
-    pub fn style(&mut self, settings: &HighlightSettings) {
-        self.write(&style_line(settings));
+    pub fn style(&self, settings: &HighlightSettings) {
+        self.write(style_line(settings));
     }
 
-    /// End the session.
-    pub fn end(mut self) {
+    /// End the session; the returned `Ending` can wait for the helper to finish clearing up.
+    pub fn end(mut self) -> Ending {
         self.close();
+        Ending { exited: self.exited.take() }
     }
 
     fn close(&mut self) {
         self.ended.store(true, Ordering::SeqCst);
-        self.input = None; // closing the pipe is the helper's end of input
+        self.lines = None; // the writer thread ends and closes the helper's input
     }
 
-    /// Write a line; a helper that has stopped is already reported by the reading thread.
-    fn write(&mut self, line: &str) {
-        if let Some(input) = self.input.as_mut() {
-            let _ = writeln!(input, "{line}").and_then(|()| input.flush());
+    fn write(&self, line: String) {
+        if let Some(lines) = &self.lines {
+            let _ = lines.send(line);
         }
     }
 }
@@ -173,6 +211,13 @@ mod tests {
         std::fs::write(&script, format!("#!/bin/sh\nDIR=$(dirname \"$0\")\n{body}")).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         script
+    }
+
+    /// The tests that run helpers take turns. On macOS a pipe is made close-on-exec in a second step, so a helper
+    /// started by another test in between inherits this one's output pipe, and its end then waits for that helper.
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Start a session on `helper` whose answers arrive on the returned receiver.
@@ -218,12 +263,13 @@ mod tests {
 
     #[test]
     fn writes_the_text_then_the_words_and_passes_the_answers_on() {
+        let _turn = one_at_a_time();
         let helper = stand_in(
             "words",
             "read first\necho \"$first\" > \"$DIR/in.log\"\necho '{\"state\":\"placed\",\"unmatched\":0,\"way\":\"plain ranges\",\"words\":2}'\n\
              while read line; do echo \"$line\" >> \"$DIR/in.log\"; echo '{\"state\":\"onScreen\"}'; done\n",
         );
-        let (mut session, answers) = session(&helper);
+        let (session, answers) = session(&helper);
         assert_eq!(next(&answers), HighlightState::Placed { way: "plain ranges".into(), words: 2, unmatched: 0 });
         session.word(Some(Span { start: 0, end: 5 }), None);
         assert_eq!(next(&answers), HighlightState::OnScreen);
@@ -233,16 +279,33 @@ mod tests {
     }
 
     #[test]
-    fn ending_is_not_losing() {
-        let helper = stand_in("end", "read first\necho '{\"state\":\"placed\",\"unmatched\":0,\"way\":\"plain ranges\",\"words\":2}'\nwhile read line; do :; done\n");
+    fn ending_is_not_losing_and_can_be_waited_for() {
+        let _turn = one_at_a_time();
+        // The helper takes a moment to clear up after its input closes.
+        let helper = stand_in("end", "read first\necho '{\"state\":\"placed\",\"unmatched\":0,\"way\":\"plain ranges\",\"words\":2}'\nwhile read line; do :; done\nsleep 0.3\n");
         let (session, answers) = session(&helper);
         assert!(matches!(next(&answers), HighlightState::Placed { .. }));
-        session.end();
-        assert!(answers.recv_timeout(Duration::from_millis(500)).is_err(), "no answer after the end");
+        assert!(session.end().wait(Duration::from_secs(5)), "the helper exited");
+        assert!(answers.try_recv().is_err(), "no answer after the end");
+    }
+
+    #[test]
+    fn waiting_for_an_end_has_a_limit() {
+        let _turn = one_at_a_time();
+        let helper = stand_in("slow", "read first\nwhile read line; do :; done\nsleep 2\n");
+        let (session, _answers) = session(&helper);
+        assert!(!session.end().wait(Duration::from_millis(200)), "still clearing up");
+    }
+
+    #[test]
+    fn a_state_for_the_panel_names_its_session() {
+        let event = HighlightEvent { session: 3, state: HighlightState::OffScreen };
+        assert_eq!(serde_json::to_string(&event).unwrap(), r#"{"session":3,"state":"offScreen"}"#);
     }
 
     #[test]
     fn a_helper_that_stops_by_itself_is_lost() {
+        let _turn = one_at_a_time();
         let helper = stand_in("crash", "read first\necho '{\"state\":\"placed\",\"unmatched\":0,\"way\":\"plain ranges\",\"words\":2}'\nexit 1\n");
         let (_session, answers) = session(&helper);
         assert!(matches!(next(&answers), HighlightState::Placed { .. }));
@@ -251,17 +314,20 @@ mod tests {
 
     #[test]
     fn a_helper_that_stops_before_answering_has_not_placed_the_words() {
+        let _turn = one_at_a_time();
         let helper = stand_in("silent", "exit 1\n");
         let (_session, answers) = session(&helper);
         assert_eq!(next(&answers), HighlightState::NotPlaced { reason: "the macOS helper stopped before answering".into() });
         let refused = stand_in("refused", "echo '{\"code\":\"accessibility\",\"error\":\"Needs Accessibility.\"}'\nexit 2\n");
-        let (_session, answers) = session(&refused);
+        let (session, answers) = session(&refused);
         assert_eq!(next(&answers), HighlightState::NotPlaced { reason: "Needs Accessibility.".into() });
-        assert!(answers.recv_timeout(Duration::from_millis(500)).is_err(), "nothing more once it said why");
+        assert!(session.end().wait(Duration::from_secs(5)));
+        assert!(answers.try_recv().is_err(), "nothing more once it said why");
     }
 
     #[test]
     fn a_helper_that_cannot_start_is_an_error() {
+        let _turn = one_at_a_time();
         let missing = std::env::temp_dir().join("voisynk-no-such-helper");
         assert!(HighlightSession::start(&missing, "Hi", &HighlightSettings::default(), |_| {}).is_err());
     }

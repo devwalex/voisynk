@@ -14,6 +14,7 @@ const COMMANDS: &[&str] = &[
     "open_text_file",
     "highlight_word",
     "highlight_end",
+    "fit_panel",
 ];
 
 fn main() {
