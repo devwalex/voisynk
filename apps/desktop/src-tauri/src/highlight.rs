@@ -26,14 +26,14 @@ pub struct Span {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum HighlightState {
-    /// The words are found: the way, and how many words, of which how many weren't matched; whether the app's
-    /// selection was taken away (so its colour doesn't mix with the word's).
+    /// The words are found: the way, and how many words, of which how many weren't matched; how taking the app's
+    /// selection away went ("removed with ←", "kept (why)"), so its colour doesn't mix with the word's.
     Placed {
         way: String,
         words: usize,
         unmatched: usize,
         #[serde(default)]
-        deselected: bool,
+        selection: String,
     },
     /// The words couldn't be placed; the session draws nothing.
     NotPlaced { reason: String },
@@ -43,6 +43,8 @@ pub enum HighlightState {
     Lost { reason: String },
     /// The user ⌥-clicked this word of the copied text in the app: the panel reads from there.
     Clicked { word: Span },
+    /// An ⌥-click the helper left to the app, and why.
+    ClickMissed { reason: String },
 }
 
 /// A state for the panel ("highlight-state"), with the session it's about: the panel ignores another reading's.
@@ -255,13 +257,17 @@ mod tests {
     #[test]
     fn reads_each_answer() {
         assert_eq!(
-            parse_line(r#"{"deselected":true,"state":"placed","unmatched":3,"way":"static text","words":212}"#),
-            Some(HighlightState::Placed { way: "static text".into(), words: 212, unmatched: 3, deselected: true })
+            parse_line(r#"{"selection":"removed with ←","state":"placed","unmatched":3,"way":"static text","words":212}"#),
+            Some(HighlightState::Placed { way: "static text".into(), words: 212, unmatched: 3, selection: "removed with ←".into() })
         );
         assert_eq!(parse_line(r#"{"reason":"none","state":"notPlaced"}"#), Some(HighlightState::NotPlaced { reason: "none".into() }));
         assert_eq!(
             parse_line(r#"{"state":"clicked","word":{"end":17,"start":12}}"#),
             Some(HighlightState::Clicked { word: Span { start: 12, end: 17 } })
+        );
+        assert_eq!(
+            parse_line(r#"{"reason":"no word of the text there","state":"clickMissed"}"#),
+            Some(HighlightState::ClickMissed { reason: "no word of the text there".into() })
         );
         assert_eq!(parse_line(r#"{"state":"onScreen"}"#), Some(HighlightState::OnScreen));
         assert_eq!(parse_line(r#"{"state":"offScreen"}"#), Some(HighlightState::OffScreen));
@@ -283,7 +289,7 @@ mod tests {
              while read line; do echo \"$line\" >> \"$DIR/in.log\"; echo '{\"state\":\"onScreen\"}'; done\n",
         );
         let (session, answers) = session(&helper);
-        assert_eq!(next(&answers), HighlightState::Placed { way: "plain ranges".into(), words: 2, unmatched: 0, deselected: false });
+        assert_eq!(next(&answers), HighlightState::Placed { way: "plain ranges".into(), words: 2, unmatched: 0, selection: String::new() });
         session.word(Some(Span { start: 0, end: 5 }), None);
         assert_eq!(next(&answers), HighlightState::OnScreen);
         session.end();

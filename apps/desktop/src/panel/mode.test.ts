@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { canShrink, HOLD_MS, onState, onTick, openFull, settle, shrink, START } from "./mode";
 
-const placed = { state: "placed", way: "static text", words: 12, unmatched: 0, deselected: true } as const;
+const placed = { state: "placed", way: "static text", words: 12, unmatched: 0, selection: "removed" } as const;
 const on = { state: "onScreen" } as const;
 const off = { state: "offScreen" } as const;
 

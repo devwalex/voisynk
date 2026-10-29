@@ -50,9 +50,13 @@ final class Session {
         switch attempt {
         case let .found(located):
             self.located = located
-            let deselected = deselect(located.element)
+            // The first word's left edge, where a click puts the caret before it.
+            let first = located.ranges.lazy.compactMap { $0.flatMap(located.rectangle) }.first(where: isReal)
+            let selection = deselect(application, pid: pid, element: located.element,
+                                     start: first.map { CGPoint(x: $0.x + 1, y: $0.y + $0.height / 2) },
+                                     reaches: { reachesApp($0, element: located.element) })
             say(.placed(way: located.way, words: located.words.count, unmatched: located.unmatched,
-                        deselected: deselected))
+                        selection: selection))
             clicks = ClickWatch.start { [weak self] point in self?.click(at: point) ?? false }
         case let .failed(reason):
             say(.notPlaced(reason: reason))
@@ -130,14 +134,26 @@ final class Session {
     /// the panel (which reads from there) and taken from the app. Anywhere else it goes on to the app.
     private func click(at point: CGPoint) -> Bool {
         guard let located, !lost else { return false }
-        guard windowOwner(at: point, windows: onScreenWindows(), ownPID: getpid()) == pid else { return false }
+        guard reachesApp(point, element: located.element) else {
+            say(.clickMissed(reason: "not on the text's window, or another window is over it there"))
+            return false
+        }
         let rect = { (index: Int) in
             located.ranges[index].flatMap(located.rectangle).flatMap { isReal($0) ? $0 : nil }
         }
-        guard let index = wordAt(point, count: located.words.count, rect: rect) else { return false }
+        guard let index = wordAt(point, count: located.words.count, rect: rect) else {
+            say(.clickMissed(reason: "no word of the text there"))
+            return false
+        }
         let word = located.words[index].range
         say(.clicked(word: Span(start: word.start, end: word.start + word.length)))
         return true
+    }
+
+    /// Whether a click at `point` reaches the app's window holding `element`, with no other window over it there.
+    private func reachesApp(_ point: CGPoint, element: AXUIElement) -> Bool {
+        guard let window = windowBounds(of: element) else { return false }
+        return landsOnApp(point, windows: onScreenWindows(), appPID: pid, appWindow: window, ownPID: getpid())
     }
 
     private func draw(word: [Bounds], sentence: [Bounds]) {

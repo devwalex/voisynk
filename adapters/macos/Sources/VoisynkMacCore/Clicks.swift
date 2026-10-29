@@ -40,8 +40,18 @@ public func wordAt(_ point: CGPoint, count: Int, rect: (Int) -> Bounds?) -> Int?
     return nil
 }
 
-/// The process whose window is at `point`, given the on-screen windows front to back: see-through windows and the
-/// session's own (`ownPID`) don't count. Nil when there's none.
-public func windowOwner(at point: CGPoint, windows: [WindowInfo], ownPID: Int32) -> Int32? {
-    windows.first { $0.alpha > 0 && $0.pid != ownPID && cgRect($0.bounds).contains(point) }?.pid
+/// The Dock's window layer: the Dock keeps a window over the whole screen there, which takes no clicks off the Dock.
+let dockLayer = 20
+
+/// Whether a click at `point` reaches the app's window, given the on-screen windows front to back (the app's window
+/// is found as `windowsAbove` finds it): inside it, and under no window in front of it, whatever that window's layer
+/// (Voisynk's panel, a floating window, the menu bar). The Dock's layer, see-through windows and the session's own
+/// (`ownPID`) don't count.
+public func landsOnApp(_ point: CGPoint, windows: [WindowInfo], appPID: Int32, appWindow: Bounds,
+                       ownPID: Int32) -> Bool {
+    guard cgRect(appWindow).contains(point), let app = appWindowIndex(windows, appPID: appPID, appWindow: appWindow)
+    else { return false }
+    return !windows[..<app].contains { window in
+        window.alpha > 0 && window.pid != ownPID && window.layer != dockLayer && cgRect(window.bounds).contains(point)
+    }
 }

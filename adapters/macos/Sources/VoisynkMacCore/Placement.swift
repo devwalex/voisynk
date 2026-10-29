@@ -74,13 +74,19 @@ public struct WindowInfo: Equatable {
 /// process within 1 pt of `appWindow` (its Accessibility frame). Voisynk's own windows (`ownPID`) and see-through ones
 /// don't count. Nil when the app's window isn't on screen (another Space, minimised).
 public func windowsAbove(_ windows: [WindowInfo], appPID: Int32, appWindow: Bounds, ownPID: Int32) -> [Bounds]? {
-    func close(_ a: Bounds, _ b: Bounds) -> Bool {
-        abs(a.x - b.x) <= 1 && abs(a.y - b.y) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
-    }
-    guard let app = windows.firstIndex(where: { $0.pid == appPID && close($0.bounds, appWindow) }) else { return nil }
+    guard let app = appWindowIndex(windows, appPID: appPID, appWindow: appWindow) else { return nil }
     return windows[..<app]
         .filter { $0.layer == windows[app].layer && $0.alpha > 0 && $0.pid != ownPID }
         .map(\.bounds)
+}
+
+/// Where the app's window is among `windows`: the first of its process within 1 pt of `appWindow` (its Accessibility
+/// frame).
+func appWindowIndex(_ windows: [WindowInfo], appPID: Int32, appWindow: Bounds) -> Int? {
+    func close(_ a: Bounds, _ b: Bounds) -> Bool {
+        abs(a.x - b.x) <= 1 && abs(a.y - b.y) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
+    }
+    return windows.firstIndex { $0.pid == appPID && close($0.bounds, appWindow) }
 }
 
 /// Whether the spoken word can be seen: some of it inside the app's window (when that's known), its middle on a

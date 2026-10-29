@@ -49,13 +49,14 @@ final class HighlightMessageTests: XCTestCase {
     }
 
     func testWritesEachOutputLine() {
-        XCTAssertEqual(outputLine(.placed(way: "static text", words: 212, unmatched: 3, deselected: true)),
-                       #"{"deselected":true,"state":"placed","unmatched":3,"way":"static text","words":212}"#)
+        XCTAssertEqual(outputLine(.placed(way: "static text", words: 212, unmatched: 3, selection: "removed with a click")),
+                       #"{"selection":"removed with a click","state":"placed","unmatched":3,"way":"static text","words":212}"#)
         XCTAssertEqual(outputLine(.notPlaced(reason: "every rectangle is 0×0")), #"{"reason":"every rectangle is 0×0","state":"notPlaced"}"#)
         XCTAssertEqual(outputLine(.onScreen), #"{"state":"onScreen"}"#)
         XCTAssertEqual(outputLine(.offScreen), #"{"state":"offScreen"}"#)
         XCTAssertEqual(outputLine(.lost(reason: "the window closed")), #"{"reason":"the window closed","state":"lost"}"#)
         XCTAssertEqual(outputLine(.clicked(word: Span(start: 12, end: 17))),
                        #"{"state":"clicked","word":{"end":17,"start":12}}"#)
+        XCTAssertEqual(outputLine(.clickMissed(reason: "no word there")), #"{"reason":"no word there","state":"clickMissed"}"#)
     }
 }

@@ -230,30 +230,3 @@ func locate(_ application: AXUIElement, text: String) -> (Attempt, Switch?) {
 func setBack(_ change: Switch, on application: AXUIElement) {
     AXUIElementSetAttributeValue(application, change.name as CFString, change.was ? kCFBooleanTrue : kCFBooleanFalse)
 }
-
-/// Take the app's selection away (collapsed to its start), so its colour doesn't mix with the spoken word's: through
-/// the selected range (AppKit), else the selected text markers (WebKit, Chromium). Asked back, so an app that says yes
-/// but keeps the selection isn't counted. Whether the selection is gone.
-func deselect(_ element: AXUIElement) -> Bool {
-    var selection = CFRange()
-    if let value = attribute(element, kAXSelectedTextRangeAttribute).0, CFGetTypeID(value) == AXValueGetTypeID(),
-       AXValueGetValue(value as! AXValue, .cfRange, &selection), selection.length > 0,
-       let collapsed = rangeValue(location: selection.location, length: 0),
-       AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, collapsed) == .success,
-       let after = attribute(element, kAXSelectedTextRangeAttribute).0, CFGetTypeID(after) == AXValueGetTypeID(),
-       AXValueGetValue(after as! AXValue, .cfRange, &selection), selection.length == 0 {
-        return true
-    }
-    guard let value = attribute(element, "AXSelectedTextMarkerRange").0,
-          CFGetTypeID(value) == AXTextMarkerRangeGetTypeID()
-    else { return false }
-    let start = AXTextMarkerRangeCopyStartMarker(value as! AXTextMarkerRange)
-    let collapsed = AXTextMarkerRangeCreate(kCFAllocatorDefault, start, start)
-    guard AXUIElementSetAttributeValue(element, "AXSelectedTextMarkerRange" as CFString, collapsed) == .success
-    else { return false }
-    guard let after = attribute(element, "AXSelectedTextMarkerRange").0,
-          CFGetTypeID(after) == AXTextMarkerRangeGetTypeID()
-    else { return true }  // no selection at all
-    let text = parameterized(element, "AXStringForTextMarkerRange", after) as? String ?? ""
-    return text.isEmpty
-}

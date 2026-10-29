@@ -55,13 +55,16 @@ export interface Span {
 
 /** What the highlight in the app says. */
 export type HighlightState =
-  | { state: "placed"; way: string; words: number; unmatched: number; deselected: boolean }
+  /** `selection`: how taking the app's selection away went ("removed with ←", "kept (why)"). */
+  | { state: "placed"; way: string; words: number; unmatched: number; selection: string }
   | { state: "notPlaced"; reason: string }
   | { state: "onScreen" }
   | { state: "offScreen" }
   | { state: "lost"; reason: string }
   /** The user ⌥-clicked this word of the text in the app: the panel reads from there. */
-  | { state: "clicked"; word: Span };
+  | { state: "clicked"; word: Span }
+  /** An ⌥-click the helper left to the app, and why. */
+  | { state: "clickMissed"; reason: string };
 
 /** A "highlight-state" event: what a highlight session says, and which session (the panel ignores another reading's). */
 export type HighlightEvent = HighlightState & { session: number };

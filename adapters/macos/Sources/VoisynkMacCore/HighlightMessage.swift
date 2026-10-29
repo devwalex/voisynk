@@ -46,15 +46,17 @@ public enum SessionInput: Equatable {
 
 /// A line out.
 public enum SessionOutput: Equatable {
-    /// The words are found. `deselected`: the app's selection was taken away, so its colour doesn't mix with the
-    /// word's.
-    case placed(way: String, words: Int, unmatched: Int, deselected: Bool)
+    /// The words are found. `selection`: how taking the app's selection away went ("removed with ←", "kept (why)"),
+    /// so its colour doesn't mix with the word's.
+    case placed(way: String, words: Int, unmatched: Int, selection: String)
     case notPlaced(reason: String)
     case onScreen
     case offScreen
     case lost(reason: String)
     /// The user ⌥-clicked this word of the copy in the app: the panel reads from there.
     case clicked(word: Span)
+    /// An ⌥-click the session left to the app, and why.
+    case clickMissed(reason: String)
 }
 
 /// An input line's fields; `hasWord` tells `"word": null` (hide the word) from no "word" at all.
@@ -111,7 +113,7 @@ private struct OutputLine: Encodable {
     var way: String?
     var words: Int?
     var unmatched: Int?
-    var deselected: Bool?
+    var selection: String?
     var reason: String?
     var word: Span?
 }
@@ -119,8 +121,8 @@ private struct OutputLine: Encodable {
 /// A line out, as one line of JSON.
 public func outputLine(_ output: SessionOutput) -> String {
     switch output {
-    case let .placed(way, words, unmatched, deselected):
-        json(OutputLine(state: "placed", way: way, words: words, unmatched: unmatched, deselected: deselected))
+    case let .placed(way, words, unmatched, selection):
+        json(OutputLine(state: "placed", way: way, words: words, unmatched: unmatched, selection: selection))
     case let .notPlaced(reason):
         json(OutputLine(state: "notPlaced", reason: reason))
     case .onScreen:
@@ -131,5 +133,7 @@ public func outputLine(_ output: SessionOutput) -> String {
         json(OutputLine(state: "lost", reason: reason))
     case let .clicked(word):
         json(OutputLine(state: "clicked", word: word))
+    case let .clickMissed(reason):
+        json(OutputLine(state: "clickMissed", reason: reason))
     }
 }

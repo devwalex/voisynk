@@ -60,19 +60,40 @@ final class WordAtTests: XCTestCase {
     }
 }
 
-final class WindowOwnerTests: XCTestCase {
-    let app = WindowInfo(pid: 10, bounds: Bounds(x: 0, y: 0, width: 800, height: 600), layer: 0, alpha: 1)
+final class LandsOnAppTests: XCTestCase {
+    let appBounds = Bounds(x: 0, y: 39, width: 800, height: 600)
+    var app: WindowInfo { WindowInfo(pid: 10, bounds: appBounds, layer: 0, alpha: 1) }
 
-    func testTheFrontmostWindowUnderThePointOwnsIt() {
-        let panel = WindowInfo(pid: 20, bounds: Bounds(x: 500, y: 400, width: 420, height: 200), layer: 3, alpha: 1)
-        XCTAssertEqual(windowOwner(at: CGPoint(x: 600, y: 500), windows: [panel, app], ownPID: 99), 20)
-        XCTAssertEqual(windowOwner(at: CGPoint(x: 100, y: 100), windows: [panel, app], ownPID: 99), 10)
-        XCTAssertNil(windowOwner(at: CGPoint(x: 900, y: 100), windows: [panel, app], ownPID: 99))
+    func lands(_ point: CGPoint, _ windows: [WindowInfo]) -> Bool {
+        landsOnApp(point, windows: windows, appPID: 10, appWindow: appBounds, ownPID: 99)
     }
 
-    func testTheSessionsOwnAndSeeThroughWindowsDontCount() {
-        let layer = WindowInfo(pid: 99, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 25, alpha: 1)
-        let clear = WindowInfo(pid: 30, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 0)
-        XCTAssertEqual(windowOwner(at: CGPoint(x: 100, y: 100), windows: [layer, clear, app], ownPID: 99), 10)
+    func testAClickInTheAppsWindowWithNothingOverItLands() {
+        XCTAssertTrue(lands(CGPoint(x: 100, y: 100), [app]))
+    }
+
+    func testAClickOutsideTheAppsWindowDoesnt() {
+        XCTAssertFalse(lands(CGPoint(x: 900, y: 100), [app]))
+        XCTAssertFalse(lands(CGPoint(x: 100, y: 10), [app]))  // the menu bar
+    }
+
+    func testAWindowInFrontTakesTheClickWhateverItsLayer() {
+        let panel = WindowInfo(pid: 20, bounds: Bounds(x: 500, y: 400, width: 420, height: 200), layer: 25, alpha: 1)
+        let other = WindowInfo(pid: 30, bounds: Bounds(x: 0, y: 39, width: 200, height: 200), layer: 0, alpha: 1)
+        XCTAssertFalse(lands(CGPoint(x: 600, y: 500), [panel, app]))
+        XCTAssertFalse(lands(CGPoint(x: 100, y: 100), [other, app]))
+        XCTAssertTrue(lands(CGPoint(x: 300, y: 300), [panel, other, app]))
+    }
+
+    func testTheDocksScreenWideWindowTheSessionsOwnAndSeeThroughOnesDont() {
+        // Seen on a Mac: the Dock keeps a window over the whole screen, at its own layer.
+        let dock = WindowInfo(pid: 701, bounds: Bounds(x: 0, y: 0, width: 1800, height: 1169), layer: 20, alpha: 1)
+        let layer = WindowInfo(pid: 99, bounds: Bounds(x: 0, y: 0, width: 1800, height: 1169), layer: 25, alpha: 1)
+        let clear = WindowInfo(pid: 30, bounds: Bounds(x: 0, y: 0, width: 1800, height: 1169), layer: 0, alpha: 0)
+        XCTAssertTrue(lands(CGPoint(x: 100, y: 100), [layer, dock, clear, app]))
+    }
+
+    func testNotWhenTheAppsWindowIsntOnScreen() {
+        XCTAssertFalse(lands(CGPoint(x: 100, y: 100), []))
     }
 }

@@ -31,17 +31,20 @@ export function voiceChange(now: Date, voice: string): string {
   return `── ${clock(now)} · Same text, now in the voice ${voice} ──`;
 }
 
-/** The note saying how the highlight in the app went: placed (which way, and whether the app's selection was taken
- * away), not placed or lost (why). Null for on and off screen, which change too often to log, and for clicks. */
+/** The note saying how the highlight in the app went: placed (which way, and how taking the app's selection away
+ * went), not placed or lost (why), or an ⌥-click left to the app (why). Null for on and off screen, which change too
+ * often to log, and for a word clicked. */
 export function highlightNote(now: Date, state: HighlightState): string | null {
   const said =
     state.state === "placed"
-      ? `placed with ${state.way} (${state.words} words, ${state.unmatched} unmatched, selection ${state.deselected ? "removed" : "kept"})`
+      ? `placed with ${state.way} (${state.words} words, ${state.unmatched} unmatched; selection ${state.selection})`
       : state.state === "notPlaced"
         ? `not placed (${state.reason})`
         : state.state === "lost"
           ? `lost (${state.reason})`
-          : null;
+          : state.state === "clickMissed"
+            ? `⌥-click left to the app (${state.reason})`
+            : null;
   return said && `── ${clock(now)} · Highlight in the app: ${said} ──`;
 }
 
