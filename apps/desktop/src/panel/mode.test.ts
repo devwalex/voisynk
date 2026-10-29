@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canShrink, HOLD_MS, onState, onTick, openFull, settle, shrink, start } from "./mode";
+import { HOLD_MS, onState, onTick, openFull, settle, shrink, start } from "./mode";
 
 const placed = { state: "placed", way: "static text", words: 12, unmatched: 0, selection: "removed" } as const;
 const on = { state: "onScreen" } as const;
@@ -61,37 +61,31 @@ describe("the panel's mode", () => {
     expect(opened.mode).toBe("full");
     const held = onTick(onState(opened, on, 1000), 5000);
     expect(held.mode).toBe("full");
-    expect(canShrink(held)).toBe(true);
     expect(shrink(held).mode).toBe("bar");
   });
 
-  it("stays full when shrunk back while the word is off screen, and becomes the bar once it's back", () => {
-    const opened = openFull(after([[0, placed], [0, on]], HOLD_MS));
-    const away = onState(opened, off, 1000);
-    const shrunk = shrink(away);
-    expect(shrunk.mode).toBe("full");
+  it("follows the word again once shrunk: full when it goes off screen", () => {
+    const shrunk = shrink(openFull(after([[0, placed], [0, on]], HOLD_MS)));
     expect(shrunk.pinned).toBe(false);
-    expect(onTick(onState(shrunk, on, 2000), 2000 + HOLD_MS).mode).toBe("bar");
+    expect(onTick(onState(shrunk, off, 2000), 2000 + HOLD_MS).mode).toBe("full");
   });
 
-  it("can shrink back while the words are being placed", () => {
-    const opened = openFull(start(true));
-    expect(canShrink(opened)).toBe(true);
-    expect(shrink(opened).mode).toBe("bar");
+  it("can shrink to the bar while the words are being placed", () => {
+    expect(shrink(openFull(start(true))).mode).toBe("bar");
   });
 
-  it("can't shrink once the words were lost, or when they don't go to the app", () => {
-    const opened = openFull(after([[0, placed], [0, on]], HOLD_MS));
-    const lost = onState(opened, { state: "lost", reason: "gone" }, 1000);
-    expect(canShrink(lost)).toBe(false);
-    expect(shrink(lost).mode).toBe("full");
-    expect(canShrink(openFull(start(false)))).toBe(false);
+  it("can shrink to the bar and open again in a reading that isn't in the app, or no longer is", () => {
+    const shrunk = shrink(start(false));
+    expect(shrunk.mode).toBe("bar");
+    expect(onTick(onState(shrunk, off, 0), 5000).mode).toBe("bar");
+    expect(openFull(shrunk).mode).toBe("full");
+    const lost = onState(after([[0, placed], [0, on]], HOLD_MS), { state: "lost", reason: "gone" }, 1000);
+    expect(shrink(lost).mode).toBe("bar");
   });
 
   it("stays full once settled, whatever comes next", () => {
     const settled = settle(after([[0, placed], [0, on]], HOLD_MS));
     expect(settled.mode).toBe("full");
     expect(onTick(onState(settled, on, 1000), 5000).mode).toBe("full");
-    expect(canShrink(openFull(settled))).toBe(false);
   });
 });

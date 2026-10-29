@@ -15,11 +15,11 @@ export interface Highlight {
   live: boolean;
   /** Whether the word was last said to be on screen; null until it's said. */
   onScreen: boolean | null;
-  /** The user opened the full panel: it stays full until they shrink it back to the bar. */
+  /** The user opened the full panel: it stays full until they shrink it to the bar. */
   pinned: boolean;
   /**
-   * Full until the reading ends: its words don't go to the app, couldn't be placed or were lost, or the panel closed
-   * or shows a notice.
+   * The word no longer moves the panel (full unless the user shrinks it): the reading's words don't go to the app,
+   * couldn't be placed or were lost, or the panel closed or shows a notice.
    */
   settled: boolean;
 }
@@ -67,18 +67,15 @@ export function openFull(highlight: Highlight): Highlight {
   return { ...highlight, mode: "full", pending: null, pinned: true };
 }
 
-/** Whether the user can shrink the full panel they opened back to the bar: the words are placed, or being placed. */
-export function canShrink(highlight: Highlight): boolean {
-  return highlight.pinned && !highlight.settled;
-}
-
-/** The user shrank the panel back: the bar unless the word is off screen, and the panel follows it again. */
+/**
+ * The user shrank the panel to the bar, which they can do in any reading: a reading in the app follows its word on
+ * and off screen again, and any other stays the bar until they open it.
+ */
 export function shrink(highlight: Highlight): Highlight {
-  if (!canShrink(highlight)) return highlight;
-  return { ...highlight, mode: highlight.onScreen === false ? "full" : "bar", pending: null, pinned: false };
+  return { ...highlight, mode: "bar", pending: null, pinned: false };
 }
 
-/** Full until the reading ends: the words couldn't be placed or were lost, or the panel closed or shows a notice. */
+/** Full, and the word no longer moves it: the words couldn't be placed or were lost, or the panel closed or shows a notice. */
 export function settle(highlight: Highlight): Highlight {
   return { ...highlight, mode: "full", pending: null, live: false, settled: true };
 }

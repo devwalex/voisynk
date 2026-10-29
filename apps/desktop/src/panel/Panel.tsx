@@ -5,7 +5,7 @@ import { highlightNote } from "../reading/logbook";
 import { ReadingView } from "../reading/ReadingView";
 import { useReading } from "../reading/useReading";
 import { commands, type HelperError, type HighlightEvent, type ReadPayload } from "../tauri";
-import { canShrink, onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
+import { onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
 
 const MAX_HEIGHT = 480;
 
@@ -144,8 +144,8 @@ export function Panel() {
     <div className={`panel-box${bar ? " bar" : ""}`} ref={box} data-tauri-drag-region={bar ? "deep" : undefined}>
       <div className="panel-header" data-tauri-drag-region hidden={bar}>
         <span data-tauri-drag-region>{source ? `From ${source}` : "Voisynk"}</span>
-        {canShrink(highlight) && !notice && !problem && (
-          <button type="button" title="Back to the bar" aria-label="Back to the bar" onClick={() => setHighlight(shrink)}>
+        {!notice && !problem && (
+          <button type="button" title="Shrink to the bar" aria-label="Shrink to the bar" onClick={() => setHighlight(shrink)}>
             <Arrows inward />
           </button>
         )}
