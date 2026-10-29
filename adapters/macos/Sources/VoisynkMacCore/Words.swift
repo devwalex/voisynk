@@ -57,35 +57,78 @@ public func words(in text: String) -> [Word] {
     return found
 }
 
-/// Find each word of `copied` in `app` by stepping through both texts together, skipping whitespace on either side.
-/// A word's range is in `app`'s UTF-16 units; it's nil when its characters don't line up (from the first
-/// difference on, every word is nil).
+/// How far ahead in the app's text a pick-up looks, in UTF-16 units.
+let pickUpReach = 200
+/// How many words of the copy a pick-up may skip.
+let pickUpWords = 20
+
+/// Find each word of `copied` in `app` by stepping through both texts together, skipping whitespace on either side,
+/// and on the app's side the units an app's text can hold that a copy never has (`isIgnored`). A word's range is in
+/// `app`'s UTF-16 units; it's nil when its characters don't line up.
+///
+/// At a difference the match picks up again: it looks for the next copied word, with the one after it, in the next
+/// `pickUpReach` units of the app's text, skipping ahead in the copy a word at a time up to `pickUpWords` words. The
+/// words passed over are nil; when nothing ahead lines up, every later word is. The match reports the first
+/// difference.
 public func matchWords(copied: String, app: String) -> (match: TextMatch, ranges: [TextRange?]) {
     let left = Array(copied.utf16), right = Array(app.utf16)
+    let copiedWords = words(in: copied)
     var appIndex = [Int?](repeating: nil, count: left.count)  // where each copied unit is in `app`
+
+    /// Step through both texts from (i, j) until the copy reaches `end`, noting where each copied unit is when
+    /// `record`. True when they line up all the way; false with (i, j) where they part.
+    func advance(_ i: inout Int, _ j: inout Int, to end: Int, record: Bool) -> Bool {
+        while true {
+            while i < end, isWhitespace(left[i]) { i += 1 }
+            while j < right.count, isWhitespace(right[j]) || isIgnored(right[j]) { j += 1 }
+            if i == end { return true }
+            if j == right.count || left[i] != right[j] {
+                // Two characters that share a lead surrogate differ in the second half: start the difference at the
+                // character, so its offset and context show it whole.
+                if record, i > 0, UTF16.isTrailSurrogate(left[i]) {
+                    appIndex[i - 1] = nil
+                    i -= 1
+                    j -= 1
+                }
+                return false
+            }
+            if record { appIndex[i] = j }
+            i += 1
+            j += 1
+        }
+    }
+
+    /// Where to carry on after a difference at copied unit `i` and app unit `j`, or nil when nothing ahead lines up.
+    func pickUp(after i: Int, from j: Int) -> (Int, Int)? {
+        // From the word starting at the difference, else the next one: a word the difference fell inside can't match.
+        guard let first = copiedWords.firstIndex(where: { $0.range.start >= i }) else { return nil }
+        for candidate in first..<min(copiedWords.count, first + pickUpWords) {
+            let start = copiedWords[candidate].range.start
+            let last = copiedWords[min(candidate + 1, copiedWords.count - 1)].range
+            for place in j..<min(right.count, j + pickUpReach)
+            where !isWhitespace(right[place]) && !isIgnored(right[place]) {
+                var (ti, tj) = (start, place)
+                if advance(&ti, &tj, to: last.start + last.length, record: false) { return (start, place) }
+            }
+        }
+        return nil
+    }
+
     var i = 0, j = 0
     var difference: (Int, Int)?
     while true {
-        while i < left.count, isWhitespace(left[i]) { i += 1 }
-        while j < right.count, isWhitespace(right[j]) { j += 1 }
-        if i == left.count, j == right.count { break }
-        if i == left.count || j == right.count || left[i] != right[j] {
-            // Two characters that share a lead surrogate differ in the second half: start the difference at the
-            // character, so its offset and context show it whole.
-            if i < left.count, i > 0, UTF16.isTrailSurrogate(left[i]) {
-                appIndex[i - 1] = nil
-                i -= 1
-                j -= 1
-            }
-            difference = (i, j)
+        if advance(&i, &j, to: left.count, record: true) {
+            // The copy is done: anything left in the app's text but whitespace is a difference.
+            while j < right.count, isWhitespace(right[j]) || isIgnored(right[j]) { j += 1 }
+            if j < right.count, difference == nil { difference = (i, j) }
             break
         }
-        appIndex[i] = j
-        i += 1
-        j += 1
+        if difference == nil { difference = (i, j) }
+        guard let (nextI, nextJ) = pickUp(after: i, from: j) else { break }
+        (i, j) = (nextI, nextJ)
     }
 
-    let ranges = words(in: copied).map { word -> TextRange? in
+    let ranges = copiedWords.map { word -> TextRange? in
         let span = word.range.start..<(word.range.start + word.range.length)
         guard let first = appIndex[span.lowerBound], let last = appIndex[span.upperBound - 1],
               span.allSatisfy({ appIndex[$0] != nil })
@@ -114,6 +157,12 @@ func context(_ units: [UInt16], at index: Int) -> String {
     let before = Array(units[max(0, index - 12)..<index])
     let after = Array(units[index..<min(units.count, index + 12)])
     return String(decoding: before, as: UTF16.self) + "|" + String(decoding: after, as: UTF16.self)
+}
+
+/// Whether a unit of an app's text is one a copy never has: NUL (iTerm2's tab cells), the zero-width space and the
+/// object replacement character (Chrome, Obsidian and Slack put them between blocks and for embedded objects).
+func isIgnored(_ unit: UInt16) -> Bool {
+    unit == 0 || unit == 0x200B || unit == 0xFFFC
 }
 
 /// Whether a UTF-16 unit is whitespace (a surrogate half never is).

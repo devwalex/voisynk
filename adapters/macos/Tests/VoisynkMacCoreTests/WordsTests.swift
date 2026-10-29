@@ -35,10 +35,10 @@ final class WordsTests: XCTestCase {
         XCTAssertEqual(match.ranges, [TextRange(start: 0, length: 15), TextRange(start: 16, length: 3)])
     }
 
-    func testADifferenceStopsTheMatchAndIsReportedWithContext() {
+    func testADifferenceIsReportedWithContextAndTheMatchPicksUpAfterIt() {
         let match = matchWords(copied: "read the docs now", app: "read the dogs now")
         XCTAssertEqual(match.match, TextMatch(kind: "different", offset: 11, copied: "read the do|cs now", app: "read the do|gs now"))
-        XCTAssertEqual(match.ranges, [TextRange(start: 0, length: 4), TextRange(start: 5, length: 3), nil, nil])
+        XCTAssertEqual(match.ranges, [TextRange(start: 0, length: 4), TextRange(start: 5, length: 3), nil, TextRange(start: 14, length: 3)])
     }
 
     func testTheAppsTextEndingEarlyIsADifference() {
@@ -60,14 +60,14 @@ final class WordsTests: XCTestCase {
         let match = matchWords(copied: "caf\u{E9} ok", app: "cafe\u{301} ok")
         XCTAssertEqual(match.match.kind, "different")
         XCTAssertEqual(match.match.offset, 3)
-        XCTAssertEqual(match.ranges, [nil, nil])
+        XCTAssertEqual(match.ranges, [nil, TextRange(start: 6, length: 2)])
     }
 
     func testADifferenceInsideAnEmojiStartsAtTheEmoji() {
         // 👋 and 👍 share their first UTF-16 unit.
         let match = matchWords(copied: "a👋 b", app: "a👍 b")
         XCTAssertEqual(match.match, TextMatch(kind: "different", offset: 1, copied: "a|👋 b", app: "a|👍 b"))
-        XCTAssertEqual(match.ranges, [nil, nil])
+        XCTAssertEqual(match.ranges, [nil, TextRange(start: 4, length: 1)])
     }
 
     func testLeadingWhitespaceInTheAppsTextShiftsTheRanges() {
@@ -85,5 +85,79 @@ final class WordsTests: XCTestCase {
     func testEmptyTextsMatch() {
         XCTAssertEqual(matchWords(copied: "", app: "").match, TextMatch(kind: "exact"))
         XCTAssertEqual(matchWords(copied: "  ", app: "").match, TextMatch(kind: "whitespace only"))
+    }
+
+    // MARK: Forgiving
+
+    /// Where `word` first starts in `text`, in UTF-16 units.
+    private func offset(of word: String, in text: String) -> Int {
+        text.utf16.count - text.components(separatedBy: word).dropFirst().joined(separator: word).utf16.count - word.utf16.count
+    }
+
+    func testIgnoresTheNulsAnAppPutsForTabCells() {
+        // iTerm2: a tab is a run of NULs and the tab itself.
+        let app = "{deb_pref}\n\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\tPackage: *"
+        let match = matchWords(copied: "{deb_pref}\n\tPackage: *", app: app)
+        XCTAssertEqual(match.match.kind, "whitespace only")
+        XCTAssertEqual(match.ranges, [TextRange(start: 0, length: 10), TextRange(start: offset(of: "Package:", in: app), length: 8),
+                                      TextRange(start: offset(of: "*", in: app), length: 1)])
+    }
+
+    func testIgnoresZeroWidthSpacesAndObjectReplacementCharacters() {
+        // Chrome and Obsidian: zero-width spaces between blocks, U+FFFC for an embedded object.
+        let space = matchWords(copied: "readiness.\n\nGet Started", app: "readiness.\n\u{200B}\nGet Started")
+        XCTAssertFalse(space.ranges.contains(nil))
+        let object = matchWords(copied: "in ChatGPT\n\nLearn how", app: "in ChatGPT\u{FFFC}Learn how")
+        XCTAssertEqual(object.ranges.last, TextRange(start: 17, length: 3))
+        XCTAssertFalse(object.ranges.contains(nil))
+    }
+
+    func testPicksUpAfterAWordTheAppDoesNotHave() {
+        // Slack: the copy has "@channel", the app's text doesn't.
+        let match = matchWords(copied: "@channel\nGood morning all.", app: "Good morning all.")
+        XCTAssertEqual(match.match.kind, "different")
+        XCTAssertEqual(match.match.offset, 0)
+        XCTAssertEqual(match.ranges, [nil, TextRange(start: 0, length: 4), TextRange(start: 5, length: 7), TextRange(start: 13, length: 4)])
+    }
+
+    func testPicksUpAfterTextOnlyTheAppHas() {
+        // Mail's compose window: list numbers in the app's text, not in the copy.
+        let match = matchWords(copied: "Keychain Access opens", app: "1. Keychain Access opens")
+        XCTAssertEqual(match.ranges, [TextRange(start: 3, length: 8), TextRange(start: 12, length: 6), TextRange(start: 19, length: 5)])
+    }
+
+    func testPicksUpAfterAnEmojiTheAppShowsAsAPicture() {
+        // Slack: ":smile:" copied, nothing for it in the app's text.
+        let match = matchWords(copied: "status call :smile:) and share", app: "status call ) and share")
+        XCTAssertEqual(match.ranges, [TextRange(start: 0, length: 6), TextRange(start: 7, length: 4), nil,
+                                      TextRange(start: 14, length: 3), TextRange(start: 18, length: 5)])
+    }
+
+    func testPicksUpAgainAfterASecondDifferenceAndReportsTheFirst() {
+        let match = matchWords(copied: "@x one two :y: three four", app: "one two three four")
+        XCTAssertEqual(match.match.offset, 0)
+        XCTAssertEqual(match.ranges, [nil, TextRange(start: 0, length: 3), TextRange(start: 4, length: 3), nil,
+                                      TextRange(start: 8, length: 5), TextRange(start: 14, length: 4)])
+    }
+
+    func testStopsWhenNothingAheadMatches() {
+        let match = matchWords(copied: "one two three four", app: "one six seven eight")
+        XCTAssertEqual(match.ranges, [TextRange(start: 0, length: 3), nil, nil, nil])
+    }
+
+    func testLooksOnlyTwoHundredUnitsAheadInTheApp() {
+        let near = "start " + String(repeating: "x ", count: 50) + "tail end"
+        XCTAssertEqual(matchWords(copied: "start tail end", app: near).ranges.last, TextRange(start: offset(of: "end", in: near), length: 3))
+        let far = "start " + String(repeating: "x ", count: 150) + "tail end"
+        XCTAssertEqual(matchWords(copied: "start tail end", app: far).ranges, [TextRange(start: 0, length: 5), nil, nil])
+    }
+
+    func testSkipsAtMostTwentyWordsOfTheCopy() {
+        let skipped = (1...25).map { "w\($0)" }.joined(separator: " ")
+        let match = matchWords(copied: "start \(skipped) tail end", app: "start tail end")
+        XCTAssertEqual(match.ranges.first, TextRange(start: 0, length: 5))
+        XCTAssertNil(match.ranges.last!)  // "tail" is 26 words past the difference
+        let few = (1...5).map { "w\($0)" }.joined(separator: " ")
+        XCTAssertEqual(matchWords(copied: "start \(few) tail end", app: "start tail end").ranges.last, TextRange(start: 11, length: 3))
     }
 }
