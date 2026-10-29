@@ -1,0 +1,50 @@
+import XCTest
+@testable import VoisynkMacCore
+
+final class HighlightMessageTests: XCTestCase {
+    let fill = HighlightStyle(kind: .fill, color: "#ffe066", sentenceBand: true)
+
+    func testReadsTheFirstLine() throws {
+        let line = ##"{"style":{"color":"#ffe066","kind":"fill","sentenceBand":true},"text":"Hello world"}"##
+        XCTAssertEqual(try parseInput(line), .start(text: "Hello world", style: fill))
+    }
+
+    func testReadsAWordLine() throws {
+        XCTAssertEqual(try parseInput(#"{"sentence":{"end":11,"start":0},"word":{"end":5,"start":0}}"#),
+                       .word(word: Span(start: 0, end: 5), sentence: Span(start: 0, end: 11)))
+        XCTAssertEqual(try parseInput(#"{"sentence":null,"word":null}"#), .word(word: nil, sentence: nil))
+        XCTAssertEqual(try parseInput(#"{"word":{"end":5,"start":0}}"#), .word(word: Span(start: 0, end: 5), sentence: nil))
+    }
+
+    func testReadsAStyleLine() throws {
+        XCTAssertEqual(try parseInput(##"{"style":{"color":"#3366FF","kind":"outline","sentenceBand":false}}"##),
+                       .style(HighlightStyle(kind: .outline, color: "#3366FF", sentenceBand: false)))
+    }
+
+    func testRejectsWhatItCantUse() {
+        for line in [
+            "not json",
+            "{}",
+            #"{"text":"Hi"}"#,  // a first line without its style
+            ##"{"style":{"color":"#ffe066","kind":"glow","sentenceBand":true}}"##,
+            #"{"style":{"color":"yellow","kind":"fill","sentenceBand":true}}"#,
+            #"{"word":{"end":2,"start":5}}"#,
+            #"{"word":{"end":2,"start":-1}}"#,
+        ] {
+            XCTAssertThrowsError(try parseInput(line), line)
+        }
+    }
+
+    func testASpanIsARangeOfTheText() {
+        XCTAssertEqual(Span(start: 4, end: 9).range, TextRange(start: 4, length: 5))
+    }
+
+    func testWritesEachOutputLine() {
+        XCTAssertEqual(outputLine(.placed(way: "static text", words: 212, unmatched: 3)),
+                       #"{"state":"placed","unmatched":3,"way":"static text","words":212}"#)
+        XCTAssertEqual(outputLine(.notPlaced(reason: "every rectangle is 0×0")), #"{"reason":"every rectangle is 0×0","state":"notPlaced"}"#)
+        XCTAssertEqual(outputLine(.onScreen), #"{"state":"onScreen"}"#)
+        XCTAssertEqual(outputLine(.offScreen), #"{"state":"offScreen"}"#)
+        XCTAssertEqual(outputLine(.lost(reason: "the window closed")), #"{"reason":"the window closed","state":"lost"}"#)
+    }
+}
