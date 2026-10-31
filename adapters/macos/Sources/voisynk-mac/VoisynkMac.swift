@@ -1,7 +1,9 @@
-// voisynk-mac: the desktop app's macOS helper. Each command prints one line of JSON and exits:
+// voisynk-mac: the desktop app's macOS helper. Each command but highlight prints one line of JSON and exits:
 //   voisynk-mac selection                          the frontmost app's selected text, and where it is
 //   voisynk-mac capture-text --rect x,y,w,h        the text recognised in that part of the screen (on-device)
 //   voisynk-mac permissions                        whether Accessibility and Screen Recording are granted
+//   voisynk-mac highlight                          one reading's in-place highlighting, lines of JSON both ways until
+//                                                  its input closes (Session.swift)
 // Exit codes: 0 success; 2 a permission is missing ({"error", "code"}); 1 any other failure ({"error"}).
 import AppKit
 import ApplicationServices
@@ -24,8 +26,11 @@ struct VoisynkMac {
             case "permissions":
                 print(json(PermissionsResult(
                     accessibility: AXIsProcessTrusted(), screenRecording: CGPreflightScreenCaptureAccess())))
+            case "highlight":
+                try runHighlight()
             default:
-                throw Failure("Usage: voisynk-mac selection | capture-text --rect x,y,width,height | permissions")
+                throw Failure(
+                    "Usage: voisynk-mac selection | capture-text --rect x,y,width,height | permissions | highlight")
             }
         } catch let failure as Failure {
             print(json(failure))

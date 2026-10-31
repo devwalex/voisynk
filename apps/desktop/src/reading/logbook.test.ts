@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { engineRestarted, readingHeader, voiceChange } from "./logbook";
+import { engineRestarted, highlightNote, readingHeader, voiceChange } from "./logbook";
 
 const at = new Date(2026, 9, 23, 11, 5, 2);
 
@@ -35,5 +35,28 @@ describe("voiceChange", () => {
 describe("engineRestarted", () => {
   it("says the same text goes on from the same place after the engine restarted", () => {
     expect(engineRestarted(at)).toBe("── 11:05:02 · The speech engine restarted; same text, same place ──");
+  });
+});
+
+describe("highlightNote", () => {
+  it("says how the words were placed in the app, or why not", () => {
+    expect(highlightNote(at, { state: "placed", way: "static text", words: 212, unmatched: 3, selection: "removed with a click" })).toBe(
+      "── 11:05:02 · Highlight in the app: placed with static text (212 words, 3 unmatched; selection removed with a click) ──",
+    );
+    expect(highlightNote(at, { state: "clickMissed", reason: "no word of the text there" })).toBe(
+      "── 11:05:02 · Highlight in the app: ⌥-click left to the app (no word of the text there) ──",
+    );
+    expect(highlightNote(at, { state: "notPlaced", reason: "every rectangle is 0×0" })).toBe(
+      "── 11:05:02 · Highlight in the app: not placed (every rectangle is 0×0) ──",
+    );
+    expect(highlightNote(at, { state: "lost", reason: "the app quit" })).toBe(
+      "── 11:05:02 · Highlight in the app: lost (the app quit) ──",
+    );
+  });
+
+  it("leaves on and off screen out of the log", () => {
+    expect(highlightNote(at, { state: "onScreen" })).toBeNull();
+    expect(highlightNote(at, { state: "offScreen" })).toBeNull();
+    expect(highlightNote(at, { state: "clicked", word: { start: 0, end: 3 } })).toBeNull();
   });
 });

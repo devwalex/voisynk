@@ -81,12 +81,12 @@ public struct WayReport: Codable, Equatable {
 public struct WordEntry: Codable, Equatable {
     public var text: String
     /// Where the word is in the report's `text`.
-    public var copiedRange: TextRange
+    public var copiedRange: VoisynkMacCore.TextRange
     /// Where it is in the app's text (Accessibility's offsets); nil when it didn't match.
-    public var appRange: TextRange?
+    public var appRange: VoisynkMacCore.TextRange?
     public var rect: Bounds?
 
-    public init(text: String, copiedRange: TextRange, appRange: TextRange?, rect: Bounds?) {
+    public init(text: String, copiedRange: VoisynkMacCore.TextRange, appRange: VoisynkMacCore.TextRange?, rect: Bounds?) {
         self.text = text
         self.copiedRange = copiedRange
         self.appRange = appRange

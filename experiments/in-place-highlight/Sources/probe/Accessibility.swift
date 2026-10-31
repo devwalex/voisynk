@@ -111,12 +111,12 @@ struct Located {
 
     /// Whether this way put the words in place: real rectangles, on their own text.
     var placesWords: Bool {
-        ProbeCore.placesWords(report.words.map(\.rect), rangeTextMismatches: report.rangeTextMismatches)
+        VoisynkMacCore.placesWords(report.words.map(\.rect), rangeTextMismatches: report.rangeTextMismatches)
     }
 }
 
 /// Fill in a way's words, text match, checks and timing from each word's rectangle.
-func finish(_ report: inout WayReport, words: [Word], match: TextMatch, ranges: [ProbeCore.TextRange?], rects: [Bounds?],
+func finish(_ report: inout WayReport, words: [Word], match: TextMatch, ranges: [VoisynkMacCore.TextRange?], rects: [Bounds?],
             times: [Double], screens: [Bounds], window: Bounds?) {
     report.textMatch = match
     report.unmatchedWords = ranges.filter { $0 == nil }.count
@@ -157,7 +157,7 @@ func plainRanges(_ element: AXUIElement, text: String, screens: [Bounds], window
         return Located(report: report, rectangles: { [] }, hasText: false)
     }
 
-    let words = ProbeCore.words(in: text)
+    let words = VoisynkMacCore.words(in: text)
     let (match, ranges) = matchWords(copied: text, app: appText)
     let absolute = ranges.map { range in
         range.map { CFRange(location: selection.location + $0.start, length: $0.length) }
@@ -218,7 +218,7 @@ func textMarkers(_ element: AXUIElement, text: String, screens: [Bounds], window
     }
     report.textFrom = "AXStringForTextMarkerRange"
 
-    let words = ProbeCore.words(in: text)
+    let words = VoisynkMacCore.words(in: text)
     let (match, ranges) = matchWords(copied: text, app: appText)
     let start = AXTextMarkerRangeCopyStartMarker(selection)
 
@@ -371,13 +371,13 @@ func staticText(_ element: AXUIElement, text: String, screens: [Bounds], window:
     report.textFrom = "AXStaticText values"
     let appText = String(decoding: joined[found.start..<(found.start + found.length)], as: UTF16.self)
 
-    let words = ProbeCore.words(in: text)
+    let words = VoisynkMacCore.words(in: text)
     let (match, ranges) = matchWords(copied: text, app: appText)
     // Each word's parts, one for each static text it's in (a word can run across an inline element's edge).
     let parts = ranges.map { range in
-        range.map { pieces(of: ProbeCore.TextRange(start: found.start + $0.start, length: $0.length), lengths: lengths) }
+        range.map { pieces(of: VoisynkMacCore.TextRange(start: found.start + $0.start, length: $0.length), lengths: lengths) }
     }
-    func parameter(_ range: ProbeCore.TextRange) -> AXValue? {
+    func parameter(_ range: VoisynkMacCore.TextRange) -> AXValue? {
         var range = CFRange(location: range.start, length: range.length)
         return AXValueCreate(.cfRange, &range)
     }

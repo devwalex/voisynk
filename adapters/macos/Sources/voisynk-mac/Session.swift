@@ -1,0 +1,243 @@
+import AppKit
+import ApplicationServices
+import os
+import VoisynkMacCore
+
+// `voisynk-mac highlight`: one reading's in-place highlighting. The desktop app writes lines of JSON to it (the text,
+// then each word and sentence); it finds the words in the front app, takes the app's selection away, draws the spoken
+// word over the app's text, follows it every 100 ms, and writes back whether the words are placed and on screen, and
+// which word the user ⌥-clicked. It ends when its input closes.
+
+/// How often the session asks again where the word is.
+let followInterval: TimeInterval = 0.1
+
+/// How long the app may stop answering, or the matched word go without a rectangle, before the text counts as lost.
+let lossLimit: TimeInterval = 2
+
+/// Set by the reading thread when the input closes: the main thread then stops following, and ends.
+let inputClosed = OSAllocatedUnfairLock(initialState: false)
+
+@MainActor
+final class Session {
+    private let application: AXUIElement
+    private let pid: pid_t
+    private var style: HighlightStyle
+    private var located: Located?
+    private var change: Switch?
+    private var word: Span?
+    private var sentence: Span?
+    /// What the app was last told: nil until the first word is placed.
+    private var onScreen: Bool?
+    private var lost = false
+    private var watch = LossWatch(limit: lossLimit)
+    private var followQueued = false
+    /// Made on the first drawing, and again when the screens change.
+    private var layer: Layer?
+    /// Watching for ⌥-clicks on the text, once the words are placed.
+    private var clicks: ClickWatch?
+
+    init(pid: pid_t, style: HighlightStyle) {
+        self.application = AXUIElementCreateApplication(pid)
+        self.pid = pid
+        self.style = style
+    }
+
+    /// Find the words and say whether they're placed.
+    func start(text: String) {
+        guard pid != getppid() else { return say(.notPlaced(reason: "Voisynk is in front")) }
+        let (attempt, change) = locate(application, text: text)
+        self.change = change
+        switch attempt {
+        case let .found(located):
+            self.located = located
+            // The first word's left edge, where a click puts the caret before it.
+            let first = located.ranges.lazy.compactMap { $0.flatMap(located.rectangle) }.first(where: isReal)
+            let selection = deselect(application, pid: pid, element: located.element,
+                                     start: first.map { CGPoint(x: $0.x + 1, y: $0.y + $0.height / 2) },
+                                     reaches: { reachesApp($0, element: located.element) })
+            say(.placed(way: located.way, words: located.words.count, unmatched: located.unmatched,
+                        selection: selection))
+            clicks = ClickWatch.start { [weak self] point in self?.click(at: point) ?? false }
+        case let .failed(reason):
+            say(.notPlaced(reason: reason))
+        }
+    }
+
+    func receive(_ line: String) {
+        do {
+            switch try parseInput(line) {
+            case .start:
+                break  // the text comes once, first
+            case let .word(word, sentence):
+                self.word = word
+                self.sentence = sentence
+                queueFollow()
+            case let .style(style):
+                self.style = style
+                queueFollow()
+            }
+        } catch {
+            FileHandle.standardError.write(Data("voisynk-mac highlight: \(error)\n".utf8))
+        }
+    }
+
+    /// Follow once in this turn of the run loop, however many lines arrived in it.
+    private func queueFollow() {
+        guard !followQueued else { return }
+        followQueued = true
+        onMain {
+            self.followQueued = false
+            self.follow()
+        }
+    }
+
+    /// Ask where the word and sentence are now, say when the word comes on or goes off screen, and draw them, cut to
+    /// the app's window.
+    func follow() {
+        guard let located, !lost, !inputClosed.withLock({ $0 }) else { return }
+        guard kill(pid, 0) == 0 || errno == EPERM else { return lose("the app quit") }
+        switch liveness(located.element) {
+        case .gone:
+            return lose("the text is gone")
+        case .notAnswering:
+            if let reason = watch.check(answering: false, wordWithoutRectangle: false, now: Date()) { lose(reason) }
+            return
+        case .alive:
+            break
+        }
+        let wordRanges = word.map { appRanges(of: $0, words: located.words, ranges: located.ranges) } ?? []
+        let wordRects = wordRanges.compactMap(located.rectangle).filter(isReal)
+        if let reason = watch.check(answering: true, wordWithoutRectangle: !wordRanges.isEmpty && wordRects.isEmpty,
+                                    now: Date()) {
+            return lose(reason)
+        }
+        let window = windowBounds(of: located.element)
+        // A word without a rectangle (unmatched, or no word) keeps the last state.
+        if let first = wordRects.first {
+            let others = onScreenWindows().filter { $0.pid != getpid() }  // not this session's own layer
+            let above = window.flatMap { windowsAbove(others, appPID: pid, appWindow: $0, ownPID: getppid()) }
+            let visible = isOnScreen(first, window: window, screens: screenBounds(), above: window == nil ? [] : above)
+            if visible != onScreen {
+                onScreen = visible
+                say(visible ? .onScreen : .offScreen)
+            }
+        }
+        guard onScreen == true else { return layer?.show(word: [], sentence: [], style: style) ?? () }
+        let bands = style.sentenceBand ? sentence.map {
+            lineBands(appRanges(of: $0, words: located.words, ranges: located.ranges).compactMap(located.rectangle)
+                .filter(isReal))
+        } ?? [] : []
+        draw(word: clipped(wordRects, to: window), sentence: clipped(bands, to: window))
+    }
+
+    /// An ⌥-click at `point`: on a word of the text, in the app's own window with nothing over it there, it's said to
+    /// the panel (which reads from there) and taken from the app. Anywhere else it goes on to the app.
+    private func click(at point: CGPoint) -> Bool {
+        guard let located, !lost else { return false }
+        guard reachesApp(point, element: located.element) else {
+            say(.clickMissed(reason: "not on the text's window, or another window is over it there"))
+            return false
+        }
+        let rect = { (index: Int) in
+            located.ranges[index].flatMap(located.rectangle).flatMap { isReal($0) ? $0 : nil }
+        }
+        guard let index = wordAt(point, count: located.words.count, rect: rect) else {
+            say(.clickMissed(reason: "no word of the text there"))
+            return false
+        }
+        let word = located.words[index].range
+        say(.clicked(word: Span(start: word.start, end: word.start + word.length)))
+        return true
+    }
+
+    /// Whether a click at `point` reaches the app's window holding `element`, with no other window over it there.
+    private func reachesApp(_ point: CGPoint, element: AXUIElement) -> Bool {
+        guard let window = windowBounds(of: element) else { return false }
+        return landsOnApp(point, windows: onScreenWindows(), appPID: pid, appWindow: window, ownPID: getpid())
+    }
+
+    private func draw(word: [Bounds], sentence: [Bounds]) {
+        if layer?.frames != NSScreen.screens.map(\.frame) {
+            layer?.clear()
+            layer = Layer()
+        }
+        layer?.show(word: word, sentence: sentence, style: style)
+    }
+
+    private func lose(_ reason: String) {
+        lost = true
+        clicks?.stop()
+        clicks = nil
+        layer?.clear()
+        layer = nil
+        say(.lost(reason: reason))
+    }
+
+    /// The input closed, or the session was told to stop: clear the highlight, put back any switch, and exit.
+    func end() -> Never {
+        clicks?.stop()
+        layer?.clear()
+        if let change { setBack(change, on: application) }
+        exit(0)
+    }
+
+    private func say(_ output: SessionOutput) {
+        print(outputLine(output))
+        fflush(stdout)
+    }
+}
+
+/// A rectangle above 0×0: Chromium gives 0×0 for some words (at one point), which must be neither drawn nor used.
+func isReal(_ rect: Bounds) -> Bool {
+    rect.width > 0 && rect.height > 0
+}
+
+/// Run a session: read the first line, find the words, then follow each word until the input closes.
+@MainActor
+func runHighlight() throws -> Never {
+    guard AXIsProcessTrusted() else { throw Failure.accessibility }
+    // A closed output (Voisynk gone) must not kill the session before it puts a switch back: writes just fail.
+    signal(SIGPIPE, SIG_IGN)
+    guard let first = readLine() else { exit(0) }
+    guard case let .start(text, style) = try parseInput(first) else {
+        throw Failure("The first line must carry the text and the style.")
+    }
+    guard let app = NSWorkspace.shared.frontmostApplication else { throw Failure("No app is in front.") }
+    NSApplication.shared.setActivationPolicy(.accessory)  // windows need the app; no Dock icon, and no focus taken
+    // For every element (set on one element, it covers only that one): a hung app must not block a call for ~6 s.
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+    let session = Session(pid: app.processIdentifier, style: style)
+    session.start(text: text)
+
+    // Lines are read on another thread and handled on the main one, where the windows are.
+    let reader = Thread {
+        while let line = readLine() {
+            onMain { session.receive(line) }
+        }
+        inputClosed.withLock { $0 = true }
+        onMain { session.end() }
+    }
+    reader.start()
+    // Told to stop (Voisynk quitting, or killed by a terminal), it still clears up.
+    let stops = [SIGTERM, SIGINT].map { number in
+        signal(number, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+        source.setEventHandler { onMain { session.end() } }
+        source.resume()
+        return source
+    }
+    let timer = Timer(timeInterval: followInterval, repeats: true) { _ in
+        MainActor.assumeIsolated { session.follow() }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    withExtendedLifetime(stops) { () -> Never in
+        while true { RunLoop.main.run(until: .distantFuture) }
+    }
+}
+
+/// Run `work` on the main thread, through its run loop: the session's async main spins RunLoop.main itself, inside
+/// which the main dispatch queue never runs, so DispatchQueue.main and main-actor tasks would never start.
+func onMain(_ work: @escaping @MainActor @Sendable () -> Void) {
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated(work) }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+}

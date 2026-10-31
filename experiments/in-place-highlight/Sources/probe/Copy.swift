@@ -1,7 +1,7 @@
 import AppKit
 import VoisynkMacCore
 
-// A copy of the helper's ⌘C copy (adapters/macos/Sources/voisynk-mac/main.swift), so the probe reads the
+// A copy of the helper's ⌘C copy (adapters/macos/Sources/voisynk-mac/VoisynkMac.swift), so the probe reads the
 // selection exactly as the app does.
 
 /// How often to check the clipboard while waiting.

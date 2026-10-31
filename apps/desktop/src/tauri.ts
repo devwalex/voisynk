@@ -21,6 +21,19 @@ export interface Shortcuts {
 /** Where the panel goes: next to the picked text, next to the pointer, or a corner of the screen. */
 export type PanelPosition = "text" | "pointer" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
+/** How the spoken word is drawn on the app's text. */
+export type HighlightStyle = "fill" | "underline" | "outline";
+
+/** Highlighting the spoken word in place, on the text of the app a selection came from. */
+export interface HighlightSettings {
+  enabled: boolean;
+  style: HighlightStyle;
+  /** "#rrggbb". */
+  color: string;
+  /** A faint band over the current sentence. */
+  sentenceBand: boolean;
+}
+
 export interface Settings {
   voice: string;
   speed: number;
@@ -31,7 +44,30 @@ export interface Settings {
   /** Start reading as soon as text is picked or opened. */
   autoplay: boolean;
   panelPosition: PanelPosition;
+  highlight: HighlightSettings;
 }
+
+/** Core's Range in the copied text, as the highlight in the app takes it. */
+export interface Span {
+  start: number;
+  end: number;
+}
+
+/** What the highlight in the app says. */
+export type HighlightState =
+  /** `selection`: how taking the app's selection away went ("removed with ←", "kept (why)"). */
+  | { state: "placed"; way: string; words: number; unmatched: number; selection: string }
+  | { state: "notPlaced"; reason: string }
+  | { state: "onScreen" }
+  | { state: "offScreen" }
+  | { state: "lost"; reason: string }
+  /** The user ⌥-clicked this word of the text in the app: the panel reads from there. */
+  | { state: "clicked"; word: Span }
+  /** An ⌥-click the helper left to the app, and why. */
+  | { state: "clickMissed"; reason: string };
+
+/** A "highlight-state" event: what a highlight session says, and which session (the panel ignores another reading's). */
+export type HighlightEvent = HighlightState & { session: number };
 
 export interface Permissions {
   accessibility: boolean;
@@ -46,6 +82,8 @@ export interface ReadPayload {
   text: string;
   format: "text" | "markdown";
   source: string;
+  /** The highlight-in-the-app session this reading's words go to, if it has one. */
+  highlight: number | null;
 }
 
 /** The file picked in the reader's Open… dialog. */
@@ -80,6 +118,13 @@ export const commands = {
   pickerDone: (rect: Rect | null) => invoke<void>("picker_done", { rect }),
   /** Shows the Open… dialog; null when cancelled. */
   openTextFile: () => invoke<OpenedFile | null>("open_text_file"),
+  /** The spoken word and its sentence, for highlight session `session`; null hides that part. */
+  highlightWord: (session: number, word: Span | null, sentence: Span | null) =>
+    invoke<void>("highlight_word", { session, word, sentence }),
+  /** Ends the highlight in the app (the panel closed). */
+  highlightEnd: () => invoke<void>("highlight_end"),
+  /** Resizes the panel to `height` points, keeping it on its screen; `bar`: it shows the bar. */
+  fitPanel: (height: number, bar: boolean) => invoke<void>("fit_panel", { height, bar }),
 };
 
 /** A readable message for anything thrown, including the helper's and commands' error objects. */

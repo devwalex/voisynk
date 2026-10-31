@@ -53,7 +53,7 @@ func runOCR(delay: Double, rect: Bounds?) async throws -> URL {
         if !text.isEmpty { text += "\n" }
         let base = text.utf16.count
         let line = candidate.string
-        for word in ProbeCore.words(in: line) {
+        for word in VoisynkMacCore.words(in: line) {
             let utf16 = line.utf16
             let lower = utf16.index(utf16.startIndex, offsetBy: word.range.start)
             let upper = utf16.index(lower, offsetBy: word.range.length)
@@ -65,7 +65,7 @@ func runOCR(delay: Double, rect: Bounds?) async throws -> URL {
                 Bounds(x: area.x + $0.minX * area.width, y: area.y + (1 - $0.maxY) * area.height,
                        width: $0.width * area.width, height: $0.height * area.height)
             }
-            let range = ProbeCore.TextRange(start: base + word.range.start, length: word.range.length)
+            let range = VoisynkMacCore.TextRange(start: base + word.range.start, length: word.range.length)
             entries.append(WordEntry(text: word.text, copiedRange: range, appRange: nil, rect: rect))
         }
         text += line

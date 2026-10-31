@@ -1,0 +1,100 @@
+import AppKit
+import ApplicationServices
+import VoisynkMacCore
+
+// The Accessibility calls the highlight session makes, with their errors.
+
+/// An attribute's value, or the error.
+func attribute(_ element: AXUIElement, _ name: String) -> (CFTypeRef?, AXError) {
+    var value: CFTypeRef?
+    let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+    return (error == .success ? value : nil, error)
+}
+
+/// A parameterized attribute's value, or nil.
+func parameterized(_ element: AXUIElement, _ name: String, _ parameter: CFTypeRef) -> CFTypeRef? {
+    var value: CFTypeRef?
+    let error = AXUIElementCopyParameterizedAttributeValue(element, name as CFString, parameter, &value)
+    return error == .success ? value : nil
+}
+
+func stringAttribute(_ element: AXUIElement, _ name: String) -> String {
+    attribute(element, name).0 as? String ?? ""
+}
+
+/// An attribute's value as an element, or nil.
+func elementAttribute(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+    guard let value = attribute(element, name).0, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+    return (value as! AXUIElement)
+}
+
+/// The focused element of an app, or nil.
+func focusedElement(of application: AXUIElement) -> AXUIElement? {
+    elementAttribute(application, kAXFocusedUIElementAttribute)
+}
+
+/// The frame of the window an element is in, in Accessibility's space.
+func windowBounds(of element: AXUIElement) -> Bounds? {
+    guard let window = elementAttribute(element, kAXWindowAttribute) else { return nil }
+    var position = CGPoint.zero, size = CGSize.zero
+    guard let positionValue = attribute(window, kAXPositionAttribute).0,
+          let sizeValue = attribute(window, kAXSizeAttribute).0,
+          CFGetTypeID(positionValue) == AXValueGetTypeID(), CFGetTypeID(sizeValue) == AXValueGetTypeID(),
+          AXValueGetValue(positionValue as! AXValue, .cgPoint, &position),
+          AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+    else { return nil }
+    return Bounds(x: position.x, y: position.y, width: size.width, height: size.height)
+}
+
+/// An `AXValue` holding a rectangle, as `Bounds`; nil for anything else.
+func bounds(from value: CFTypeRef?) -> Bounds? {
+    guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    var rect = CGRect.zero
+    guard AXValueGetValue(value as! AXValue, .cgRect, &rect) else { return nil }
+    return Bounds(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
+}
+
+/// A range of text as the `AXValue` that plain-range calls take.
+func rangeValue(location: Int, length: Int) -> AXValue? {
+    var range = CFRange(location: location, length: length)
+    return AXValueCreate(.cfRange, &range)
+}
+
+/// Whether an element still answers: gone (its window closed, the page went away), not answering (the app hung: a call
+/// gives up after the messaging timeout), or alive.
+enum Liveness {
+    case alive, gone, notAnswering
+}
+
+func liveness(_ element: AXUIElement) -> Liveness {
+    switch attribute(element, kAXRoleAttribute).1 {
+    case .invalidUIElement: .gone
+    case .cannotComplete: .notAnswering
+    default: .alive
+    }
+}
+
+/// Every screen's frame in Accessibility's space.
+@MainActor
+func screenBounds() -> [Bounds] {
+    let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+    return NSScreen.screens.map { screen in
+        Bounds(x: screen.frame.minX, y: mainHeight - screen.frame.maxY, width: screen.frame.width,
+               height: screen.frame.height)
+    }
+}
+
+/// The on-screen windows, front to back.
+func onScreenWindows() -> [WindowInfo] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+    let windows = list as? [[String: Any]] ?? []
+    return windows.compactMap { window in
+        guard let pid = window[kCGWindowOwnerPID as String] as? Int32,
+              let frame = window[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: frame as CFDictionary)
+        else { return nil }
+        return WindowInfo(pid: pid, bounds: Bounds(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
+                          layer: window[kCGWindowLayer as String] as? Int ?? 0,
+                          alpha: window[kCGWindowAlpha as String] as? Double ?? 1)
+    }
+}

@@ -1,5 +1,5 @@
 import { voiceLabel } from "@voisynk/browser";
-import { spokenOffsetOf, type Range as TextRange } from "@voisynk/core";
+import type { Range as TextRange } from "@voisynk/core";
 import { useEffect, useRef, useState } from "react";
 import { EngineActions } from "./EngineActions";
 import { engineActions, statusLine } from "./statusLine";
@@ -42,8 +42,20 @@ function useSlow(waiting: boolean, ms: number): boolean {
   return slow;
 }
 
-/** The text being read, with the moving highlight, click-to-seek, the controls and a status line. */
-export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxTextHeight?: number }) {
+/**
+ * The text being read, with the moving highlight, click-to-seek, the controls and a status line. `compact` (the
+ * panel's bar, while the word is highlighted in the app) keeps previous/next, play/pause, speed and voice, and the
+ * status line only for a problem.
+ */
+export function ReadingView({
+  reading,
+  maxTextHeight,
+  compact = false,
+}: {
+  reading: Reading;
+  maxTextHeight?: number;
+  compact?: boolean;
+}) {
   const { reader, state, settings, voices, engine } = reading;
   const textBox = useRef<HTMLDivElement>(null);
   const [clicked, setClicked] = useState<TextRange | null>(null);
@@ -102,10 +114,7 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
     const at = clickedOffset(document_.speakable.source, caret.offset);
     const word = wordAround(document_.speakable.source, at);
     setClicked(word);
-    // From the clicked word's start: seekTo lands on the first word at or after the offset.
-    reader.seekTo(spokenOffsetOf(document_.speakable, word?.start ?? at));
-    const status = reader.getState().status;
-    if (status !== "playing" && status !== "buffering") reader.play(); // clicking a word means "read from here"
+    reading.readFrom(word?.start ?? at);
   }
 
   const status = statusLine(reading, slow);
@@ -113,13 +122,13 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
   const engineDown = engine.state === "failed" || engine.state === "stopped" || engine.state === "installFailed";
   const problem = engineDown || reading.error !== null || state.error !== null;
   return (
-    <div className="reading">
-      <div className="reading-text" ref={textBox} style={{ maxHeight: maxTextHeight }} onClick={onTextClick}>
+    <div className={`reading${compact ? " compact" : ""}`}>
+      <div className="reading-text" ref={textBox} style={{ maxHeight: maxTextHeight }} hidden={compact} onClick={onTextClick}>
         {source}
       </div>
       {/* Always there (empty when all is well), so a screen reader announces what appears in it. */}
       <div role="status">
-        {status && (
+        {status && (!compact || problem) && (
           <p className={`reading-status${problem ? " problem" : ""}`}>
             {status}
             <EngineActions actions={engineActions(reading)} />
@@ -127,7 +136,12 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
         )}
       </div>
       <div className="reading-controls">
-        <button type="button" title="Previous sentence (←)" aria-label="Previous sentence" onClick={() => reader.previousSentence()}>
+        <button
+          type="button"
+          title="Previous sentence (←)"
+          aria-label="Previous sentence"
+          onClick={() => reader.previousSentence()}
+        >
           ⏮
         </button>
         <button
@@ -140,10 +154,15 @@ export function ReadingView({ reading, maxTextHeight }: { reading: Reading; maxT
         >
           {playing ? "⏸" : "▶"}
         </button>
-        <button type="button" title="Next sentence (→)" aria-label="Next sentence" onClick={() => reader.nextSentence()}>
+        <button
+          type="button"
+          title="Next sentence (→)"
+          aria-label="Next sentence"
+          onClick={() => reader.nextSentence()}
+        >
           ⏭
         </button>
-        <button type="button" title="Stop" aria-label="Stop" onClick={() => reader.stop()}>
+        <button type="button" title="Stop" aria-label="Stop" hidden={compact} onClick={() => reader.stop()}>
           ⏹
         </button>
         <select aria-label="Speed" value={state.speed} onChange={(e) => reading.setSpeed(Number(e.target.value))}>

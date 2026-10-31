@@ -3,7 +3,16 @@ import { useEffect, useRef, useState } from "react";
 import { EngineActions } from "../reading/EngineActions";
 import { engineSummary } from "../reading/setup";
 import { settingsActions } from "../reading/statusLine";
-import { commands, message, type EngineStatus, type PanelPosition, type Settings, type Shortcuts } from "../tauri";
+import {
+  commands,
+  message,
+  type EngineStatus,
+  type HighlightSettings,
+  type HighlightStyle,
+  type PanelPosition,
+  type Settings,
+  type Shortcuts,
+} from "../tauri";
 import { recordKey, shortcutLabel } from "./accelerator";
 import { CacheRow } from "./CacheRow";
 import { PermissionList } from "./PermissionList";
@@ -17,12 +26,21 @@ const POSITIONS: { value: PanelPosition; label: string }[] = [
   { value: "bottom-right", label: "Bottom right" },
 ];
 
+const STYLES: { value: HighlightStyle; label: string }[] = [
+  { value: "fill", label: "Fill" },
+  { value: "underline", label: "Underline" },
+  { value: "outline", label: "Outline" },
+];
+
 const SHORTCUTS: { key: keyof Shortcuts; label: string }[] = [
   { key: "readSelection", label: "Read selection" },
   { key: "pickFromScreen", label: "Pick from screen" },
 ];
 
-/** Settings: the two shortcuts, where the engine runs, its speech cache, launch at login, and the permissions. */
+/**
+ * Settings: the two shortcuts, reading, the highlight in the app, where the engine runs, its speech cache, launch at
+ * login, and the permissions.
+ */
 export function SettingsWindow() {
   const [settings, setSettings] = useState<Settings | null>(null);
   // What's on screen, at once: two quick changes each build on the one before, not on the last render.
@@ -69,6 +87,22 @@ export function SettingsWindow() {
     // On a rejection, "settings-changed" brings back what was saved.
     commands.updateSettings(next).then(show, (err) => setProblem(message(err)));
   }
+
+  function saveHighlight(changes: Partial<HighlightSettings>) {
+    if (latest.current) save({ highlight: { ...latest.current.highlight, ...changes } });
+  }
+
+  // The colour picker reports every step of a drag: the colour is saved (and sent to a reading under way) once it
+  // rests for 150 ms.
+  const [color, setColor] = useState<string | null>(null);
+  useEffect(() => {
+    if (color === null) return;
+    const timer = setTimeout(() => {
+      saveHighlight({ color });
+      setColor(null);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [color]);
 
   useEffect(() => {
     if (!recording) return;
@@ -159,6 +193,54 @@ export function SettingsWindow() {
             </option>
           ))}
         </select>
+      </div>
+
+      <h2>Highlight in the app</h2>
+      <div className="settings-row">
+        <label>
+          <input
+            type="checkbox"
+            checked={settings.highlight.enabled}
+            onChange={(e) => saveHighlight({ enabled: e.target.checked })}
+          />{" "}
+          Highlight the spoken word in the app the text came from
+        </label>
+      </div>
+      <div className="settings-row">
+        <label htmlFor="highlight-style">Style</label>
+        <select
+          id="highlight-style"
+          value={settings.highlight.style}
+          disabled={!settings.highlight.enabled}
+          onChange={(e) => saveHighlight({ style: e.target.value as HighlightStyle })}
+        >
+          {STYLES.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="settings-row">
+        <label htmlFor="highlight-color">Colour</label>
+        <input
+          id="highlight-color"
+          type="color"
+          value={color ?? settings.highlight.color}
+          disabled={!settings.highlight.enabled}
+          onChange={(e) => setColor(e.target.value)}
+        />
+      </div>
+      <div className="settings-row">
+        <label>
+          <input
+            type="checkbox"
+            checked={settings.highlight.sentenceBand}
+            disabled={!settings.highlight.enabled}
+            onChange={(e) => saveHighlight({ sentenceBand: e.target.checked })}
+          />{" "}
+          Show a band over the sentence being read
+        </label>
       </div>
 
       <h2>Speech engine</h2>

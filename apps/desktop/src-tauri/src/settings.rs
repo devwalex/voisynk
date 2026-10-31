@@ -17,6 +17,34 @@ impl Default for Shortcuts {
     }
 }
 
+/// How the spoken word is drawn on the app's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HighlightStyle {
+    Fill,
+    Underline,
+    Outline,
+}
+
+/// Highlighting the spoken word in place, on the text of the app a selection came from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HighlightSettings {
+    pub enabled: bool,
+    pub style: HighlightStyle,
+    /// "#rrggbb".
+    pub color: String,
+    /// A faint band over the current sentence.
+    pub sentence_band: bool,
+}
+
+impl Default for HighlightSettings {
+    fn default() -> Self {
+        // The panel's word colour (app.css --word).
+        Self { enabled: true, style: HighlightStyle::Fill, color: "#ffe066".into(), sentence_band: true }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -29,6 +57,7 @@ pub struct Settings {
     /// Start reading picked text right away.
     pub autoplay: bool,
     pub panel_position: PanelPosition,
+    pub highlight: HighlightSettings,
 }
 
 impl Default for Settings {
@@ -41,6 +70,7 @@ impl Default for Settings {
             launch_at_login: false,
             autoplay: true,
             panel_position: PanelPosition::Text,
+            highlight: HighlightSettings::default(),
         }
     }
 }
@@ -52,7 +82,23 @@ pub const FILE: &str = "settings.json";
 
 /// Settings from a stored value: missing fields (or an unreadable value) take their defaults.
 pub fn from_stored(value: Option<serde_json::Value>) -> Settings {
-    value.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+    value.and_then(|v| serde_json::from_value::<Settings>(v).ok()).unwrap_or_default().checked()
+}
+
+/// Whether `color` is "#" and six ASCII hex digits, the form the macOS helper takes.
+fn is_color(color: &str) -> bool {
+    color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+impl Settings {
+    /// These settings with any value the app can't use put back to its default: a highlight colour that isn't
+    /// #rrggbb would make every highlight fail to start.
+    pub fn checked(mut self) -> Settings {
+        if !is_color(&self.highlight.color) {
+            self.highlight.color = HighlightSettings::default().color;
+        }
+        self
+    }
 }
 
 #[cfg(test)]
@@ -71,6 +117,32 @@ mod tests {
         assert!(!settings.launch_at_login);
         assert!(settings.autoplay);
         assert_eq!(settings.panel_position, PanelPosition::Text);
+        assert_eq!(
+            settings.highlight,
+            HighlightSettings { enabled: true, style: HighlightStyle::Fill, color: "#ffe066".into(), sentence_band: true }
+        );
+    }
+
+    #[test]
+    fn a_colour_that_is_not_rrggbb_falls_back_to_the_default() {
+        for bad in ["yellow", "#fff", "#ffe06g", "#ＦＦ0000"] {
+            let settings = from_stored(Some(json!({ "highlight": { "color": bad } })));
+            assert_eq!(settings.highlight.color, "#ffe066", "{bad}");
+        }
+        let mut settings = Settings::default();
+        settings.highlight.color = "red".into();
+        assert_eq!(settings.checked().highlight.color, "#ffe066");
+    }
+
+    #[test]
+    fn reads_the_highlight_settings_and_fills_what_is_missing() {
+        let settings = from_stored(Some(json!({ "highlight": { "style": "outline", "color": "#3366ff" } })));
+        assert_eq!(settings.highlight.style, HighlightStyle::Outline);
+        assert_eq!(settings.highlight.color, "#3366ff");
+        assert!(settings.highlight.enabled);
+        assert!(settings.highlight.sentence_band);
+        let stored = serde_json::to_value(&settings.highlight).unwrap();
+        assert_eq!(stored, json!({ "enabled": true, "style": "outline", "color": "#3366ff", "sentenceBand": true }));
     }
 
     #[test]

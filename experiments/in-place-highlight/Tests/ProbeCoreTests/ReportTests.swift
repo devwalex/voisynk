@@ -18,8 +18,8 @@ final class ReportTests: XCTestCase {
     func testTheReportRoundTripsAndLeavesOutWhatIsMissing() throws {
         var way = WayReport(name: "plain ranges", result: "works")
         way.textMatch = TextMatch(kind: "exact")
-        way.words = [WordEntry(text: "Hi", copiedRange: TextRange(start: 0, length: 2),
-                               appRange: TextRange(start: 10, length: 2), rect: Bounds(x: 1, y: 2, width: 3, height: 4))]
+        way.words = [WordEntry(text: "Hi", copiedRange: VoisynkMacCore.TextRange(start: 0, length: 2),
+                               appRange: VoisynkMacCore.TextRange(start: 10, length: 2), rect: Bounds(x: 1, y: 2, width: 3, height: 4))]
         let report = ProbeReport(
             kind: "words", date: "2026-10-28 14:05:06",
             app: AppInfo(name: "TextEdit", bundleID: "com.apple.TextEdit", version: "1.20", role: "AXTextArea", subrole: ""),
