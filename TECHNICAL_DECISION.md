@@ -966,3 +966,35 @@ The speech cache (`~/Library/Caches/voisynk/speech`) no longer grows without end
 **Closed from §23:** the cache's size and format.
 
 **Still open:** a reading longer than about an hour, or paused for longer, loses its unplayed pieces to a Clear or low disk and stops with "Could not load audio"; the reader asking the engine again for a missing piece is the first item of 4d; `/api/audio` answers requests that carry no `Origin`, so a web page that knows the engine's port could check with `<audio src>` whether a given text and voice were ever spoken (true before the cache too); the uv download cache (844 MB as Finder counts it; uv clones packages from it into the environment, so its real cost is unknown). Reading quality (D) and highlighting in place on the original text (E) are next.
+
+---
+
+# 25. Highlighting selections in place (2026-10-29)
+
+When Voisynk reads a selection, the spoken word is now highlighted on the original text, in the app it came from, and the panel shrinks to a small bar of controls. Built from the probe (`experiments/in-place-highlight/FINDINGS.md`). Spec: `docs/superpowers/specs/2026-10-29-in-place-highlight-design.md`.
+
+- **Three Accessibility ways, the first that places at least half the words:**
+  - Plain ranges (AppKit text views: TextEdit, Notes, Xcode).
+  - Text markers by index (WebKit: Safari, Mail), each word's range asked back for its text and shifted onto it when it's a little off.
+  - Static text (Chromium, Electron, PDFs, VS Code in screen-reader mode): the page's text elements under the selection, looked through for at most 1 s.
+
+  When none does, the app is asked to build its Accessibility tree (`AXManualAccessibility`, then `AXEnhancedUserInterface`), for up to 3 s each, and the switch that helped is set back when the reading ends. The copy is matched to the app's text forgivingly: the invisible characters some apps put in their text are skipped, and the match picks up again after a difference. A word that can't be matched just gets no highlight.
+- **A helper session per reading** (`voisynk-mac highlight`): Accessibility elements only work in the process that found them, so one long-running helper finds the words, follows them and draws the highlight, talking to the app in lines of JSON. Every session has an id, and anything for another session is dropped. It asks only for the current word and sentence, on each word and every 100 ms, so it follows scrolling. It ends with the reading, the panel closing or Voisynk quitting.
+- **The drawing:** one see-through, click-through window per screen, above other windows: a fill (or underline, or outline) on the word and a faint band over the sentence's lines, in a colour from Settings. It's hidden while the word is off screen: outside the app's window, on no screen, or under another window.
+- **The panel becomes a bar** (previous, play, next, speed, voice, open, close) while the word is highlighted in the app, and a reading in the app starts as the bar, with loading on play, so the full panel never shows only to shrink away. It opens in full when the words can't be placed or are lost, or the word stays off screen for 0.5 s. The user can open or shrink it in any reading. A panel placed in a bottom corner or above the text keeps its bottom edge as it resizes.
+- **The app's own selection is taken away** once the words are placed, so its blue doesn't mix with the highlight. Chrome and VS Code accept a new selection through Accessibility and ignore it, so then as a person would: ← in editable text, else a click at the first word's left edge, only where nothing covers the app and not on a link or control, with the pointer put back.
+- **⌥-click on a word in the app reads from there.** An event tap on a thread of its own takes only ⌥-clicks that land on the text's window with nothing in front of them (the Dock's screen-wide window doesn't count) and on a word. Every other click goes on to the app at once, and an ⌥-click waits at most 0.5 s.
+- **The reading log** says how each reading went in the app: the way used, words placed and unmatched, how the selection was taken away, why the words weren't placed or were lost, and why an ⌥-click went on to the app.
+- **Found while checking:**
+  - WebKit can play an `<audio>` that has played to its end from its start after a seek, while its time stays at the target (seen once, after it sat ended for 30 s), so the highlight stuck while the audio carried on. A seek on an ended element now loads the source again (from the cache) before setting the time.
+  - Brave's 0×0 word rectangles on a page opened before anything asked for positions lasted until the page was reloaded (probe step 1).
+
+**Closed from §24:** highlighting in place on the original text (E), for selections.
+
+**Still open:**
+- Screen-picker reads in place, from Vision's word boxes (4e step 2b).
+- OCR for selections in apps that give no positions, or only 0×0 ones like Brave's already-open pages (4e step 2c).
+- Asking Chromium browsers for positions early, so pages opened later have them.
+- Whether a fresh Chrome needs its switch.
+- ⌥-click finds the word by halving through the lines, so text in columns side by side may not be found.
+- Reading quality (D) is next after 4e.
