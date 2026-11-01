@@ -369,10 +369,11 @@ fn read_selection(app: AppHandle) {
                 let text = selection.text.clone();
                 let session = new_highlight(&app, &text);
                 read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected", session);
+                // With or without a highlight in the app: the panel taking the front takes the app's keyboard too.
+                if let Some(pid) = selection.pid {
+                    give_front_back(&app, pid);
+                }
                 if let Some(session) = session {
-                    if let Some(pid) = selection.pid {
-                        give_front_back(&app, pid);
-                    }
                     start_highlight(&app, session, &text, selection.pid);
                 }
             }
