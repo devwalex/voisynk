@@ -988,6 +988,7 @@ When Voisynk reads a selection, the spoken word is now highlighted on the origin
 - **Found while checking:**
   - WebKit can play an `<audio>` that has played to its end from its start after a seek, while its time stays at the target (seen once, after it sat ended for 30 s), so the highlight stuck while the audio carried on. A seek on an ended element now loads the source again (from the cache) before setting the time.
   - Brave's 0×0 word rectangles on a page opened before anything asked for positions lasted until the page was reloaded (probe step 1).
+  - After a display was unplugged, the panel (made to float on every desktop) stayed on one desktop out of view until Voisynk restarted: the reading went on unseen, and the word in the app stopped moving, as a hidden web view runs no animation frames and so the reader got no ticks. The panel and the picker are now set to float on every desktop again each time they show (2026-11-01; not yet seen to happen again, which needs a display unplugged with Voisynk running).
 
 **Closed from §24:** highlighting in place on the original text (E), for selections.
 

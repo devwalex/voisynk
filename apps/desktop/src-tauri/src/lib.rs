@@ -124,20 +124,26 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     app.get_webview_window(label)
 }
 
-/// Keep a floating window on every desktop (Space) and above every other window, full-screen apps included.
+/// Keep a floating window on every desktop (Space) and above every other window, full-screen apps included. Set again
+/// each time the window shows: after a display was unplugged, the panel stayed on one desktop out of view until
+/// Voisynk restarted, so the reading went on with nothing to show it (and the word in the app stopped moving, as the
+/// hidden panel's ticks stopped).
 #[cfg(target_os = "macos")]
 fn float_everywhere(window: &WebviewWindow) {
     use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
-    let Ok(pointer) = window.ns_window() else { return };
-    // SAFETY: Tauri's NSWindow, used on the main thread (window setup runs there).
-    let ns_window = unsafe { &*(pointer as *const NSWindow) };
-    ns_window.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::FullScreenAuxiliary
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(pointer) = target.ns_window() else { return };
+        // SAFETY: Tauri's NSWindow, used on the main thread.
+        let ns_window = unsafe { &*(pointer as *const NSWindow) };
+        let floating = NSWindowCollectionBehavior::FullScreenAuxiliary
             | NSWindowCollectionBehavior::Stationary
-            | NSWindowCollectionBehavior::IgnoresCycle,
-    );
-    ns_window.setLevel(25); // NSStatusWindowLevel: above full-screen apps
+            | NSWindowCollectionBehavior::IgnoresCycle;
+        // Off, then on: AppKit may skip a behaviour that looks unchanged, and macOS's own has drifted from it.
+        ns_window.setCollectionBehavior(floating);
+        ns_window.setCollectionBehavior(floating | NSWindowCollectionBehavior::CanJoinAllSpaces);
+        ns_window.setLevel(25); // NSStatusWindowLevel: above full-screen apps
+    });
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -243,6 +249,7 @@ const BAR_HEIGHT: f64 = 48.0;
 /// shown as the bar, at its last height.
 fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let Some(panel) = window(app, "panel") else { return };
+    float_everywhere(&panel);
     let mut size = panel
         .inner_size()
         .ok()
@@ -387,6 +394,7 @@ fn pick_from_screen(app: &AppHandle) {
     // The highlight would show in the picked box's capture.
     end_highlight_telling(app, "the screen picker opened");
     let Some(picker) = window(app, "picker") else { return };
+    float_everywhere(&picker);
     *app.state::<AppState>().picking.lock().unwrap() = Some(reading);
     let (px, py) = pointer(app);
     let (display, _) = display_at(app, px, py);
