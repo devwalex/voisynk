@@ -44,7 +44,7 @@ final class Session {
 
     /// Find the words and say whether they're placed.
     func start(text: String) {
-        guard pid != getppid() else { return say(.notPlaced(reason: "Voisynk is in front")) }
+        guard pid != getppid() else { return say(.notPlaced(reason: "the text is in Voisynk itself")) }
         let (attempt, change) = locate(application, text: text)
         self.change = change
         switch attempt {
@@ -199,14 +199,18 @@ func runHighlight() throws -> Never {
     // A closed output (Voisynk gone) must not kill the session before it puts a switch back: writes just fail.
     signal(SIGPIPE, SIG_IGN)
     guard let first = readLine() else { exit(0) }
-    guard case let .start(text, style) = try parseInput(first) else {
+    guard case let .start(text, style, pid) = try parseInput(first) else {
         throw Failure("The first line must carry the text and the style.")
     }
-    guard let app = NSWorkspace.shared.frontmostApplication else { throw Failure("No app is in front.") }
+    // The app the text was copied from: Voisynk can come to the front as its panel shows (the first reading after
+    // launch, while macOS grants launch's activation), and hands the front back.
+    guard let pid = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+        throw Failure("No app is in front.")
+    }
     NSApplication.shared.setActivationPolicy(.accessory)  // windows need the app; no Dock icon, and no focus taken
     // For every element (set on one element, it covers only that one): a hung app must not block a call for ~6 s.
     AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
-    let session = Session(pid: app.processIdentifier, style: style)
+    let session = Session(pid: pid, style: style)
     session.start(text: text)
 
     // Lines are read on another thread and handled on the main one, where the windows are.

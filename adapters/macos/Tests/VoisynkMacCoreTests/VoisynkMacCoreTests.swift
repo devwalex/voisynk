@@ -60,12 +60,12 @@ final class ReadingOrderTests: XCTestCase {
 final class OutputTests: XCTestCase {
     func testWritesASelectionWithAndWithoutBounds() {
         let withBounds = SelectionResult(
-            text: "Hi", bounds: Bounds(x: 1, y: 2, width: 3, height: 4), app: "Safari", method: "accessibility")
+            text: "Hi", bounds: Bounds(x: 1, y: 2, width: 3, height: 4), app: "Safari", pid: 42, method: "accessibility")
         XCTAssertEqual(
             json(withBounds),
-            #"{"app":"Safari","bounds":{"height":4,"width":3,"x":1,"y":2},"method":"accessibility","text":"Hi"}"#)
-        let without = SelectionResult(text: "", bounds: nil, app: "Terminal", method: "copy")
-        XCTAssertEqual(json(without), #"{"app":"Terminal","bounds":null,"method":"copy","text":""}"#)
+            #"{"app":"Safari","bounds":{"height":4,"width":3,"x":1,"y":2},"method":"accessibility","pid":42,"text":"Hi"}"#)
+        let without = SelectionResult(text: "", bounds: nil, app: "Terminal", pid: nil, method: "copy")
+        XCTAssertEqual(json(without), #"{"app":"Terminal","bounds":null,"method":"copy","pid":null,"text":""}"#)
     }
 
     func testWritesAFailureWithItsExitCode() {

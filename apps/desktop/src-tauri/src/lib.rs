@@ -16,9 +16,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -299,9 +299,9 @@ fn new_highlight(app: &AppHandle, text: &str) -> Option<u64> {
     (enabled && !text.trim().is_empty()).then(|| state.highlight_generation.fetch_add(1, Ordering::SeqCst) + 1)
 }
 
-/// Start highlight session `session` on `text`, in the app in front. Its answers go to the panel as "highlight-state"
-/// while it's the current session; one that can't start is NotPlaced, so the panel stays full.
-fn start_highlight(app: &AppHandle, session: u64, text: &str) {
+/// Start highlight session `session` on `text`, in app `pid` (None: the app in front). Its answers go to the panel as
+/// "highlight-state" while it's the current session; one that can't start is NotPlaced, so the panel stays full.
+fn start_highlight(app: &AppHandle, session: u64, text: &str, pid: Option<i32>) {
     let state = app.state::<AppState>();
     let settings = state.settings.lock().unwrap().highlight.clone();
     let handle = app.clone();
@@ -311,7 +311,7 @@ fn start_highlight(app: &AppHandle, session: u64, text: &str) {
         }
     };
     let started = match &state.paths.helper {
-        Ok(helper) => HighlightSession::start(helper, text, &settings, on_state),
+        Ok(helper) => HighlightSession::start(helper, text, &settings, pid, on_state),
         Err(error) => Err(error.clone()),
     };
     match started {
@@ -370,13 +370,55 @@ fn read_selection(app: AppHandle) {
                 let session = new_highlight(&app, &text);
                 read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected", session);
                 if let Some(session) = session {
-                    start_highlight(&app, session, &text);
+                    if let Some(pid) = selection.pid {
+                        give_front_back(&app, pid);
+                    }
+                    start_highlight(&app, session, &text, selection.pid);
                 }
             }
             Err(error) => report(&app, error),
         }
     });
 }
+
+/// How long after the panel shows Voisynk watches for having taken the front.
+const FRONT_WATCH: Duration = Duration::from_secs(1);
+
+/// Hand the front back to app `pid` if showing the panel took it. On the first reading after launch, macOS brings
+/// Voisynk to the front about 50 ms after its panel shows (granting the activation request Tauri makes at launch, which
+/// it refused then; 2026-11-01): the app being read lost the keyboard, and its highlight session the front it needs to
+/// take the selection away. Watched for FRONT_WATCH.
+#[cfg(target_os = "macos")]
+fn give_front_back(app: &AppHandle, pid: i32) {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    if pid == std::process::id() as i32 {
+        return; // the text was in Voisynk itself
+    }
+    let handle = app.clone();
+    thread::spawn(move || {
+        let deadline = Instant::now() + FRONT_WATCH;
+        while Instant::now() < deadline {
+            let (sender, took) = mpsc::channel();
+            let _ = handle.run_on_main_thread(move || {
+                let active = NSRunningApplication::currentApplication().isActive();
+                if active {
+                    if let Some(target) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+                        #[allow(deprecated)]
+                        target.activateWithOptions(NSApplicationActivationOptions::empty());
+                    }
+                }
+                let _ = sender.send(active);
+            });
+            if took.recv_timeout(FRONT_WATCH).unwrap_or(false) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn give_front_back(_app: &AppHandle, _pid: i32) {}
 
 /// Open the picker over the pointer's screen. The reading lasts until picker_done has read the picked box, or the
 /// picker is cancelled or closed. Pressed again while the picker is open, it closes the picker as cancelling does:

@@ -6,7 +6,12 @@ final class HighlightMessageTests: XCTestCase {
 
     func testReadsTheFirstLine() throws {
         let line = ##"{"style":{"color":"#ffe066","kind":"fill","sentenceBand":true},"text":"Hello world"}"##
-        XCTAssertEqual(try parseInput(line), .start(text: "Hello world", style: fill))
+        XCTAssertEqual(try parseInput(line), .start(text: "Hello world", style: fill, pid: nil))
+    }
+
+    func testReadsTheAppToHighlightInFromTheFirstLine() throws {
+        let line = ##"{"pid":668,"style":{"color":"#ffe066","kind":"fill","sentenceBand":true},"text":"Hi"}"##
+        XCTAssertEqual(try parseInput(line), .start(text: "Hi", style: fill, pid: 668))
     }
 
     func testReadsAWordLine() throws {

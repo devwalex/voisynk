@@ -36,8 +36,9 @@ public struct Span: Codable, Equatable {
 
 /// A line in.
 public enum SessionInput: Equatable {
-    /// The first line: the copied text, exactly as the panel reads it, and how to draw.
-    case start(text: String, style: HighlightStyle)
+    /// The first line: the copied text, exactly as the panel reads it, how to draw, and the app it was copied from
+    /// (its process id; nil: the app in front).
+    case start(text: String, style: HighlightStyle, pid: Int32?)
     /// The current word and sentence; nil hides that part.
     case word(word: Span?, sentence: Span?)
     /// A setting changed during the reading.
@@ -63,18 +64,20 @@ public enum SessionOutput: Equatable {
 private struct InputLine: Decodable {
     var text: String?
     var style: HighlightStyle?
+    var pid: Int32?
     var hasWord: Bool
     var word: Span?
     var sentence: Span?
 
     enum CodingKeys: String, CodingKey {
-        case text, style, word, sentence
+        case text, style, pid, word, sentence
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         text = try container.decodeIfPresent(String.self, forKey: .text)
         style = try container.decodeIfPresent(HighlightStyle.self, forKey: .style)
+        pid = try container.decodeIfPresent(Int32.self, forKey: .pid)
         hasWord = container.contains(.word)
         word = try container.decodeIfPresent(Span.self, forKey: .word)
         sentence = try container.decodeIfPresent(Span.self, forKey: .sentence)
@@ -96,7 +99,7 @@ public func parseInput(_ line: String) throws -> SessionInput {
     }
     if let text = input.text {
         guard let style = input.style else { throw Failure("The first line needs the style too: \(quoted)") }
-        return .start(text: text, style: style)
+        return .start(text: text, style: style, pid: input.pid)
     }
     if input.hasWord { return .word(word: input.word, sentence: input.sentence) }
     if let style = input.style { return .style(style) }
