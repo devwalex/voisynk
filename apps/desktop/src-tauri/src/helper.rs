@@ -17,6 +17,9 @@ pub struct Selection {
     pub text: String,
     pub bounds: Option<Rect>,
     pub app: String,
+    /// The app's process id: its highlight session works in that app.
+    #[serde(default)]
+    pub pid: Option<i32>,
 }
 
 /// What `voisynk-mac capture-text` returns.
@@ -135,13 +138,16 @@ mod tests {
     fn reads_a_selection_with_and_without_bounds() {
         let with: Selection = parse(
             Some(0),
-            r#"{"app":"Safari","bounds":{"height":4,"width":3,"x":1,"y":2},"method":"accessibility","text":"Hi"}"#,
+            r#"{"app":"Safari","bounds":{"height":4,"width":3,"x":1,"y":2},"method":"accessibility","pid":42,"text":"Hi"}"#,
             "",
         )
         .unwrap();
-        assert_eq!(with.bounds, Some(Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 }));
-        let without: Selection = parse(Some(0), r#"{"app":"Terminal","bounds":null,"method":"copy","text":""}"#, "").unwrap();
-        assert_eq!((without.text.as_str(), without.bounds), ("", None));
+        assert_eq!((with.bounds, with.pid), (Some(Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 }), Some(42)));
+        let without: Selection = parse(Some(0), r#"{"app":"Terminal","bounds":null,"method":"copy","pid":null,"text":""}"#, "").unwrap();
+        assert_eq!((without.text.as_str(), without.bounds, without.pid), ("", None, None));
+        // An older helper doesn't say the pid.
+        let older: Selection = parse(Some(0), r#"{"app":"Terminal","bounds":null,"method":"copy","text":"Hi"}"#, "").unwrap();
+        assert_eq!(older.pid, None);
     }
 
     #[test]

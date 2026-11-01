@@ -57,9 +57,10 @@ func selection() throws -> SelectionResult {
     let wait = accessible?.0.isEmpty == false ? expectedCopyWait : unexpectedCopyWait
     let copied = copySelection(waitingUpTo: wait)
     if !copied.isEmpty {
-        return SelectionResult(text: copied, bounds: bounds, app: name, method: "copy")
+        return SelectionResult(text: copied, bounds: bounds, app: name, pid: app?.processIdentifier, method: "copy")
     }
-    return SelectionResult(text: accessible?.0 ?? "", bounds: bounds, app: name, method: "accessibility")
+    return SelectionResult(text: accessible?.0 ?? "", bounds: bounds, app: name, pid: app?.processIdentifier,
+                           method: "accessibility")
 }
 
 /// The focused element's selected text and its bounds, through the Accessibility interface.

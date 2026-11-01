@@ -20,22 +20,26 @@ public struct SelectionResult: Codable, Equatable {
     public var text: String
     public var bounds: Bounds?
     public var app: String
+    /// The app's process id: its highlight session works in that app, whichever app is in front by then.
+    public var pid: Int32?
     /// "copy" (the app's own ⌘C copy, the usual way) or "accessibility" (when copying gave nothing).
     public var method: String
 
-    public init(text: String, bounds: Bounds?, app: String, method: String) {
+    public init(text: String, bounds: Bounds?, app: String, pid: Int32?, method: String) {
         self.text = text
         self.bounds = bounds
         self.app = app
+        self.pid = pid
         self.method = method
     }
 
-    // Always write "bounds", as null when there's none.
+    // Always write "bounds" and "pid", as null when there's none.
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(text, forKey: .text)
         try container.encode(bounds, forKey: .bounds)
         try container.encode(app, forKey: .app)
+        try container.encode(pid, forKey: .pid)
         try container.encode(method, forKey: .method)
     }
 }

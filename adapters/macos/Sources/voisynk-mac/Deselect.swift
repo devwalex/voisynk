@@ -18,6 +18,20 @@ let controlRoles: Set<String> = [
 /// The ← key's virtual key code.
 let leftArrowKey: CGKeyCode = 123
 
+/// How long to wait for the app to be in front again: Voisynk hands it back when its panel took it.
+let frontWait: TimeInterval = 0.5
+
+/// Whether app `pid` is in front, or comes to the front within `seconds`.
+@MainActor
+func inFront(_ pid: pid_t, within seconds: TimeInterval) -> Bool {
+    let deadline = Date(timeIntervalSinceNow: seconds)
+    while NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+        guard Date() < deadline else { return false }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))  // the front app is updated on the run loop
+    }
+    return true
+}
+
 /// Take the selection away: through Accessibility (collapsed to its start), else ← when the focused element is
 /// editable, else a click at `start` (the first word's left edge) when `reaches` says it lands on the app's window and
 /// it isn't on a link or another control. Each is asked back. Says how it went, for the log.
@@ -27,7 +41,7 @@ func deselect(_ application: AXUIElement, pid: pid_t, element: AXUIElement, star
     guard hasSelection(element) else { return "none to remove" }
     collapse(element)
     guard stillSelected(application, element) else { return "removed" }
-    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+    guard inFront(pid, within: frontWait) else {
         return "kept (the app ignored Accessibility, and it's no longer in front)"
     }
     if isEditable(element) {

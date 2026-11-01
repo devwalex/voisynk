@@ -16,9 +16,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -124,20 +124,26 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
     app.get_webview_window(label)
 }
 
-/// Keep a floating window on every desktop (Space) and above every other window, full-screen apps included.
+/// Keep a floating window on every desktop (Space) and above every other window, full-screen apps included. Set again
+/// each time the window shows: after a display was unplugged, the panel stayed on one desktop out of view until
+/// Voisynk restarted, so the reading went on with nothing to show it (and the word in the app stopped moving, as the
+/// hidden panel's ticks stopped).
 #[cfg(target_os = "macos")]
 fn float_everywhere(window: &WebviewWindow) {
     use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
-    let Ok(pointer) = window.ns_window() else { return };
-    // SAFETY: Tauri's NSWindow, used on the main thread (window setup runs there).
-    let ns_window = unsafe { &*(pointer as *const NSWindow) };
-    ns_window.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces
-            | NSWindowCollectionBehavior::FullScreenAuxiliary
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(pointer) = target.ns_window() else { return };
+        // SAFETY: Tauri's NSWindow, used on the main thread.
+        let ns_window = unsafe { &*(pointer as *const NSWindow) };
+        let floating = NSWindowCollectionBehavior::FullScreenAuxiliary
             | NSWindowCollectionBehavior::Stationary
-            | NSWindowCollectionBehavior::IgnoresCycle,
-    );
-    ns_window.setLevel(25); // NSStatusWindowLevel: above full-screen apps
+            | NSWindowCollectionBehavior::IgnoresCycle;
+        // Off, then on: AppKit may skip a behaviour that looks unchanged, and macOS's own has drifted from it.
+        ns_window.setCollectionBehavior(floating);
+        ns_window.setCollectionBehavior(floating | NSWindowCollectionBehavior::CanJoinAllSpaces);
+        ns_window.setLevel(25); // NSStatusWindowLevel: above full-screen apps
+    });
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -243,6 +249,7 @@ const BAR_HEIGHT: f64 = 48.0;
 /// shown as the bar, at its last height.
 fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let Some(panel) = window(app, "panel") else { return };
+    float_everywhere(&panel);
     let mut size = panel
         .inner_size()
         .ok()
@@ -292,9 +299,9 @@ fn new_highlight(app: &AppHandle, text: &str) -> Option<u64> {
     (enabled && !text.trim().is_empty()).then(|| state.highlight_generation.fetch_add(1, Ordering::SeqCst) + 1)
 }
 
-/// Start highlight session `session` on `text`, in the app in front. Its answers go to the panel as "highlight-state"
-/// while it's the current session; one that can't start is NotPlaced, so the panel stays full.
-fn start_highlight(app: &AppHandle, session: u64, text: &str) {
+/// Start highlight session `session` on `text`, in app `pid` (None: the app in front). Its answers go to the panel as
+/// "highlight-state" while it's the current session; one that can't start is NotPlaced, so the panel stays full.
+fn start_highlight(app: &AppHandle, session: u64, text: &str, pid: Option<i32>) {
     let state = app.state::<AppState>();
     let settings = state.settings.lock().unwrap().highlight.clone();
     let handle = app.clone();
@@ -304,7 +311,7 @@ fn start_highlight(app: &AppHandle, session: u64, text: &str) {
         }
     };
     let started = match &state.paths.helper {
-        Ok(helper) => HighlightSession::start(helper, text, &settings, on_state),
+        Ok(helper) => HighlightSession::start(helper, text, &settings, pid, on_state),
         Err(error) => Err(error.clone()),
     };
     match started {
@@ -362,14 +369,98 @@ fn read_selection(app: AppHandle) {
                 let text = selection.text.clone();
                 let session = new_highlight(&app, &text);
                 read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected", session);
+                // With or without a highlight in the app: the panel taking the front takes the app's keyboard too.
+                if let Some(pid) = selection.pid {
+                    give_front_back(&app, pid);
+                }
                 if let Some(session) = session {
-                    start_highlight(&app, session, &text);
+                    start_highlight(&app, session, &text, selection.pid);
                 }
             }
             Err(error) => report(&app, error),
         }
     });
 }
+
+/// Use up the activation Tauri's web views ask for at launch (wry asks for each one, "to keep the window on top").
+/// macOS doesn't grant it then, but holds it, and grants it the first time Voisynk shows a window while the app that
+/// launched it is in front: with `tauri dev` in VS Code's terminal, the first reading in VS Code brought Voisynk to the
+/// front, and VS Code lost its selection. Showing the panel unseen for a moment now spends it at launch, and the front
+/// goes back to the app that had it. Not on the first launch, when the Welcome window comes to the front anyway.
+#[cfg(target_os = "macos")]
+fn spend_launch_activation(app: &AppHandle) {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWindow, NSWorkspace};
+    let Some(panel) = window(app, "panel") else { return };
+    // Runs on the main thread (setup does too, so nothing here waits for it).
+    let _ = panel.clone().run_on_main_thread(move || {
+        let previous = NSWorkspace::sharedWorkspace().frontmostApplication().map(|app| app.processIdentifier());
+        let Ok(pointer) = panel.ns_window() else { return };
+        // SAFETY: Tauri's NSWindow, used on the main thread.
+        let ns_window = unsafe { &*(pointer as *const NSWindow) };
+        ns_window.setAlphaValue(0.0);
+        ns_window.orderFrontRegardless();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200)); // the grant comes within about 50 ms of the window showing
+            let _ = panel.clone().run_on_main_thread(move || {
+                if let Ok(pointer) = panel.ns_window() {
+                    // SAFETY: as above.
+                    let ns_window = unsafe { &*(pointer as *const NSWindow) };
+                    ns_window.orderOut(None);
+                    ns_window.setAlphaValue(1.0);
+                }
+                if !NSRunningApplication::currentApplication().isActive() {
+                    return;
+                }
+                if let Some(target) = previous.and_then(NSRunningApplication::runningApplicationWithProcessIdentifier) {
+                    #[allow(deprecated)]
+                    target.activateWithOptions(NSApplicationActivationOptions::empty());
+                }
+            });
+        });
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn spend_launch_activation(_app: &AppHandle) {}
+
+/// How long after the panel shows Voisynk watches for having taken the front.
+const FRONT_WATCH: Duration = Duration::from_secs(1);
+
+/// Hand the front back to app `pid` if showing the panel took it: the activation the web views ask for at launch can
+/// still be granted then when spend_launch_activation didn't use it up (macOS brought Voisynk to the front about 50 ms
+/// after its panel first showed, 2026-11-01). The app being read would lose the keyboard, and its highlight session
+/// the front it needs to take the selection away. Watched for FRONT_WATCH.
+#[cfg(target_os = "macos")]
+fn give_front_back(app: &AppHandle, pid: i32) {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    if pid == std::process::id() as i32 {
+        return; // the text was in Voisynk itself
+    }
+    let handle = app.clone();
+    thread::spawn(move || {
+        let deadline = Instant::now() + FRONT_WATCH;
+        while Instant::now() < deadline {
+            let (sender, took) = mpsc::channel();
+            let _ = handle.run_on_main_thread(move || {
+                let active = NSRunningApplication::currentApplication().isActive();
+                if active {
+                    if let Some(target) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+                        #[allow(deprecated)]
+                        target.activateWithOptions(NSApplicationActivationOptions::empty());
+                    }
+                }
+                let _ = sender.send(active);
+            });
+            if took.recv_timeout(FRONT_WATCH).unwrap_or(false) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn give_front_back(_app: &AppHandle, _pid: i32) {}
 
 /// Open the picker over the pointer's screen. The reading lasts until picker_done has read the picked box, or the
 /// picker is cancelled or closed. Pressed again while the picker is open, it closes the picker as cancelling does:
@@ -387,6 +478,7 @@ fn pick_from_screen(app: &AppHandle) {
     // The highlight would show in the picked box's capture.
     end_highlight_telling(app, "the screen picker opened");
     let Some(picker) = window(app, "picker") else { return };
+    float_everywhere(&picker);
     *app.state::<AppState>().picking.lock().unwrap() = Some(reading);
     let (px, py) = pointer(app);
     let (display, _) = display_at(app, px, py);
@@ -803,6 +895,8 @@ pub fn run() {
             // The first launch: setup starts with the engine, and the Welcome window shows it and the permissions.
             if engine.first_run() {
                 show_and_focus(&handle, "welcome");
+            } else {
+                spend_launch_activation(&handle);
             }
             engine.start(&settings.device);
             Ok(())
