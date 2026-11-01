@@ -382,13 +382,54 @@ fn read_selection(app: AppHandle) {
     });
 }
 
+/// Use up the activation Tauri's web views ask for at launch (wry asks for each one, "to keep the window on top").
+/// macOS doesn't grant it then, but holds it, and grants it the first time Voisynk shows a window while the app that
+/// launched it is in front: with `tauri dev` in VS Code's terminal, the first reading in VS Code brought Voisynk to the
+/// front, and VS Code lost its selection. Showing the panel unseen for a moment now spends it at launch, and the front
+/// goes back to the app that had it. Not on the first launch, when the Welcome window comes to the front anyway.
+#[cfg(target_os = "macos")]
+fn spend_launch_activation(app: &AppHandle) {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWindow, NSWorkspace};
+    let Some(panel) = window(app, "panel") else { return };
+    // Runs on the main thread (setup does too, so nothing here waits for it).
+    let _ = panel.clone().run_on_main_thread(move || {
+        let previous = NSWorkspace::sharedWorkspace().frontmostApplication().map(|app| app.processIdentifier());
+        let Ok(pointer) = panel.ns_window() else { return };
+        // SAFETY: Tauri's NSWindow, used on the main thread.
+        let ns_window = unsafe { &*(pointer as *const NSWindow) };
+        ns_window.setAlphaValue(0.0);
+        ns_window.orderFrontRegardless();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200)); // the grant comes within about 50 ms of the window showing
+            let _ = panel.clone().run_on_main_thread(move || {
+                if let Ok(pointer) = panel.ns_window() {
+                    // SAFETY: as above.
+                    let ns_window = unsafe { &*(pointer as *const NSWindow) };
+                    ns_window.orderOut(None);
+                    ns_window.setAlphaValue(1.0);
+                }
+                if !NSRunningApplication::currentApplication().isActive() {
+                    return;
+                }
+                if let Some(target) = previous.and_then(NSRunningApplication::runningApplicationWithProcessIdentifier) {
+                    #[allow(deprecated)]
+                    target.activateWithOptions(NSApplicationActivationOptions::empty());
+                }
+            });
+        });
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn spend_launch_activation(_app: &AppHandle) {}
+
 /// How long after the panel shows Voisynk watches for having taken the front.
 const FRONT_WATCH: Duration = Duration::from_secs(1);
 
-/// Hand the front back to app `pid` if showing the panel took it. On the first reading after launch, macOS brings
-/// Voisynk to the front about 50 ms after its panel shows (granting the activation request Tauri makes at launch, which
-/// it refused then; 2026-11-01): the app being read lost the keyboard, and its highlight session the front it needs to
-/// take the selection away. Watched for FRONT_WATCH.
+/// Hand the front back to app `pid` if showing the panel took it: the activation the web views ask for at launch can
+/// still be granted then when spend_launch_activation didn't use it up (macOS brought Voisynk to the front about 50 ms
+/// after its panel first showed, 2026-11-01). The app being read would lose the keyboard, and its highlight session
+/// the front it needs to take the selection away. Watched for FRONT_WATCH.
 #[cfg(target_os = "macos")]
 fn give_front_back(app: &AppHandle, pid: i32) {
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
@@ -854,6 +895,8 @@ pub fn run() {
             // The first launch: setup starts with the engine, and the Welcome window shows it and the permissions.
             if engine.first_run() {
                 show_and_focus(&handle, "welcome");
+            } else {
+                spend_launch_activation(&handle);
             }
             engine.start(&settings.device);
             Ok(())
