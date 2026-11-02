@@ -36,6 +36,7 @@ final class ScreenSession: Following {
     func start() {
         say(.placed(way: "text recognition", words: words.count, unmatched: 0, selection: ""))
         say(.onScreen)
+        draw()  // the box's frame, before any word: it shows what has to stay still
         clicks = ClickWatch.start { [weak self] point in self?.click(at: point) ?? false }
         watchBox()
     }
@@ -72,7 +73,7 @@ final class ScreenSession: Following {
         }
     }
 
-    /// Draw the spoken word and its sentence's line bands, cut to the box.
+    /// Draw the spoken word and its sentence's line bands, cut to the box, and the frame around the box.
     private func draw() {
         guard !lost else { return }
         let wordRects = word.map { rects(overlapping: $0, in: words) } ?? []
@@ -82,7 +83,7 @@ final class ScreenSession: Following {
             layer = Layer()
             layerCount += 1
         }
-        layer?.show(word: clipped(wordRects, to: area), sentence: clipped(bands, to: area), style: style)
+        layer?.show(word: clipped(wordRects, to: area), sentence: clipped(bands, to: area), box: area, style: style)
     }
 
     /// Capture the box (on another thread: this one runs its own run loop) and check it on this one.
