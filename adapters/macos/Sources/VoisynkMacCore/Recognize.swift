@@ -15,5 +15,5 @@ public func recognizeText(in image: CGImage) throws -> CaptureResult {
         return TextBox(text: candidate.string, x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
     }
     let ordered = readingOrder(boxes)
-    return CaptureResult(text: ordered.text, lines: ordered.lines)
+    return CaptureResult(text: ordered.text, lines: ordered.lines, words: [])
 }
