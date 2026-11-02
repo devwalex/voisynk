@@ -66,8 +66,8 @@ final class Session {
     func receive(_ line: String) {
         do {
             switch try parseInput(line) {
-            case .start:
-                break  // the text comes once, first
+            case .start, .startScreen:
+                break  // the first line comes once, first
             case let .word(word, sentence):
                 self.word = word
                 self.sentence = sentence

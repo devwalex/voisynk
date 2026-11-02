@@ -39,6 +39,8 @@ public enum SessionInput: Equatable {
     /// The first line: the copied text, exactly as the panel reads it, how to draw, and the app it was copied from
     /// (its process id; nil: the app in front).
     case start(text: String, style: HighlightStyle, pid: Int32?)
+    /// A screen pick's first line: the picked box, the words text recognition found in it, and how to draw.
+    case startScreen(area: Bounds, words: [CapturedWord], style: HighlightStyle)
     /// The current word and sentence; nil hides that part.
     case word(word: Span?, sentence: Span?)
     /// A setting changed during the reading.
@@ -65,12 +67,14 @@ private struct InputLine: Decodable {
     var text: String?
     var style: HighlightStyle?
     var pid: Int32?
+    var area: Bounds?
+    var words: [CapturedWord]?
     var hasWord: Bool
     var word: Span?
     var sentence: Span?
 
     enum CodingKeys: String, CodingKey {
-        case text, style, pid, word, sentence
+        case text, style, pid, area, words, word, sentence
     }
 
     init(from decoder: Decoder) throws {
@@ -78,6 +82,8 @@ private struct InputLine: Decodable {
         text = try container.decodeIfPresent(String.self, forKey: .text)
         style = try container.decodeIfPresent(HighlightStyle.self, forKey: .style)
         pid = try container.decodeIfPresent(Int32.self, forKey: .pid)
+        area = try container.decodeIfPresent(Bounds.self, forKey: .area)
+        words = try container.decodeIfPresent([CapturedWord].self, forKey: .words)
         hasWord = container.contains(.word)
         word = try container.decodeIfPresent(Span.self, forKey: .word)
         sentence = try container.decodeIfPresent(Span.self, forKey: .sentence)
@@ -100,6 +106,13 @@ public func parseInput(_ line: String) throws -> SessionInput {
     if let text = input.text {
         guard let style = input.style else { throw Failure("The first line needs the style too: \(quoted)") }
         return .start(text: text, style: style, pid: input.pid)
+    }
+    if input.area != nil || input.words != nil {
+        guard let area = input.area, let words = input.words, let style = input.style else {
+            throw Failure("A screen pick's first line needs the box, its words and the style: \(quoted)")
+        }
+        guard area.width > 0, area.height > 0 else { throw Failure("The box needs a size: \(quoted)") }
+        return .startScreen(area: area, words: words, style: style)
     }
     if input.hasWord { return .word(word: input.word, sentence: input.sentence) }
     if let style = input.style { return .style(style) }
