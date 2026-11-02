@@ -43,6 +43,10 @@ describe("highlightNote", () => {
     expect(highlightNote(at, { state: "placed", way: "static text", words: 212, unmatched: 3, selection: "removed with a click" })).toBe(
       "── 11:05:02 · Highlight in the app: placed with static text (212 words, 3 unmatched; selection removed with a click) ──",
     );
+    // A screen pick has no selection to take away.
+    expect(highlightNote(at, { state: "placed", way: "text recognition", words: 40, unmatched: 0, selection: "" })).toBe(
+      "── 11:05:02 · Highlight in the app: placed with text recognition (40 words, 0 unmatched) ──",
+    );
     expect(highlightNote(at, { state: "clickMissed", reason: "no word of the text there" })).toBe(
       "── 11:05:02 · Highlight in the app: ⌥-click left to the app (no word of the text there) ──",
     );
