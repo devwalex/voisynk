@@ -28,7 +28,7 @@ let changedLevel = 24
 /// it, a scroll of a line or a window over the box goes over it.
 let changedShare = 0.01
 
-/// How long the box may go without a capture before the highlight stops.
+/// How long captures may keep failing before the highlight stops.
 let unseenLimit: TimeInterval = 2
 
 /// `image` as a greyscale picture of the same size.
@@ -61,7 +61,7 @@ public func hasChanged(from reference: Greyscale, to picture: Greyscale) -> Bool
 /// The box's watch: the first picture is the reference, and each later one is compared with it.
 public struct BoxWatch {
     public private(set) var reference: Greyscale?
-    /// Since when captures have failed (or none has been taken yet).
+    /// Since when captures have been failing (nil while they work).
     private var unseenSince: Date?
 
     public init() {}

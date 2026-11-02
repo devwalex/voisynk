@@ -16,11 +16,15 @@ final class ScreenWatchTests: XCTestCase {
 
     func testIgnoresACursorSizedChangeAndSmallShifts() {
         XCTAssertFalse(hasChanged(from: picture(), to: picture(changed: 40)))  // under 1% of 5,000
+        XCTAssertFalse(hasChanged(from: picture(), to: picture(changed: 50)))  // exactly 1%
+        XCTAssertFalse(hasChanged(from: picture(), to: picture(224)))  // every pixel, by exactly 24
         XCTAssertFalse(hasChanged(from: picture(), to: picture(changed: 5_000, to: 220)))  // every pixel, but slightly
     }
 
     func testSeesAScrollOrACoveringWindow() {
         XCTAssertTrue(hasChanged(from: picture(), to: picture(changed: 60)))
+        XCTAssertTrue(hasChanged(from: picture(), to: picture(changed: 51)))  // just over 1%
+        XCTAssertTrue(hasChanged(from: picture(), to: picture(225)))  // every pixel, by 25
         XCTAssertTrue(hasChanged(from: picture(), to: picture(30)))
         XCTAssertTrue(hasChanged(from: picture(), to: Greyscale(width: 100, height: 49, pixels: [])))  // another size
     }
