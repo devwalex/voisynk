@@ -22,6 +22,8 @@ final class ScreenSession: Following {
     private var capturing = false
     /// Made on the first drawing, and again when the screens change.
     private var layer: Layer?
+    /// How many layers have been made: a capture started before the current one is thrown away.
+    private var layerCount = 0
     private var clicks: ClickWatch?
 
     init(area: Bounds, words: [CapturedWord], style: HighlightStyle) {
@@ -56,9 +58,18 @@ final class ScreenSession: Following {
         }
     }
 
-    /// Every `followInterval`: capture the box again once `watchInterval` has passed.
+    /// Every `followInterval`: once `watchInterval` has passed, capture the box again, or, if the last capture hasn't
+    /// come back, count it as failing.
     func follow() {
-        if Date().timeIntervalSince(lastWatch) >= watchInterval { watchBox() }
+        guard Date().timeIntervalSince(lastWatch) >= watchInterval else { return }
+        if capturing {
+            // The last capture hasn't come back: it counts as failing, so a capture that hangs still ends the
+            // highlight.
+            lastWatch = Date()
+            if let reason = watch.check(nil, now: Date()) { lose(reason) }
+        } else {
+            watchBox()
+        }
     }
 
     /// Draw the spoken word and its sentence's line bands, cut to the box.
@@ -69,6 +80,7 @@ final class ScreenSession: Following {
         if layer?.frames != NSScreen.screens.map(\.frame) {
             layer?.clear()
             layer = Layer()
+            layerCount += 1
         }
         layer?.show(word: clipped(wordRects, to: area), sentence: clipped(bands, to: area), style: style)
     }
@@ -79,15 +91,19 @@ final class ScreenSession: Following {
         capturing = true
         lastWatch = Date()
         let area = area
+        let count = layerCount
         Task.detached {
             let picture = await capturePicture(of: area)
-            onMain { [weak self] in self?.checked(picture) }
+            onMain { [weak self] in self?.checked(picture, count) }
         }
     }
 
-    private func checked(_ picture: Greyscale?) {
+    /// `count`: the layers made when the capture started.
+    private func checked(_ picture: Greyscale?, _ count: Int) {
         capturing = false
-        guard !lost else { return }
+        // A layer made since: the capture's window list was taken before its windows existed, so it couldn't leave
+        // them out.
+        guard !lost, count == layerCount else { return }
         if let reason = watch.check(picture, now: Date()) { lose(reason) }
     }
 
