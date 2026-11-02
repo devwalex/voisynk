@@ -26,6 +26,18 @@ pub struct Selection {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Capture {
     pub text: String,
+    /// Each word of `text` and where it is on the screen, for highlighting it there.
+    #[serde(default)]
+    pub words: Vec<CapturedWord>,
+}
+
+/// A word of a capture's text: its start and end in the text (UTF-16 units) and its rectangles on the screen (two for
+/// a word rejoined across a hyphen at a line end).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapturedWord {
+    pub start: usize,
+    pub end: usize,
+    pub rects: Vec<Rect>,
 }
 
 /// What `voisynk-mac permissions` returns.
@@ -148,6 +160,21 @@ mod tests {
         // An older helper doesn't say the pid.
         let older: Selection = parse(Some(0), r#"{"app":"Terminal","bounds":null,"method":"copy","text":"Hi"}"#, "").unwrap();
         assert_eq!(older.pid, None);
+    }
+
+    #[test]
+    fn reads_a_capture_with_its_words() {
+        let capture: Capture = parse(
+            Some(0),
+            r#"{"lines":1,"text":"Hi","words":[{"end":2,"rects":[{"height":4,"width":3,"x":1,"y":2}],"start":0}]}"#,
+            "",
+        )
+        .unwrap();
+        let word = CapturedWord { start: 0, end: 2, rects: vec![Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 }] };
+        assert_eq!((capture.text.as_str(), capture.words), ("Hi", vec![word]));
+        // An older helper doesn't give the words.
+        let older: Capture = parse(Some(0), r#"{"lines":1,"text":"Hi"}"#, "").unwrap();
+        assert!(older.words.is_empty());
     }
 
     #[test]

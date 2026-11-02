@@ -32,10 +32,10 @@ use tauri_plugin_store::StoreExt;
 
 use engine::{Engine, EngineStatus};
 use helper::{Capture, HelperError, Permissions, Selection};
-use highlight::{Ending, HighlightEvent, HighlightSession, HighlightState, Span};
+use highlight::{screen_start_line, start_line, Ending, HighlightEvent, HighlightSession, HighlightState, Span};
 use paths::Paths;
 use placement::{place, Rect};
-use settings::Settings;
+use settings::{HighlightSettings, Settings};
 use setup::Install;
 
 struct AppState {
@@ -299,9 +299,10 @@ fn new_highlight(app: &AppHandle, text: &str) -> Option<u64> {
     (enabled && !text.trim().is_empty()).then(|| state.highlight_generation.fetch_add(1, Ordering::SeqCst) + 1)
 }
 
-/// Start highlight session `session` on `text`, in app `pid` (None: the app in front). Its answers go to the panel as
-/// "highlight-state" while it's the current session; one that can't start is NotPlaced, so the panel stays full.
-fn start_highlight(app: &AppHandle, session: u64, text: &str, pid: Option<i32>) {
+/// Start highlight session `session` with the first line `first_line` makes from the highlight settings (`start_line`
+/// for a selection, `screen_start_line` for a screen pick). Its answers go to the panel as "highlight-state" while it's
+/// the current session; one that can't start is NotPlaced, so the panel stays full.
+fn start_highlight(app: &AppHandle, session: u64, first_line: impl FnOnce(&HighlightSettings) -> String) {
     let state = app.state::<AppState>();
     let settings = state.settings.lock().unwrap().highlight.clone();
     let handle = app.clone();
@@ -311,7 +312,7 @@ fn start_highlight(app: &AppHandle, session: u64, text: &str, pid: Option<i32>) 
         }
     };
     let started = match &state.paths.helper {
-        Ok(helper) => HighlightSession::start(helper, text, &settings, pid, on_state),
+        Ok(helper) => HighlightSession::start(helper, first_line(&settings), on_state),
         Err(error) => Err(error.clone()),
     };
     match started {
@@ -374,7 +375,7 @@ fn read_selection(app: AppHandle) {
                     give_front_back(&app, pid);
                 }
                 if let Some(session) = session {
-                    start_highlight(&app, session, &text, selection.pid);
+                    start_highlight(&app, session, |settings| start_line(&text, settings, selection.pid));
                 }
             }
             Err(error) => report(&app, error),
@@ -715,7 +716,12 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
         match helper::run::<Capture>(&helper, &["capture-text", "--rect", &arg]) {
             Ok(capture) => {
                 end_highlight(&app);
-                read_in_panel(&app, capture.text, "Screen".into(), Some(area), "No text found", None);
+                // Highlighted on the screen, where text recognition saw the words, when it gave their rectangles.
+                let session = if capture.words.is_empty() { None } else { new_highlight(&app, &capture.text) };
+                read_in_panel(&app, capture.text, "Screen".into(), Some(area), "No text found", session);
+                if let Some(session) = session {
+                    start_highlight(&app, session, |settings| screen_start_line(area, &capture.words, settings));
+                }
             }
             Err(error) => report(&app, error),
         }
