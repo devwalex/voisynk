@@ -78,6 +78,11 @@ export function Panel() {
         setProblem(event.payload);
         setHighlight(settle);
       }),
+      // The screen picker opened, and the panel is put away until the pick is read (or cancelled): pause, as closing.
+      listen("picking", () => {
+        reading.reader.pause();
+        setHighlight(settle);
+      }),
     ];
     return () => {
       for (const stop of stops) void stop.then((unlisten) => unlisten());

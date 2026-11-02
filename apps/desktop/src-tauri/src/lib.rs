@@ -47,6 +47,8 @@ struct AppState {
     reading: AtomicBool,
     /// While the picker is open: the reading it belongs to, ended by picker_done or by closing the picker.
     picking: Mutex<Option<Reading>>,
+    /// The panel was showing when the picker opened, and was put away: it comes back if the pick is cancelled.
+    panel_away: AtomicBool,
     /// The reading's highlight in the app it came from, while a selection reading is open in the panel.
     highlight: Mutex<Option<HighlightSession>>,
     /// Counts highlight sessions: an answer from a session that has since ended (or been replaced) isn't passed on.
@@ -473,11 +475,13 @@ fn pick_from_screen(app: &AppHandle) {
             let _ = picker.hide();
         }
         drop(reading);
+        bring_panel_back(app);
         return;
     }
     let Some(reading) = begin_reading(app) else { return };
     // The highlight would show in the picked box's capture.
-    end_highlight_telling(app, "the screen picker opened");
+    end_highlight(app);
+    put_panel_away(app);
     let Some(picker) = window(app, "picker") else { return };
     float_everywhere(&picker);
     *app.state::<AppState>().picking.lock().unwrap() = Some(reading);
@@ -487,6 +491,28 @@ fn pick_from_screen(app: &AppHandle) {
     let _ = picker.set_size(LogicalSize::new(display.width, display.height));
     let _ = picker.show();
     let _ = picker.set_focus();
+}
+
+/// Put the panel away while the picker is open: it would cover the screen being picked from, and show in the capture.
+/// Its reading pauses, as when it's closed.
+fn put_panel_away(app: &AppHandle) {
+    let Some(panel) = window(app, "panel") else { return };
+    if panel.is_visible().unwrap_or(false) {
+        let _ = app.emit_to("panel", "picking", ());
+        let _ = panel.hide();
+        app.state::<AppState>().panel_away.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The pick was cancelled: the panel put away for it comes back as it was.
+fn bring_panel_back(app: &AppHandle) {
+    if !app.state::<AppState>().panel_away.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(panel) = window(app, "panel") {
+        float_everywhere(&panel);
+        let _ = panel.show();
+    }
 }
 
 fn read_clipboard(app: &AppHandle) {
@@ -705,8 +731,13 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
         .map(|(p, scale)| (p.x as f64 / scale, p.y as f64 / scale))
         .unwrap_or((0.0, 0.0));
     let _ = picker.hide();
-    let Some(rect) = rect else { return };
-    let Some(reading) = reading else { return }; // a reading is under way already
+    let (Some(rect), Some(reading)) = (rect, reading) else {
+        // Cancelled, or a reading is under way already.
+        bring_panel_back(&app);
+        return;
+    };
+    // The panel shows again with what was picked.
+    app.state::<AppState>().panel_away.store(false, Ordering::SeqCst);
     let area = Rect { x: origin.0 + rect.x, y: origin.1 + rect.y, width: rect.width, height: rect.height };
     thread::spawn(move || {
         let _reading = reading;
@@ -883,6 +914,7 @@ pub fn run() {
                 settings: Mutex::new(settings.clone()),
                 reading: AtomicBool::new(false),
                 picking: Mutex::new(None),
+                panel_away: AtomicBool::new(false),
                 highlight: Mutex::new(None),
                 highlight_generation: AtomicU64::new(0),
                 panel_grows_up: AtomicBool::new(false),
@@ -921,6 +953,7 @@ pub fn run() {
                         let reading = state.picking.lock().unwrap().take();
                         drop(reading);
                     }
+                    bring_panel_back(window.app_handle());
                 }
             }
         })

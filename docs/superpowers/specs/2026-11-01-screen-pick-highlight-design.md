@@ -82,7 +82,8 @@ As 2a: the input closing (a new reading, the panel closed, Voisynk quitting) cle
 
 - **`picker_done`**: after `capture-text`, when "Highlight in the app" is on and the capture has words, a highlight session is numbered (`new_highlight`), the panel shows as the bar (`read_in_panel` with the session), and the helper starts with `screen_start_line(area, words, settings)`. The capture runs after the picker has hidden (as today), and the screen picker opening already ends a previous session.
 - **`HighlightSession::start`** takes its first line ready-made (`start_line` for selections, `screen_start_line` for screen picks); everything after it (answers, ending, session ids) is unchanged.
-- **The panel** needs no change: it starts as the bar for a reading with a session, stays the bar on `placed`/`onScreen`, and opens in full on `lost` or `notPlaced`.
+- **While the picker is open** the panel is put away (asked for in the Mac check: a full panel covered the screen being picked from, and would show in the capture). Its reading pauses, as when it's closed; it shows again with what was picked, or as it was if the pick is cancelled.
+- **The panel** needs no other change: it starts as the bar for a reading with a session, stays the bar on `placed`/`onScreen`, and opens in full on `lost` or `notPlaced`.
 - **The reading log**: "placed with text recognition (212 words, 0 unmatched)": the "; selection …" part is left out when `selection` is empty.
 
 ## Error handling
