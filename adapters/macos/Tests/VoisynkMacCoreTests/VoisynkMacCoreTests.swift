@@ -54,6 +54,43 @@ final class ReadingOrderTests: XCTestCase {
     func testIgnoresEmptyBoxes() {
         XCTAssertEqual(readingOrder([box("  ", row: 0)]).text, "")
         XCTAssertEqual(readingOrder([]).lines, 0)
+        XCTAssertEqual(readingOrder([]).words, [])
+    }
+
+    func testGivesEachWordsPlaceInTheTextAndInItsBox() {
+        let boxes = [box("third", row: 1), box("second", row: 0, x: 0.5), box("first", row: 0)]
+        XCTAssertEqual(readingOrder(boxes).words, [
+            OrderedWord(start: 0, end: 5, parts: [BoxPart(box: 2, start: 0, end: 5)]),
+            OrderedWord(start: 6, end: 12, parts: [BoxPart(box: 1, start: 0, end: 6)]),
+            OrderedWord(start: 13, end: 18, parts: [BoxPart(box: 0, start: 0, end: 5)]),
+        ])
+    }
+
+    func testGivesAWordRejoinedAcrossAHyphenBothItsParts() {
+        let boxes = [box("an exam-", row: 0), box("ple of it", row: 1)]
+        XCTAssertEqual(readingOrder(boxes).words, [
+            OrderedWord(start: 0, end: 2, parts: [BoxPart(box: 0, start: 0, end: 2)]),
+            OrderedWord(start: 3, end: 10, parts: [BoxPart(box: 0, start: 3, end: 8), BoxPart(box: 1, start: 0, end: 3)]),
+            OrderedWord(start: 11, end: 13, parts: [BoxPart(box: 1, start: 4, end: 6)]),
+            OrderedWord(start: 14, end: 16, parts: [BoxPart(box: 1, start: 7, end: 9)]),
+        ])
+    }
+
+    func testPlacesWordsAfterAParagraphBreakAndAListLine() {
+        let boxes = [box("First.", row: 0), box("Second.", row: 1, gapBefore: 0.06), box("• item", row: 2, gapBefore: 0.06)]
+        let ordered = readingOrder(boxes)
+        XCTAssertEqual(ordered.text, "First.\n\nSecond.\n• item")
+        XCTAssertEqual(ordered.words.map { [$0.start, $0.end] }, [[0, 6], [8, 15], [16, 17], [18, 22]])
+    }
+
+    func testCountsInUTF16AndSkipsABoxsSpaces() {
+        let ordered = readingOrder([box("  café 😀 ok ", row: 0)])
+        XCTAssertEqual(ordered.text, "café 😀 ok")
+        XCTAssertEqual(ordered.words, [
+            OrderedWord(start: 0, end: 4, parts: [BoxPart(box: 0, start: 2, end: 6)]),
+            OrderedWord(start: 5, end: 7, parts: [BoxPart(box: 0, start: 7, end: 9)]),
+            OrderedWord(start: 8, end: 10, parts: [BoxPart(box: 0, start: 10, end: 12)]),
+        ])
     }
 }
 
