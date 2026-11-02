@@ -291,8 +291,8 @@ fn report(app: &AppHandle, error: HelperError) {
 
 // MARK: - highlighting in the app
 
-/// A number for a new selection reading's highlight session, when the setting is on and there's text: the "read"
-/// event, the panel's words and the session's answers all carry it. `start_highlight` starts the session.
+/// A number for a new reading's highlight session (a selection or a screen pick), when the setting is on and there's
+/// text: the "read" event, the panel's words and the session's answers all carry it. `start_highlight` starts it.
 fn new_highlight(app: &AppHandle, text: &str) -> Option<u64> {
     let state = app.state::<AppState>();
     let enabled = state.settings.lock().unwrap().highlight.enabled;
