@@ -220,6 +220,25 @@ final class RecognizeTests: XCTestCase {
     }
 
     func testFindsNothingInABlankImage() throws {
-        XCTAssertEqual(try recognizeText(in: image([""])).text, "")
+        let result = try recognizeText(in: image([""]))
+        XCTAssertEqual(result.text, "")
+        XCTAssertEqual(result.words, [])
+    }
+
+    func testGivesEachWordsPlaceInTheTextAndOnTheScreen() throws {
+        // The image is 900 × 88 points of screen at (100, 200); the line is drawn from x 20, on a baseline 44 down.
+        let area = Bounds(x: 100, y: 200, width: 900, height: 88)
+        let result = try recognizeText(in: image(["Voisynk reads text aloud"]), area: area)
+        let utf16 = Array(result.text.utf16)
+        let texts = result.words.map { String(decoding: utf16[$0.start..<$0.end], as: UTF16.self) }
+        XCTAssertEqual(texts, ["Voisynk", "reads", "text", "aloud"])
+        let rects = result.words.map { $0.rects.first! }
+        for rect in rects {
+            XCTAssertGreaterThanOrEqual(rect.x, 110)  // the text starts 20 px in
+            XCTAssertLessThan(rect.x + rect.width, 1000)
+            XCTAssertGreaterThanOrEqual(rect.y, 200)
+            XCTAssertLessThan(rect.y + rect.height, 260)  // the baseline is at 244, and the boxes reach a little below
+        }
+        XCTAssertEqual(rects.map(\.x), rects.map(\.x).sorted())  // left to right
     }
 }
