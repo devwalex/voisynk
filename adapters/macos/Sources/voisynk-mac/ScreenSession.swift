@@ -61,7 +61,7 @@ final class ScreenSession: Following {
     /// Every `followInterval`: once `watchInterval` has passed, capture the box again, or, if the last capture hasn't
     /// come back, count it as failing.
     func follow() {
-        guard Date().timeIntervalSince(lastWatch) >= watchInterval else { return }
+        guard !lost, Date().timeIntervalSince(lastWatch) >= watchInterval else { return }
         if capturing {
             // The last capture hasn't come back: it counts as failing, so a capture that hangs still ends the
             // highlight.
@@ -101,9 +101,13 @@ final class ScreenSession: Following {
     /// `count`: the layers made when the capture started.
     private func checked(_ picture: Greyscale?, _ count: Int) {
         capturing = false
+        guard !lost else { return }
         // A layer made since: the capture's window list was taken before its windows existed, so it couldn't leave
-        // them out.
-        guard !lost, count == layerCount else { return }
+        // them out. It's thrown away, and the box is captured again on the next tick.
+        guard count == layerCount else {
+            lastWatch = .distantPast
+            return
+        }
         if let reason = watch.check(picture, now: Date()) { lose(reason) }
     }
 
