@@ -1,6 +1,6 @@
 # In-place highlighting: screen picks, from text recognition
 
-> Status: Draft, for the user's review.
+> Status: Approved; implemented on `feature/screen-pick-highlight`.
 > Date: 2026-11-01
 > Core sub-project 4e, step 2b. Builds on step 2a (`2026-10-29-in-place-highlight-design.md`): its highlight layer, bar, helper session messages and ⌥-click.
 > Next: **4e step 2c**, text recognition for selections in apps that give no word positions. 4d (reading quality) is separate.
@@ -24,6 +24,7 @@ When Voisynk reads a box picked from the screen (⌥⇧Space), highlight the spo
 ```
 adapters/macos/Sources/VoisynkMacCore/
   ReadingOrder.swift      readingOrder also gives each word's start, end and the box it came from
+  ScreenWords.swift       new: Vision rectangle to screen points; the rectangles a range picks; the word at a point
   Recognize.swift         word rectangles from Vision (boundingBox(for:)), converted to screen points
   Output.swift            CaptureResult gains `words`
   HighlightMessage.swift  SessionInput gains the screen start line
@@ -31,7 +32,7 @@ adapters/macos/Sources/VoisynkMacCore/
 adapters/macos/Sources/voisynk-mac/
   VoisynkMac.swift        capture-text passes the box to recognizeText
   ScreenSession.swift     new: the screen session (draw, watch, ⌥-click)
-  Session.swift           runHighlight picks the session from the first line
+  Session.swift           the Following protocol both sessions share; runHighlight picks one from the first line
 apps/desktop/src-tauri/src/
   helper.rs               Capture gains `words`
   highlight.rs            screen_start_line; HighlightSession::start takes the first line
@@ -52,7 +53,7 @@ apps/desktop/src/reading/logbook.ts   a placed line without selection removal le
 
 ### Starting
 
-The first line: `{"area": Bounds, "words": [...], "style": HighlightStyle}`. A line with `text` starts 2a's session; one with `area` and `words` starts the screen session (`SessionInput.startScreen(area:words:style:)`). The screen session says `placed` (way "text recognition", the number of words, 0 unmatched, selection ""), takes the reference picture (below), says `onScreen`, and starts the ⌥-click watch.
+The first line: `{"area": Bounds, "words": [...], "style": HighlightStyle}`. A line with `text` starts 2a's session; one with `area` and `words` starts the screen session (`SessionInput.startScreen(area:words:style:)`). The screen session says `placed` (way "text recognition", the number of words, 0 unmatched, selection ""), says `onScreen`, starts the ⌥-click watch, and takes the reference picture (below) in the background.
 
 ### Following
 
@@ -65,6 +66,9 @@ The first line: `{"area": Bounds, "words": [...], "style": HighlightStyle}`. A l
 - **Changed** when more than **1%** of the pixels differ by more than **24** (of 255) from the reference. A blinking text cursor or a hover effect stays under it; a scroll of a line, a window sliding over the box, or a page changing goes over it. A video or animation in the box ends the highlight (accepted).
 - **Changed:** `lost` ("what's under the box changed"): the highlight is cleared, ⌥-click stops, and the panel opens in full.
 - **A capture that fails** (the screen locked, the box's display unplugged) is tried again at the next check; failing for 2 s, `lost` ("the screen can't be seen").
+- **A capture still out at the next check** counts as failed, so one that hangs also ends in "the screen can't be seen" (about 2.5 s after it began).
+- **A capture started before the highlight's windows were made** (the first word drawn, or the screens changing) is thrown away and taken again at once: its window list was taken before those windows existed, so it couldn't leave them out, and the highlight itself would look like a change.
+- Voisynk's windows are left out by process: the helper's (its highlight layer) and its parent's, the desktop app (the panel and the bar).
 
 ### ⌥-click
 

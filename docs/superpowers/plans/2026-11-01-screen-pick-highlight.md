@@ -1500,3 +1500,7 @@ Then finishing (superpowers:finishing-a-development-branch): push the branch and
 
 | Task | Commit | Change |
 | --- | --- | --- |
+| 3 | bb378ab | Review: the box watch's tests pin both thresholds at their edges (exactly 1% and exactly 24 don't count); the unseen clock's comments say it starts at the first failed capture. |
+| 6 | 242805d | Smoke run: about half the runs said `lost` just after the first word was drawn. A capture's window list was taken before the highlight layer's windows existed, so it couldn't leave them out. A capture started before the current layer is now thrown away (`layerCount`). Also, a capture still out at the next 0.5 s check counts as failed, so one that hangs still ends in "the screen can't be seen" (about 2.5 s after it began). 0 false `lost` in 16 runs after. |
+| 6 | 2c2590f | Review: after a hung capture's `lost`, `follow()` kept saying `lost` every 0.5 s; it now stops at `lost`. A thrown-away picture is retaken on the next tick, so the reference comes sooner after the first word. |
+| 7 | 597b75e | Review: `new_highlight`'s comment says it numbers screen picks' sessions too. |
