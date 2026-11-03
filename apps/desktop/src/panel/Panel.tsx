@@ -84,6 +84,7 @@ export function Panel() {
       listen("picking", () => {
         reading.reader.pause();
         setHighlight(settle);
+        setTouched(true); // a finished reading's panel doesn't close while it's away: a cancelled pick brings it back
       }),
     ];
     return () => {
