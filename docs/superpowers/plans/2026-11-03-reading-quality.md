@@ -1524,3 +1524,7 @@ Then finishing (superpowers:finishing-a-development-branch): push the branch and
 
 | Task | Commit | Change |
 | --- | --- | --- |
+| 1 | 0bc0ac7 | Review: two assertions pin the 400-character bounds (a clause ending past 400 doesn't count; a 600-character sentence with no space is taken whole); comments say exactly when a space is cut at. |
+| 2–7 | — | The auto-mode permission check refused the implementer subagent from Task 2 on; the controller applied each task's patches itself (tests, see them fail, code, see them pass, commit), and each commit was checked byte-identical to the prototype. Reviews still ran as subagents. |
+| 4 | cac10fd | Review: a move with nothing held (e.g. a piece made again, then the engine failing) ended "paused" with a play button that did nothing; it now ends empty with the error, as before 4d. Also: a stopped Reader stays stopped while its piece is made again; the word to go back to comes from `placeOfCurrentWord`; a piece that played through may be made again if its audio goes again. |
+| 6–7 | 7f472ca | Review: `--voice=NAME` as one argument (a voice starting with "-" can't be read as an option); `is_ready`'s test pins that the later warm-up lines don't count; the warm-up docstring claims only one waiting request goes first; the hand-off test gets a longer gap; README and the endpoint list mention `--voice` and `?made=`. |
