@@ -1029,3 +1029,27 @@ When Voisynk reads a box picked from the screen (⌥⇧Space), the spoken word i
 **Still open:**
 - A Voisynk window opened over the box while it's read isn't seen as a change, as Voisynk's windows are left out of the captures.
 - Reading quality (D) is next after 4e.
+
+# 27. Reading quality (2026-11-03)
+
+Five fixes to how a reading sounds and responds. Spec: `docs/superpowers/specs/2026-11-03-reading-quality-design.md`.
+
+- **A reading whose audio was cleared carries on.** Each piece's audio is a file in the engine's cache, and Clear, low disk or the 1-hour trim after a long pause can remove it mid-reading; the reading used to stop with an error. Now, when a piece's audio fails to load (or errors while it plays), the Reader asks the speech document to make the text again from that piece (`SpeechDocument.remake`: that piece and every one after it are dropped, as one missing file most likely means the cache was cleared, and a new short run starts there), shows buffering, and plays on from the same word. Each piece gets one retry until it plays through; a second failure, or a document that has failed, stops the reading with the error as before. The engine can't do this itself: it removes the text with the audio.
+- **Audio made again has an address of its own.** The engine serves audio as immutable for a year, so its addresses now carry when the file was made (`/api/audio/<key>.wav?made=<ms>`, kept in the cached answer; any query is ignored when serving).
+- **Pieces of at most 250 characters** (were 400). The engine can't stop a piece it has started, so a new reading or a click ahead waits for the piece in flight: on the user's Mac (Apple GPU, from the engine log) 121–250 characters take about 1.0 s, 251–400 about 1.7 s (2.6 s at worst).
+- **A long sentence is cut only where a speaker would pause:** after its last clause end (, ; : —) within the piece's limit, else after its first one past it, else kept whole, all within 400 characters; only a longer sentence with no clause end in that span is cut at a space. A long sentence without commas starts a little later (about 1–1.5 s), the trade-off the user chose over breaks like "…Open-Source AI" | "Challenge…".
+- **Text that isn't spoken:** Chrome's object mark "￼" (U+FFFC, where an image or icon sat) is dropped; ▪ ■ □ and "·" between blanks ("Home · About") are read as a full stop, like the round inline bullets.
+- **The engine is ready sooner:** warm-up runs one language at a time, the user's voice's first (`--voice`, which the desktop app passes from Settings, and which keep-warm now uses too): "warm-up done" comes once that language is ready, about 7 s after start instead of 10.4 s on the user's Mac, and the other languages follow as steps of their own, with a request waiting for the lock let in between them.
+- **Found while checking:**
+  - A move whose piece was being made again, followed by the engine failing, left the Reader "paused" with nothing to play (its play button did nothing); a move with nothing to fall back on now ends empty with the error, as before.
+  - A voice is passed as one argument (`--voice=NAME`), so a hand-edited voice starting with "-" can't stop the engine starting.
+  - A new worktree has no built helper (`adapters/macos/.build`, gitignored): `tauri dev` from it said "The macOS helper isn't built" until it was built there.
+
+**Closed from §24:** the reader re-requesting a missing piece.
+
+**Closed from FINDINGS §7g/§7h:** a new reading or a click ahead waiting up to about 4 s behind the piece in flight (now about 1 s on the GPU); long sentences split mid-way; Chrome's "￼" and squares or "·" between words spoken; a reading at launch waiting for every language's warm-up.
+
+**Still open:**
+- A piece in flight still can't be cancelled (Kokoro can't stop part-way).
+- An idle engine's first request on the CPU is still slower (the keep-warm covers the GPU case).
+- The other §7h gaps: the clipboard, shortcuts, two columns.
