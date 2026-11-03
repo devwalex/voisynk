@@ -1024,7 +1024,8 @@ When Voisynk reads a box picked from the screen (⌥⇧Space), the spoken word i
 
 **Decided against (2026-11-03):** following a scroll in a screen pick, by recognising the box again and finding the words in their new places. Each recognition stalls the highlight for 0.2–0.5 s, words scrolled out of the box can't be shown, and repeated lines are easily matched to the wrong place; the frame and the picker's hint ask the user to keep the page still instead.
 
+**Skipped (2026-11-03):** text recognition for selections in apps that give no positions, or only 0×0 ones like Brave's already-open pages (4e step 2c). The apps read most (Chrome, VS Code, Safari) give positions already, and in the others the highlight would have a screen pick's limits; such a selection is read in the full panel, as now.
+
 **Still open:**
-- OCR for selections in apps that give no positions, or only 0×0 ones like Brave's already-open pages (4e step 2c).
 - A Voisynk window opened over the box while it's read isn't seen as a change, as Voisynk's windows are left out of the captures.
 - Reading quality (D) is next after 4e.
