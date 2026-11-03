@@ -4,7 +4,7 @@ Usage (from adapters/speech/kokoro):
     uv run server.py [--port 8787] [--idle-exit MINUTES] [--cache-dir PATH]
                      [--device auto|cpu|mps|cuda] [--no-warm-up] [--log-level debug|info|warning]
                      [--allow-origin ORIGIN ...] [--exit-with PID]
-                     [--keep-warm MINUTES] [--models-dir PATH]
+                     [--keep-warm MINUTES] [--models-dir PATH] [--voice NAME]
 
 Endpoints (127.0.0.1 only; requests must be addressed to 127.0.0.1 or localhost, and a browser page may call
 them only from an origin given with --allow-origin):
@@ -41,6 +41,8 @@ MAX_BODY = 2_000_000
 # Seconds a connection may stall while sending its request; synthesis time doesn't count.
 READ_TIMEOUT = 30.0
 AUDIO_PATH = re.compile(r"/api/audio/([0-9a-f]{64})\.wav")
+# Between warm-up steps: a request waiting for the synthesis lock takes it before the next step does.
+STEP_GAP = 0.05
 RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 
 Synthesize = Callable[[str, str, Path], list[dict]]
@@ -192,14 +194,20 @@ class SpeechService:
         with self.lock:
             return self.cache.clear()
 
-    def warm_up(self, warm: Callable[[], None]) -> None:
-        """Run `warm` (e.g. load the model) under the synthesis lock, so requests wait for it instead of racing it."""
+    def warm_up(self, warm: Callable[[], None], first: bool = True) -> bool:
+        """Run `warm` (e.g. load the model) under the synthesis lock, so requests wait for it instead of racing it.
+        `first`: the warm-up's first step, after which the engine counts as ready. Returns whether it worked."""
         with self.lock:
             try:
                 warm()
             except Exception as err:  # a failed warm-up only costs speed: the first request loads the model instead
-                # the desktop app parses this line (engine.rs engine_url / is_ready)
-                log.warning("warm-up failed: %s", err, exc_info=True)
+                if first:
+                    # the desktop app parses this line (engine.rs engine_url / is_ready)
+                    log.warning("warm-up failed: %s", err, exc_info=True)
+                else:
+                    log.warning("a later warm-up step failed: %s", err, exc_info=True)
+                return False
+        return True
 
     def _temp(self, prefix: str, suffix: str) -> Path:
         """A new, uniquely named file in the cache directory (unique even across engine processes)."""
@@ -434,10 +442,16 @@ class EngineServer(ThreadingHTTPServer):
     def busy(self) -> "_Busy":
         return _Busy(self)
 
-    def warm_up(self, warm: Callable[[], None]) -> None:
-        """The service's warm-up, counted as activity: idle exit waits for it, and its clock starts after it."""
+    def warm_up(self, steps: list[Callable[[], None]]) -> None:
+        """The service's warm-up, step by step, counted as activity: idle exit waits for it, and its clock starts
+        after it. Each step holds the synthesis lock on its own, and a request waiting for it goes before the next
+        step; a step that fails ends the warm-up (the first request then loads what it needs)."""
         with self.busy():
-            self.service.warm_up(warm)
+            for i, step in enumerate(steps):
+                if i > 0:
+                    time.sleep(STEP_GAP)
+                if not self.service.warm_up(step, first=i == 0):
+                    break
 
     def keep_warm(self, every: float, warm: Callable[[], None]) -> None:
         """Run `warm` after each `every` seconds without requests, under the synthesis lock.
@@ -531,6 +545,16 @@ def origin(value: str) -> str:
     return value
 
 
+def chosen_voice(asked: str | None, voices: list[str]) -> str:
+    """The voice the user reads in (--voice): the warm-up's first language, and the keep-warm's voice. The first
+    voice in voices.txt when none is asked for, or one the engine doesn't have."""
+    if asked in voices:
+        return asked
+    if asked is not None:
+        log.warning("unknown voice %r: using %s", asked, voices[0])
+    return voices[0]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Voisynk's local Kokoro speech engine.")
     parser.add_argument("--port", type=int, default=8787)
@@ -547,6 +571,9 @@ def main() -> None:
                         help="speak a short word after this many idle minutes, so macOS keeps the model in memory")
     parser.add_argument("--models-dir", type=Path, metavar="PATH",
                         help="load the model, config.json and voices/<name>.pt from this folder; nothing is downloaded")
+    parser.add_argument("--voice", metavar="NAME",
+                        help="the voice the user reads in: its language is warmed up first, and it keeps the engine warm "
+                        "(default: the first in voices.txt)")
     args = parser.parse_args()
     handler = logging.StreamHandler()
     handler.setFormatter(LogFormat())
@@ -581,10 +608,11 @@ def main() -> None:
     port = server.server_address[1]  # the real port, also when --port 0 asks for any free one
     # the desktop app parses this line (engine.rs engine_url / is_ready)
     log.info("engine on http://127.0.0.1:%d · device %s · cache %s", port, args.device, cache_dir)
+    voice = chosen_voice(args.voice, voices)
     if not args.no_warm_up:
-        threading.Thread(target=server.warm_up, args=(lambda: kokoro_engine.warm_up(voices),), daemon=True).start()
+        threading.Thread(target=server.warm_up, args=(kokoro_engine.warm_up_steps(voices, voice),), daemon=True).start()
     if args.keep_warm:
-        server.keep_warm(args.keep_warm * 60, lambda: kokoro_engine.keep_warm(voices[0]))
+        server.keep_warm(args.keep_warm * 60, lambda: kokoro_engine.keep_warm(voice))
     # Exit cleanly on SIGTERM too (how a host such as Tauri stops it), so exit handlers run.
     def stop(*_: object) -> None:
         signal.signal(signal.SIGTERM, lambda *_: None)  # a second SIGTERM (pkill + uv, or --exit-with) mustn't interrupt shutdown
