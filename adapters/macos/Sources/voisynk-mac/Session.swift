@@ -126,7 +126,10 @@ final class Session: Following {
         // A word without a rectangle (unmatched, or no word) keeps the last state.
         if let first = wordRects.first {
             let others = onScreenWindows().filter { $0.pid != getpid() }  // not this session's own layer
-            let above = window.flatMap { windowsAbove(others, appPID: pid, appWindow: $0, ownPID: getppid()) }
+            let number = windowNumber(of: located.element)
+            let above = window.flatMap {
+                windowsAbove(others, appPID: pid, appWindow: $0, appWindowNumber: number, ownPID: getppid())
+            }
             let visible = isOnScreen(first, window: window, screens: screenBounds(), above: window == nil ? [] : above)
             if visible != onScreen {
                 onScreen = visible
@@ -164,7 +167,8 @@ final class Session: Following {
     /// Whether a click at `point` reaches the app's window holding `element`, with no other window over it there.
     private func reachesApp(_ point: CGPoint, element: AXUIElement) -> Bool {
         guard let window = windowBounds(of: element) else { return false }
-        return landsOnApp(point, windows: onScreenWindows(), appPID: pid, appWindow: window, ownPID: getpid())
+        return landsOnApp(point, windows: onScreenWindows(), appPID: pid, appWindow: window,
+                          appWindowNumber: windowNumber(of: element), ownPID: getpid())
     }
 
     private func draw(word: [Bounds], sentence: [Bounds]) {

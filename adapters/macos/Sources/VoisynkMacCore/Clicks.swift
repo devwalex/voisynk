@@ -48,8 +48,9 @@ let dockLayer = 20
 /// (Voisynk's panel, a floating window, the menu bar). The Dock's layer, see-through windows and the session's own
 /// (`ownPID`) don't count.
 public func landsOnApp(_ point: CGPoint, windows: [WindowInfo], appPID: Int32, appWindow: Bounds,
-                       ownPID: Int32) -> Bool {
-    guard cgRect(appWindow).contains(point), let app = appWindowIndex(windows, appPID: appPID, appWindow: appWindow)
+                       appWindowNumber: UInt32? = nil, ownPID: Int32) -> Bool {
+    guard cgRect(appWindow).contains(point),
+          let app = appWindowIndex(windows, appPID: appPID, appWindow: appWindow, number: appWindowNumber)
     else { return false }
     return !windows[..<app].contains { window in
         window.alpha > 0 && window.pid != ownPID && window.layer != dockLayer && cgRect(window.bounds).contains(point)

@@ -115,6 +115,18 @@ final class WindowsAboveTests: XCTestCase {
         let windows = [WindowInfo(pid: other, bounds: frame, layer: 0, alpha: 1)]
         XCTAssertNil(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk))
     }
+
+    func testTwoWindowsOfTheAppWithTheSameFrameAreToldApartByNumber() {
+        // Two VS Code windows, both maximised, and the user switched to the other one.
+        let windows = [
+            WindowInfo(pid: app, bounds: frame, layer: 0, alpha: 1, number: 2),
+            WindowInfo(pid: app, bounds: frame, layer: 0, alpha: 1, number: 1),
+        ]
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, appWindowNumber: 1, ownPID: voisynk), [frame])
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [])  // by frame: the front one
+        // The text's window in another Space (full screen): not on screen.
+        XCTAssertNil(windowsAbove([windows[0]], appPID: app, appWindow: frame, appWindowNumber: 1, ownPID: voisynk))
+    }
 }
 
 final class OnScreenTests: XCTestCase {
