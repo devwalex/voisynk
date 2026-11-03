@@ -139,7 +139,7 @@ func captureText(in rect: Bounds) async throws -> CaptureResult {
     }
     let area = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
     do {
-        return try recognizeText(in: try await SCScreenshotManager.captureImage(in: area))
+        return try recognizeText(in: try await SCScreenshotManager.captureImage(in: area), area: rect)
     } catch let error as SCStreamError where error.code == .userDeclined {
         throw Failure.screenRecording
     }

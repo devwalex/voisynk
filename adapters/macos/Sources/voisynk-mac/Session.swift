@@ -17,8 +17,19 @@ let lossLimit: TimeInterval = 2
 /// Set by the reading thread when the input closes: the main thread then stops following, and ends.
 let inputClosed = OSAllocatedUnfairLock(initialState: false)
 
+/// What runHighlight drives: a selection's session (`Session`) or a screen pick's (`ScreenSession`).
 @MainActor
-final class Session {
+protocol Following: AnyObject, Sendable {
+    /// A line from the desktop app, after the first.
+    func receive(_ line: String)
+    /// Called every `followInterval`.
+    func follow()
+    /// The input closed, or the session was told to stop.
+    func end() -> Never
+}
+
+@MainActor
+final class Session: Following {
     private let application: AXUIElement
     private let pid: pid_t
     private var style: HighlightStyle
@@ -66,8 +77,8 @@ final class Session {
     func receive(_ line: String) {
         do {
             switch try parseInput(line) {
-            case .start:
-                break  // the text comes once, first
+            case .start, .startScreen:
+                break  // the first line comes once, first
             case let .word(word, sentence):
                 self.word = word
                 self.sentence = sentence
@@ -192,26 +203,36 @@ func isReal(_ rect: Bounds) -> Bool {
     rect.width > 0 && rect.height > 0
 }
 
-/// Run a session: read the first line, find the words, then follow each word until the input closes.
+/// Run a session: read the first line, start a selection's or a screen pick's session, then follow each word until the
+/// input closes.
 @MainActor
 func runHighlight() throws -> Never {
     guard AXIsProcessTrusted() else { throw Failure.accessibility }
     // A closed output (Voisynk gone) must not kill the session before it puts a switch back: writes just fail.
     signal(SIGPIPE, SIG_IGN)
     guard let first = readLine() else { exit(0) }
-    guard case let .start(text, style, pid) = try parseInput(first) else {
-        throw Failure("The first line must carry the text and the style.")
+    let session: any Following
+    switch try parseInput(first) {
+    case let .start(text, style, pid):
+        // The app the text was copied from: Voisynk can come to the front as its panel shows (the first reading after
+        // launch, while macOS grants launch's activation), and hands the front back.
+        guard let pid = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier else {
+            throw Failure("No app is in front.")
+        }
+        NSApplication.shared.setActivationPolicy(.accessory)  // windows need the app; no Dock icon, and no focus taken
+        // For every element (set on one element, it covers only that one): a hung app must not block a call for ~6 s.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+        let selection = Session(pid: pid, style: style)
+        selection.start(text: text)
+        session = selection
+    case let .startScreen(area, words, style):
+        NSApplication.shared.setActivationPolicy(.accessory)
+        let screen = ScreenSession(area: area, words: words, style: style)
+        screen.start()
+        session = screen
+    case .word, .style:
+        throw Failure("The first line must carry the text (or a screen pick's box and words) and the style.")
     }
-    // The app the text was copied from: Voisynk can come to the front as its panel shows (the first reading after
-    // launch, while macOS grants launch's activation), and hands the front back.
-    guard let pid = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier else {
-        throw Failure("No app is in front.")
-    }
-    NSApplication.shared.setActivationPolicy(.accessory)  // windows need the app; no Dock icon, and no focus taken
-    // For every element (set on one element, it covers only that one): a hung app must not block a call for ~6 s.
-    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
-    let session = Session(pid: pid, style: style)
-    session.start(text: text)
 
     // Lines are read on another thread and handled on the main one, where the windows are.
     let reader = Thread {

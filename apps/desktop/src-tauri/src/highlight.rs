@@ -13,6 +13,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::helper::CapturedWord;
+use crate::placement::Rect;
 use crate::settings::{HighlightSettings, HighlightStyle};
 
 /// Core's Range: from `start` up to `end` (not included), in UTF-16 units of the copied text.
@@ -74,6 +76,11 @@ pub fn start_line(text: &str, settings: &HighlightSettings, pid: Option<i32>) ->
     json!({ "text": text, "style": style_value(settings), "pid": pid }).to_string()
 }
 
+/// A screen pick's first line: the picked box, the words text recognition found in it, and how to draw.
+pub fn screen_start_line(area: Rect, words: &[CapturedWord], settings: &HighlightSettings) -> String {
+    json!({ "area": area, "words": words, "style": style_value(settings) }).to_string()
+}
+
 /// The current word and sentence; None hides that part.
 pub fn word_line(word: Option<Span>, sentence: Option<Span>) -> String {
     json!({ "word": word, "sentence": sentence }).to_string()
@@ -119,10 +126,10 @@ impl Ending {
 }
 
 impl HighlightSession {
-    /// Start the helper at `helper` on `text`, in app `pid` (None: the app in front). `on_state` gets each of its
-    /// answers, on another thread; a helper that stops before it's ended is Lost (or NotPlaced, if it never said
-    /// whether it placed the words).
-    pub fn start(helper: &Path, text: &str, settings: &HighlightSettings, pid: Option<i32>, on_state: impl Fn(HighlightState) + Send + 'static) -> Result<Self, String> {
+    /// Start the helper at `helper` with `first_line` (`start_line` for a selection, `screen_start_line` for a screen
+    /// pick). `on_state` gets each of its answers, on another thread; a helper that stops before it's ended is Lost
+    /// (or NotPlaced, if it never said whether it placed the words).
+    pub fn start(helper: &Path, first_line: String, on_state: impl Fn(HighlightState) + Send + 'static) -> Result<Self, String> {
         let mut child = Command::new(helper)
             .arg("highlight")
             .stdin(Stdio::piped())
@@ -144,7 +151,7 @@ impl HighlightSession {
                 }
             }
         });
-        let _ = lines.send(start_line(text, settings, pid));
+        let _ = lines.send(first_line);
         let ended = Arc::new(AtomicBool::new(false));
         let (exit_signal, exited) = mpsc::channel();
         let ended_for_reader = ended.clone();
@@ -235,7 +242,7 @@ mod tests {
     /// Start a session on `helper` whose answers arrive on the returned receiver.
     fn session(helper: &std::path::Path) -> (HighlightSession, mpsc::Receiver<HighlightState>) {
         let (sender, receiver) = mpsc::channel();
-        let session = HighlightSession::start(helper, "Hello world", &HighlightSettings::default(), None, move |state| {
+        let session = HighlightSession::start(helper, start_line("Hello world", &HighlightSettings::default(), None), move |state| {
             let _ = sender.send(state);
         })
         .unwrap();
@@ -250,6 +257,12 @@ mod tests {
     fn writes_each_line() {
         assert_eq!(start_line("Hi", &HighlightSettings::default(), None), format!(r#"{{"pid":null,"style":{STYLE},"text":"Hi"}}"#));
         assert_eq!(start_line("Hi", &HighlightSettings::default(), Some(668)), format!(r#"{{"pid":668,"style":{STYLE},"text":"Hi"}}"#));
+        let area = Rect { x: 10.0, y: 20.0, width: 400.0, height: 100.0 };
+        let words = [CapturedWord { start: 0, end: 2, rects: vec![Rect { x: 12.0, y: 24.0, width: 30.0, height: 20.0 }] }];
+        assert_eq!(
+            screen_start_line(area, &words, &HighlightSettings::default()),
+            format!(r#"{{"area":{{"height":100.0,"width":400.0,"x":10.0,"y":20.0}},"style":{STYLE},"words":[{{"end":2,"rects":[{{"height":20.0,"width":30.0,"x":12.0,"y":24.0}}],"start":0}}]}}"#)
+        );
         let word = Some(Span { start: 0, end: 5 });
         assert_eq!(word_line(word, Some(Span { start: 0, end: 11 })), r#"{"sentence":{"end":11,"start":0},"word":{"end":5,"start":0}}"#);
         assert_eq!(word_line(None, None), r#"{"sentence":null,"word":null}"#);
@@ -352,6 +365,6 @@ mod tests {
     fn a_helper_that_cannot_start_is_an_error() {
         let _turn = one_at_a_time();
         let missing = std::env::temp_dir().join("voisynk-no-such-helper");
-        assert!(HighlightSession::start(&missing, "Hi", &HighlightSettings::default(), None, |_| {}).is_err());
+        assert!(HighlightSession::start(&missing, start_line("Hi", &HighlightSettings::default(), None), |_| {}).is_err());
     }
 }

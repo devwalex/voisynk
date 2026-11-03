@@ -14,6 +14,14 @@ final class HighlightMessageTests: XCTestCase {
         XCTAssertEqual(try parseInput(line), .start(text: "Hi", style: fill, pid: 668))
     }
 
+    func testReadsAScreenPicksFirstLine() throws {
+        let line = ##"{"area":{"height":100,"width":400,"x":10,"y":20},"style":{"color":"#ffe066","kind":"fill","sentenceBand":true},"words":[{"end":2,"rects":[{"height":20,"width":30,"x":12,"y":24}],"start":0}]}"##
+        XCTAssertEqual(try parseInput(line), .startScreen(
+            area: Bounds(x: 10, y: 20, width: 400, height: 100),
+            words: [CapturedWord(start: 0, end: 2, rects: [Bounds(x: 12, y: 24, width: 30, height: 20)])],
+            style: fill))
+    }
+
     func testReadsAWordLine() throws {
         XCTAssertEqual(try parseInput(#"{"sentence":{"end":11,"start":0},"word":{"end":5,"start":0}}"#),
                        .word(word: Span(start: 0, end: 5), sentence: Span(start: 0, end: 11)))
@@ -36,6 +44,9 @@ final class HighlightMessageTests: XCTestCase {
             ##"{"style":{"color":"#ＦＦ0000","kind":"fill","sentenceBand":true}}"##,  // fullwidth digits
             #"{"word":{"end":2,"start":5}}"#,
             #"{"word":{"end":2,"start":-1}}"#,
+            #"{"area":{"height":100,"width":400,"x":10,"y":20},"words":[]}"#,  // a screen pick without its style
+            ##"{"area":{"height":100,"width":400,"x":10,"y":20},"style":{"color":"#ffe066","kind":"fill","sentenceBand":true}}"##,
+            ##"{"area":{"height":0,"width":400,"x":10,"y":20},"style":{"color":"#ffe066","kind":"fill","sentenceBand":true},"words":[]}"##,
         ] {
             XCTAssertThrowsError(try parseInput(line), line)
         }

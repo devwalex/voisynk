@@ -32,10 +32,10 @@ use tauri_plugin_store::StoreExt;
 
 use engine::{Engine, EngineStatus};
 use helper::{Capture, HelperError, Permissions, Selection};
-use highlight::{Ending, HighlightEvent, HighlightSession, HighlightState, Span};
+use highlight::{screen_start_line, start_line, Ending, HighlightEvent, HighlightSession, HighlightState, Span};
 use paths::Paths;
 use placement::{place, Rect};
-use settings::Settings;
+use settings::{HighlightSettings, Settings};
 use setup::Install;
 
 struct AppState {
@@ -47,6 +47,8 @@ struct AppState {
     reading: AtomicBool,
     /// While the picker is open: the reading it belongs to, ended by picker_done or by closing the picker.
     picking: Mutex<Option<Reading>>,
+    /// The panel was showing when the picker opened, and was put away: it comes back if the pick is cancelled.
+    panel_away: AtomicBool,
     /// The reading's highlight in the app it came from, while a selection reading is open in the panel.
     highlight: Mutex<Option<HighlightSession>>,
     /// Counts highlight sessions: an answer from a session that has since ended (or been replaced) isn't passed on.
@@ -249,6 +251,8 @@ const BAR_HEIGHT: f64 = 48.0;
 /// shown as the bar, at its last height.
 fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let Some(panel) = window(app, "panel") else { return };
+    // Whatever it shows now replaces a panel put away for the picker: a cancelled pick mustn't bring that back.
+    app.state::<AppState>().panel_away.store(false, Ordering::SeqCst);
     float_everywhere(&panel);
     let mut size = panel
         .inner_size()
@@ -291,17 +295,18 @@ fn report(app: &AppHandle, error: HelperError) {
 
 // MARK: - highlighting in the app
 
-/// A number for a new selection reading's highlight session, when the setting is on and there's text: the "read"
-/// event, the panel's words and the session's answers all carry it. `start_highlight` starts the session.
+/// A number for a new reading's highlight session (a selection or a screen pick), when the setting is on and there's
+/// text: the "read" event, the panel's words and the session's answers all carry it. `start_highlight` starts it.
 fn new_highlight(app: &AppHandle, text: &str) -> Option<u64> {
     let state = app.state::<AppState>();
     let enabled = state.settings.lock().unwrap().highlight.enabled;
     (enabled && !text.trim().is_empty()).then(|| state.highlight_generation.fetch_add(1, Ordering::SeqCst) + 1)
 }
 
-/// Start highlight session `session` on `text`, in app `pid` (None: the app in front). Its answers go to the panel as
-/// "highlight-state" while it's the current session; one that can't start is NotPlaced, so the panel stays full.
-fn start_highlight(app: &AppHandle, session: u64, text: &str, pid: Option<i32>) {
+/// Start highlight session `session` with the first line `first_line` makes from the highlight settings (`start_line`
+/// for a selection, `screen_start_line` for a screen pick). Its answers go to the panel as "highlight-state" while it's
+/// the current session; one that can't start is NotPlaced, so the panel stays full.
+fn start_highlight(app: &AppHandle, session: u64, first_line: impl FnOnce(&HighlightSettings) -> String) {
     let state = app.state::<AppState>();
     let settings = state.settings.lock().unwrap().highlight.clone();
     let handle = app.clone();
@@ -311,7 +316,7 @@ fn start_highlight(app: &AppHandle, session: u64, text: &str, pid: Option<i32>) 
         }
     };
     let started = match &state.paths.helper {
-        Ok(helper) => HighlightSession::start(helper, text, &settings, pid, on_state),
+        Ok(helper) => HighlightSession::start(helper, first_line(&settings), on_state),
         Err(error) => Err(error.clone()),
     };
     match started {
@@ -374,7 +379,7 @@ fn read_selection(app: AppHandle) {
                     give_front_back(&app, pid);
                 }
                 if let Some(session) = session {
-                    start_highlight(&app, session, &text, selection.pid);
+                    start_highlight(&app, session, |settings| start_line(&text, settings, selection.pid));
                 }
             }
             Err(error) => report(&app, error),
@@ -472,12 +477,14 @@ fn pick_from_screen(app: &AppHandle) {
             let _ = picker.hide();
         }
         drop(reading);
+        bring_panel_back(app);
         return;
     }
     let Some(reading) = begin_reading(app) else { return };
     // The highlight would show in the picked box's capture.
-    end_highlight_telling(app, "the screen picker opened");
+    end_highlight(app);
     let Some(picker) = window(app, "picker") else { return };
+    put_panel_away(app);
     float_everywhere(&picker);
     *app.state::<AppState>().picking.lock().unwrap() = Some(reading);
     let (px, py) = pointer(app);
@@ -486,6 +493,28 @@ fn pick_from_screen(app: &AppHandle) {
     let _ = picker.set_size(LogicalSize::new(display.width, display.height));
     let _ = picker.show();
     let _ = picker.set_focus();
+}
+
+/// Put the panel away while the picker is open: it would cover the screen being picked from, and show in the capture.
+/// Its reading pauses, as when it's closed.
+fn put_panel_away(app: &AppHandle) {
+    let Some(panel) = window(app, "panel") else { return };
+    if panel.is_visible().unwrap_or(false) {
+        let _ = app.emit_to("panel", "picking", ());
+        let _ = panel.hide();
+        app.state::<AppState>().panel_away.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The pick was cancelled: the panel put away for it comes back as it was.
+fn bring_panel_back(app: &AppHandle) {
+    if !app.state::<AppState>().panel_away.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(panel) = window(app, "panel") {
+        float_everywhere(&panel);
+        let _ = panel.show();
+    }
 }
 
 fn read_clipboard(app: &AppHandle) {
@@ -704,8 +733,11 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
         .map(|(p, scale)| (p.x as f64 / scale, p.y as f64 / scale))
         .unwrap_or((0.0, 0.0));
     let _ = picker.hide();
-    let Some(rect) = rect else { return };
-    let Some(reading) = reading else { return }; // a reading is under way already
+    let (Some(rect), Some(reading)) = (rect, reading) else {
+        // Cancelled, or a reading is under way already.
+        bring_panel_back(&app);
+        return;
+    };
     let area = Rect { x: origin.0 + rect.x, y: origin.1 + rect.y, width: rect.width, height: rect.height };
     thread::spawn(move || {
         let _reading = reading;
@@ -715,7 +747,12 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
         match helper::run::<Capture>(&helper, &["capture-text", "--rect", &arg]) {
             Ok(capture) => {
                 end_highlight(&app);
-                read_in_panel(&app, capture.text, "Screen".into(), Some(area), "No text found", None);
+                // Highlighted on the screen, where text recognition saw the words, when it gave their rectangles.
+                let session = if capture.words.is_empty() { None } else { new_highlight(&app, &capture.text) };
+                read_in_panel(&app, capture.text, "Screen".into(), Some(area), "No text found", session);
+                if let Some(session) = session {
+                    start_highlight(&app, session, |settings| screen_start_line(area, &capture.words, settings));
+                }
             }
             Err(error) => report(&app, error),
         }
@@ -877,6 +914,7 @@ pub fn run() {
                 settings: Mutex::new(settings.clone()),
                 reading: AtomicBool::new(false),
                 picking: Mutex::new(None),
+                panel_away: AtomicBool::new(false),
                 highlight: Mutex::new(None),
                 highlight_generation: AtomicU64::new(0),
                 panel_grows_up: AtomicBool::new(false),
@@ -915,6 +953,7 @@ pub fn run() {
                         let reading = state.picking.lock().unwrap().take();
                         drop(reading);
                     }
+                    bring_panel_back(window.app_handle());
                 }
             }
         })

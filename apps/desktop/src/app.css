@@ -78,7 +78,7 @@ body.panel { background: transparent; }
 body.picker { background: transparent; }
 .picker-surface { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.18); cursor: crosshair; }
 /* Below the menu bar: the picker covers the whole screen, and on a Mac with a notch the menu bar's middle is the notch. */
-.picker-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); background: rgba(0, 0, 0, 0.7); color: #fff; padding: 6px 12px; border-radius: 8px; font-size: 13px; pointer-events: none; }
+.picker-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); background: rgba(0, 0, 0, 0.7); color: #fff; padding: 6px 12px; border-radius: 8px; font-size: 13px; line-height: 1.5; text-align: center; white-space: nowrap; pointer-events: none; }
 .picker-box { position: fixed; border: 2px solid #4dabf7; background: rgba(77, 171, 247, 0.12); pointer-events: none; }
 
 /* Settings */

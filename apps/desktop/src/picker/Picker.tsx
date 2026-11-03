@@ -63,7 +63,11 @@ export function Picker() {
       onPointerCancel={() => start.current && finish(null)}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="picker-hint">Drag a box around the text to read · Esc to cancel</div>
+      <div className="picker-hint">
+        Drag a box around the text to read · Esc to cancel
+        <br />
+        Keep the page still while it's read: the highlight stops if it scrolls or moves
+      </div>
       {box && <div className="picker-box" style={{ left: box.x, top: box.y, width: box.width, height: box.height }} />}
     </div>
   );

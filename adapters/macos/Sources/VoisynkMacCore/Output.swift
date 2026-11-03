@@ -1,7 +1,7 @@
 import Foundation
 
 /// A rectangle in global screen points, top-left origin (the same space as Accessibility and Tauri).
-public struct Bounds: Codable, Equatable {
+public struct Bounds: Codable, Equatable, Sendable {
     public var x: Double
     public var y: Double
     public var width: Double
@@ -48,10 +48,27 @@ public struct SelectionResult: Codable, Equatable {
 public struct CaptureResult: Codable, Equatable {
     public var text: String
     public var lines: Int
+    /// Each word of `text` and where it is on the screen, for highlighting it there.
+    public var words: [CapturedWord]
 
-    public init(text: String, lines: Int) {
+    public init(text: String, lines: Int, words: [CapturedWord]) {
         self.text = text
         self.lines = lines
+        self.words = words
+    }
+}
+
+/// A word of a capture's text: its start and end in the text (UTF-16 units, as Core's ranges are) and its rectangles
+/// on the screen (two for a word rejoined across a hyphen at a line end).
+public struct CapturedWord: Codable, Equatable, Sendable {
+    public var start: Int
+    public var end: Int
+    public var rects: [Bounds]
+
+    public init(start: Int, end: Int, rects: [Bounds]) {
+        self.start = start
+        self.end = end
+        self.rects = rects
     }
 }
 
