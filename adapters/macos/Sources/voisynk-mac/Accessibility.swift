@@ -34,6 +34,19 @@ func focusedElement(of application: AXUIElement) -> AXUIElement? {
 }
 
 /// The frame of the window an element is in, in Accessibility's space.
+/// The private call window managers use to get an Accessibility window's number: there's no public one.
+@_silgen_name("_AXUIElementGetWindow")
+private func axWindowNumber(_ element: AXUIElement, _ number: UnsafeMutablePointer<CGWindowID>) -> AXError
+
+/// The window number (`kCGWindowNumber`) of the window holding `element`, or nil: two windows of one app can have the
+/// same frame, never the same number.
+func windowNumber(of element: AXUIElement) -> UInt32? {
+    guard let window = elementAttribute(element, kAXWindowAttribute) else { return nil }
+    var number: CGWindowID = 0
+    guard axWindowNumber(window, &number) == .success, number != 0 else { return nil }
+    return number
+}
+
 func windowBounds(of element: AXUIElement) -> Bounds? {
     guard let window = elementAttribute(element, kAXWindowAttribute) else { return nil }
     var position = CGPoint.zero, size = CGSize.zero
@@ -95,6 +108,7 @@ func onScreenWindows() -> [WindowInfo] {
         else { return nil }
         return WindowInfo(pid: pid, bounds: Bounds(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
                           layer: window[kCGWindowLayer as String] as? Int ?? 0,
-                          alpha: window[kCGWindowAlpha as String] as? Double ?? 1)
+                          alpha: window[kCGWindowAlpha as String] as? Double ?? 1,
+                          number: (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value)
     }
 }

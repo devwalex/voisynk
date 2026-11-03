@@ -60,29 +60,36 @@ public struct WindowInfo: Equatable {
     /// 0 for an app's ordinary windows; the menu bar, the Dock and floating panels are higher.
     public var layer: Int
     public var alpha: Double
+    /// Its window number (`kCGWindowNumber`), if known: unlike its frame, never shared with another window.
+    public var number: UInt32?
 
-    public init(pid: Int32, bounds: Bounds, layer: Int, alpha: Double) {
+    public init(pid: Int32, bounds: Bounds, layer: Int, alpha: Double, number: UInt32? = nil) {
         self.pid = pid
         self.bounds = bounds
         self.layer = layer
         self.alpha = alpha
+        self.number = number
     }
 }
 
 /// The windows in front of the app's window and in its layer (ordinary windows for an ordinary window, floating ones
-/// for a note set to float on top), given the on-screen windows front to back: the app's window is the first of its
-/// process within 1 pt of `appWindow` (its Accessibility frame). Voisynk's own windows (`ownPID`) and see-through ones
-/// don't count. Nil when the app's window isn't on screen (another Space, minimised).
-public func windowsAbove(_ windows: [WindowInfo], appPID: Int32, appWindow: Bounds, ownPID: Int32) -> [Bounds]? {
-    guard let app = appWindowIndex(windows, appPID: appPID, appWindow: appWindow) else { return nil }
+/// for a note set to float on top), given the on-screen windows front to back: the app's window is found as
+/// `appWindowIndex` finds it. Voisynk's own windows (`ownPID`) and see-through ones don't count. Nil when the app's
+/// window isn't on screen (another Space, minimised).
+public func windowsAbove(_ windows: [WindowInfo], appPID: Int32, appWindow: Bounds, appWindowNumber: UInt32? = nil,
+                         ownPID: Int32) -> [Bounds]? {
+    guard let app = appWindowIndex(windows, appPID: appPID, appWindow: appWindow, number: appWindowNumber)
+    else { return nil }
     return windows[..<app]
         .filter { $0.layer == windows[app].layer && $0.alpha > 0 && $0.pid != ownPID }
         .map(\.bounds)
 }
 
-/// Where the app's window is among `windows`: the first of its process within 1 pt of `appWindow` (its Accessibility
-/// frame).
-func appWindowIndex(_ windows: [WindowInfo], appPID: Int32, appWindow: Bounds) -> Int? {
+/// Where the app's window is among `windows`: the one with its window `number` when that's known, else the first of
+/// its process within 1 pt of `appWindow` (its Accessibility frame), which two windows of one app with the same frame
+/// (two maximised VS Code windows) share.
+func appWindowIndex(_ windows: [WindowInfo], appPID: Int32, appWindow: Bounds, number: UInt32? = nil) -> Int? {
+    if let number { return windows.firstIndex { $0.number == number } }
     func close(_ a: Bounds, _ b: Bounds) -> Bool {
         abs(a.x - b.x) <= 1 && abs(a.y - b.y) <= 1 && abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1
     }

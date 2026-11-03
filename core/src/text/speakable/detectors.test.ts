@@ -22,7 +22,7 @@ describe("detector order", () => {
   it("lists detectors in priority order", () => {
     expect(DETECTORS.map((d) => d.name)).toEqual([
       "url", "email", "ip", "path", "dotfile", "fileName", "version", "dottedName",
-      "flag", "keyCombo", "not", "identifier", "operator", "pronounced",
+      "flag", "keyCombo", "keySymbol", "not", "identifier", "operator", "pronounced",
     ]);
   });
 });
@@ -225,6 +225,15 @@ describe("operator", () => {
   });
 });
 
+describe("keySymbol", () => {
+  it("names each Mac key symbol in a run", () => {
+    expect(run("keySymbol", "⇧⌘P")).toBe("Shift Command");
+    expect(run("keySymbol", "⌥⌃")).toBe("Option Control");
+    expect(run("keySymbol", "↩⌫⇥⎋")).toBe("Return Delete Tab Escape");
+    expect(run("keySymbol", "+")).toBeNull();
+  });
+});
+
 describe("pronounced", () => {
   it("respells known bare words", () => {
     expect(run("pronounced", "npm")).toBe("N P M");
@@ -232,8 +241,15 @@ describe("pronounced", () => {
   });
 
   it("leaves ordinary words in the lexicon alone", () => {
-    expect(run("pronounced", "ID")).toBeNull();
     expect(run("pronounced", "Shift")).toBeNull();
     expect(run("pronounced", "Alt")).toBeNull();
+  });
+
+  it("spells out id as a word, in any case (Kokoro says it like \"hid\")", () => {
+    expect(run("pronounced", "id")).toBe("I D");
+    expect(run("pronounced", "ID")).toBe("I D");
+    expect(run("pronounced", "Id")).toBe("I D");
+    expect(run("pronounced", "idea")).toBeNull();
+    expect(run("pronounced", "IDs")).toBeNull();
   });
 });

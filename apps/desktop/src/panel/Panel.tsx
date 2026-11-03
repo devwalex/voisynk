@@ -5,7 +5,7 @@ import { highlightNote } from "../reading/logbook";
 import { ReadingView } from "../reading/ReadingView";
 import { useReading } from "../reading/useReading";
 import { commands, type HelperError, type HighlightEvent, type ReadPayload } from "../tauri";
-import { onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
+import { closeAfterEnd, finish, onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
 
 const MAX_HEIGHT = 480;
 
@@ -31,6 +31,8 @@ export function Panel() {
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<HelperError | null>(null);
   const [highlight, setHighlight] = useState<Highlight>(() => start(false));
+  /** The panel was pointed at, clicked or typed in since the reading ended: it doesn't close on its own. */
+  const [touched, setTouched] = useState(false);
   /** The highlight session of the reading on show: its words go to it, and another session's states are ignored. */
   const session = useRef<number | null>(null);
   const bar = highlight.mode === "bar" && !notice && !problem;
@@ -82,6 +84,7 @@ export function Panel() {
       listen("picking", () => {
         reading.reader.pause();
         setHighlight(settle);
+        setTouched(true); // a finished reading's panel doesn't close while it's away: a cancelled pick brings it back
       }),
     ];
     return () => {
@@ -124,6 +127,21 @@ export function Panel() {
   const hide = state.status === "empty" || state.status === "loading" || state.status === "stopped" || state.status === "ended";
   const word = hide ? null : state.currentWord?.source;
   const sentence = hide ? null : (state.currentSentence?.source ?? null);
+  // A finished reading shrinks to the bar, which closes on its own after a while unless the panel is touched.
+  const ended = state.status === "ended";
+  useEffect(() => {
+    if (ended) setHighlight(finish);
+    else setTouched(false);
+  }, [ended]);
+  const closeOnItsOwn = useEffectEvent(() => close());
+  const closeIn = closeAfterEnd(ended, touched);
+  useEffect(() => {
+    if (closeIn === null) return;
+    const timer = setTimeout(closeOnItsOwn, closeIn);
+    return () => clearTimeout(timer);
+  }, [closeIn]);
+  const touch = () => ended && setTouched(true);
+
   useEffect(() => {
     if (word === undefined || session.current === null) return;
     void commands.highlightWord(session.current, word, sentence).catch(() => {});
@@ -146,7 +164,15 @@ export function Panel() {
   // One tree for the bar and the full panel, with the reading view in the same place in both, so switching keeps its
   // state (an open menu, the focus). The bar can be dragged from anywhere but its controls.
   return (
-    <div className={`panel-box${bar ? " bar" : ""}`} ref={box} data-tauri-drag-region={bar ? "deep" : undefined}>
+    <div
+      className={`panel-box${bar ? " bar" : ""}`}
+      ref={box}
+      data-tauri-drag-region={bar ? "deep" : undefined}
+      onPointerEnter={touch}
+      onPointerMove={touch} // a pointer already resting on it when the reading ends
+      onPointerDown={touch}
+      onKeyDown={touch}
+    >
       <div className="panel-header" data-tauri-drag-region hidden={bar}>
         <span data-tauri-drag-region>{source ? `From ${source}` : "Voisynk"}</span>
         {!notice && !problem && (

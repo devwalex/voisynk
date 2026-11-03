@@ -72,6 +72,16 @@ final class LandsOnAppTests: XCTestCase {
         XCTAssertTrue(lands(CGPoint(x: 100, y: 100), [app]))
     }
 
+    func testAClickOnAnotherWindowOfTheAppWithTheSameFrameDoesnt() {
+        let text = WindowInfo(pid: 10, bounds: appBounds, layer: 0, alpha: 1, number: 1)
+        let other = WindowInfo(pid: 10, bounds: appBounds, layer: 0, alpha: 1, number: 2)
+        let point = CGPoint(x: 100, y: 100)
+        XCTAssertFalse(landsOnApp(point, windows: [other, text], appPID: 10, appWindow: appBounds, appWindowNumber: 1,
+                                  ownPID: 99))
+        XCTAssertTrue(landsOnApp(point, windows: [text, other], appPID: 10, appWindow: appBounds, appWindowNumber: 1,
+                                 ownPID: 99))
+    }
+
     func testAClickOutsideTheAppsWindowDoesnt() {
         XCTAssertFalse(lands(CGPoint(x: 900, y: 100), [app]))
         XCTAssertFalse(lands(CGPoint(x: 100, y: 10), [app]))  // the menu bar
