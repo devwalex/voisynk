@@ -41,7 +41,7 @@ describe("toSpeakable", () => {
   it("leaves prose look-alikes unchanged", () => {
     for (const text of [
       "e.g.", "a.m.", "U.S.", "Dr. Smith", "in 2026.", "3.14", "1.5", "95%", "well-known",
-      ">Reload", "x-ray", "and/or", "km/h", "Voisynk - a reading tool", "the ID card", "press Shift",
+      ">Reload", "x-ray", "and/or", "km/h", "Voisynk - a reading tool", "press Shift",
       "Washington, D.C.", "a Ph.D. in", "McDonald's", "he/she/they",
       "Quote:\n> hello", "wait...then", "a PhD", "NaN", "Great! Thanks!", "Hi!there", "Wow!!",
     ]) {
@@ -82,6 +82,17 @@ describe("toSpeakable: words that are also built-in object names", () => {
       expect(spoken, lang).not.toMatch(/function|object|native code/i);
     }
     expect(toSpeakable("Replace the constructor here.").speakable).toBe("Replace the constructor here.");
+  });
+});
+
+describe("toSpeakable: id", () => {
+  const spoken = (source: string) => toSpeakable(source).speakable;
+
+  it("reads id on its own as I D, and leaves words that only contain it alone", () => {
+    expect(spoken("the user id is 5")).toBe("the user I D is 5");
+    expect(spoken("Show your ID card.")).toBe("Show your I D card.");
+    expect(spoken("A valid idea, with IDs.")).toBe("A valid idea, with IDs.");
+    expect(spoken("user_id")).toBe("user I D");
   });
 });
 

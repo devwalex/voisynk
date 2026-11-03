@@ -232,8 +232,15 @@ describe("pronounced", () => {
   });
 
   it("leaves ordinary words in the lexicon alone", () => {
-    expect(run("pronounced", "ID")).toBeNull();
     expect(run("pronounced", "Shift")).toBeNull();
     expect(run("pronounced", "Alt")).toBeNull();
+  });
+
+  it("spells out id as a word, in any case (Kokoro says it like \"hid\")", () => {
+    expect(run("pronounced", "id")).toBe("I D");
+    expect(run("pronounced", "ID")).toBe("I D");
+    expect(run("pronounced", "Id")).toBe("I D");
+    expect(run("pronounced", "idea")).toBeNull();
+    expect(run("pronounced", "IDs")).toBeNull();
   });
 });

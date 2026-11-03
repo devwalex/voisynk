@@ -20,8 +20,8 @@ export interface Detector {
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const OPERATORS = Object.keys(OPERATOR_NAMES).sort((a, b) => b.length - a.length);
 
-/** Words in PRONUNCIATIONS that are also ordinary prose words. */
-const PROSE_WORDS = new Set(["id", "shift", "alt"]);
+/** Words in PRONUNCIATIONS that are also ordinary prose words ("id" isn't: Kokoro says it like "hid"). */
+const PROSE_WORDS = new Set(["shift", "alt"]);
 
 /** Directory names that make an unanchored, extension-less path look technical. */
 const COMMON_DIRS = new Set([
