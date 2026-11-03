@@ -176,7 +176,9 @@ class SpeechService:
                 "text": text,
                 "voice": voice,
                 "sampleRate": kokoro_engine.SAMPLE_RATE,
-                "audio": f"/api/audio/{key}.wav",
+                # When it was made: audio is served as immutable, so audio made again (after the cache was cleared)
+                # needs an address of its own, or a web view could play the copy it kept, or keep a failure.
+                "audio": f"/api/audio/{key}.wav?made={time.time_ns() // 1_000_000}",
                 "words": words,
             }
             # The JSON goes last: an entry counts as cached only once both files exist.
@@ -226,8 +228,8 @@ class SpeechService:
         return data if isinstance(data, dict) and isinstance(data.get("words"), list) else None
 
     def audio_file(self, path: str) -> Path | None:
-        """The cached WAV for an /api/audio/<key>.wav path, or None (bad key or not cached)."""
-        match = AUDIO_PATH.fullmatch(path)
+        """The cached WAV for an /api/audio/<key>.wav path (any query ignored), or None (bad key or not cached)."""
+        match = AUDIO_PATH.fullmatch(path.split("?", 1)[0])
         if not match:
             return None
         wav = self.cache_dir / f"{match.group(1)}.wav"

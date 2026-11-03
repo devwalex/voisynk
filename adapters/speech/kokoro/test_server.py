@@ -26,6 +26,16 @@ VOICES = ["af_heart", "bf_emma"]
 WAV = b"RIFF fake wav"  # 13 bytes
 
 
+def key_of(audio: str) -> str:
+    """The cache key behind an audio URL ("/api/audio/<key>.wav?made=…")."""
+    return audio.split("/")[-1].split("?")[0].removesuffix(".wav")
+
+
+def without_made(body: dict) -> dict:
+    """A /api/speech answer without its audio URL's ?made=, which changes each time the audio is made."""
+    return {**body, "audio": body["audio"].split("?")[0]}
+
+
 class FakeSynth:
     """Writes a placeholder WAV and one timed word per space-separated token; records each call.
 
@@ -105,7 +115,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(body["text"], "Hello there.")
         self.assertEqual(body["voice"], "bf_emma")
         self.assertEqual(body["sampleRate"], kokoro_engine.SAMPLE_RATE)
-        self.assertRegex(body["audio"], r"^/api/audio/[0-9a-f]{64}\.wav$")
+        self.assertRegex(body["audio"], r"^/api/audio/[0-9a-f]{64}\.wav\?made=\d+$")
         self.assertEqual(body["words"], [{"text": "Hello", "start": 0, "end": 0.5}, {"text": "there.", "start": 1, "end": 1.5}])
         self.assertEqual(self.synth.calls, [("Hello there.", "bf_emma")])
 
@@ -189,24 +199,24 @@ class ServerTest(unittest.TestCase):
     def test_rebuilds_a_corrupt_cache_entry(self) -> None:
         self.start()
         _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
-        key = first["audio"].split("/")[-1].removesuffix(".wav")
+        key = key_of(first["audio"])
         (self.cache_dir / f"{key}.json").write_text("{not json")
         status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
-        self.assertEqual((status, again), (200, first))
+        self.assertEqual((status, without_made(again)), (200, without_made(first)))
         self.assertEqual(len(self.synth.calls), 2)
 
     def test_rebuilds_a_cache_entry_without_words(self) -> None:
         self.start()
         _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
-        key = first["audio"].split("/")[-1].removesuffix(".wav")
+        key = key_of(first["audio"])
         (self.cache_dir / f"{key}.json").write_text('{"text": "Hi."}')
         status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
-        self.assertEqual((status, again), (200, first))
+        self.assertEqual((status, without_made(again)), (200, without_made(first)))
         self.assertEqual(len(self.synth.calls), 2)
 
     def age(self, audio: str, seconds: float = 2 * speech_cache.PROTECT) -> Path:
         """Make the entry behind an audio URL look last used `seconds` ago (both its files); its .json."""
-        path = self.cache_dir / audio.split("/")[-1].replace(".wav", ".json")
+        path = self.cache_dir / f"{key_of(audio)}.json"
         moment = time.time() - seconds
         os.utime(path, (moment, moment))
         os.utime(path.with_suffix(".wav"), (moment, moment))
@@ -247,7 +257,7 @@ class ServerTest(unittest.TestCase):
         _, old = self.speak({"text": "Hi.", "voice": "af_heart"})
         self.age(old["audio"])
         _, new = self.speak({"text": "Hello.", "voice": "af_heart"})
-        sizes = {audio: sum(p.stat().st_size for p in self.cache_dir.glob(audio.split("/")[-1].replace(".wav", ".*")))
+        sizes = {audio: sum(p.stat().st_size for p in self.cache_dir.glob(f"{key_of(audio)}.*"))
                  for audio in (old["audio"], new["audio"])}
         status, _, data = self.request("POST", "/api/cache/clear", b"{}")
         self.assertEqual((status, json.loads(data)), (200, {"cleared": sizes[old["audio"]], "kept": sizes[new["audio"]]}))
@@ -331,6 +341,18 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(len(results), 2)
         self.assertEqual(results[0], results[1])
         self.assertEqual(len(self.synth.calls), 1)
+
+    def test_audio_made_again_gets_a_new_address_and_any_address_of_it_is_served(self) -> None:
+        self.start()
+        _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
+        for path in self.cache_dir.glob(f"{key_of(first['audio'])}.*"):
+            path.unlink()  # as when the cache is cleared
+        time.sleep(0.002)
+        _, again = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual(key_of(again["audio"]), key_of(first["audio"]))
+        self.assertNotEqual(again["audio"], first["audio"])  # a web view mustn't take one for the other
+        for path in (again["audio"], first["audio"], again["audio"].split("?")[0]):
+            self.assertEqual(self.request("GET", path)[0], 200, path)
 
     def test_serves_cached_audio_and_404s_anything_else(self) -> None:
         self.start()
