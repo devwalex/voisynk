@@ -32,7 +32,8 @@ function message(err: unknown): string {
  *
  * A run starts with a short piece, and each next one may be twice as long (see nextSize). A run skips over
  * pieces already made and goes on after them; at the end of the text, making goes back to the earliest
- * unmade text. `need()` starts a new run at the sentence holding an offset.
+ * unmade text. `need()` starts a new run at the sentence holding an offset; `remake()` drops the pieces from
+ * one on and starts a new run there.
  */
 export function createSpeechDocument(engine: SpeechEngine, source: string, options: SpeechDocumentOptions): SpeechDocument {
   const speakable = toSpeakable(source, { format: options.format });
@@ -136,6 +137,17 @@ export function createSpeechDocument(engine: SpeechEngine, source: string, optio
     pump();
   }
 
+  function remake(offset: number): boolean {
+    const piece = pieceAt(offset);
+    if (!piece || (status !== "making" && status !== "done")) return false;
+    pieces = pieces.slice(0, piecesUpTo(piece.start) - 1);
+    status = "making";
+    run = { from: piece.start, size: FIRST_PIECE, fill: false };
+    changed();
+    pump();
+    return true;
+  }
+
   // Start right after this task, so a need() made straight away (e.g. by reader.replace) decides where.
   void Promise.resolve().then(pump);
   return {
@@ -148,6 +160,7 @@ export function createSpeechDocument(engine: SpeechEngine, source: string, optio
     pieces: () => pieces,
     pieceAt,
     need,
+    remake,
     onChange(listener) {
       listeners.add(listener);
       return () => {

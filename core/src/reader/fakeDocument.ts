@@ -5,6 +5,8 @@ import type { SpeechDocument, SpeechDocumentStatus, SpeechPiece } from "../speec
 export interface FakeDocument extends SpeechDocument {
   /** Every need() offset, in order. */
   readonly needs: number[];
+  /** Every remake() offset that remade, in order. */
+  readonly remakes: number[];
   /** Every planned piece, made or not, in order. */
   readonly plan: readonly SpeechPiece[];
   /** Make planned piece `index` (0-based). */
@@ -40,6 +42,7 @@ export function createFakeDocument(pieceTexts: string[], name = "p"): FakeDocume
   plan[plan.length - 1].end = textEnd;
   const listeners = new Set<() => void>();
   const needs: number[] = [];
+  const remakes: number[] = [];
   let made: SpeechPiece[] = [];
   let status: SpeechDocumentStatus = "making";
   let error: string | null = null;
@@ -53,6 +56,7 @@ export function createFakeDocument(pieceTexts: string[], name = "p"): FakeDocume
     textStart: 0,
     textEnd,
     needs,
+    remakes,
     plan,
     status: () => status,
     error: () => error,
@@ -60,6 +64,15 @@ export function createFakeDocument(pieceTexts: string[], name = "p"): FakeDocume
     pieceAt: (offset) => made.find((p) => p.start <= offset && offset < p.end) ?? null,
     need: (offset) => {
       needs.push(offset);
+    },
+    remake(offset) {
+      const piece = made.find((p) => p.start <= offset && offset < p.end);
+      if (!piece || (status !== "making" && status !== "done")) return false;
+      remakes.push(offset);
+      made = made.filter((p) => p.start < piece.start);
+      status = "making";
+      changed();
+      return true;
     },
     onChange(listener) {
       listeners.add(listener);

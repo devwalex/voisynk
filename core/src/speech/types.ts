@@ -61,6 +61,13 @@ export interface SpeechDocument {
   /** Make the text at `offset` next. Does nothing if it's made, once the document has stopped making, or for an offset outside the text. */
   need(offset: number): void;
   /**
+   * Make the text from the made piece covering `offset` on again, as when its audio has gone (e.g. the engine's
+   * cache was cleared): that piece and every one after it are dropped, and a new short run starts at its start.
+   * Returns whether it did: not for an offset no made piece covers, nor once the document has failed or been
+   * cancelled. A "done" document starts making again.
+   */
+  remake(offset: number): boolean;
+  /**
    * Called after each change: a piece made, or the status changed. Returns an unsubscribe function.
    * A listener that throws doesn't stop the document; the error is reported as an unhandled rejection.
    */
