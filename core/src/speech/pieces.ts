@@ -2,8 +2,9 @@ import { firstNot } from "../search";
 
 /**
  * Piece sizes, in characters of speakable text. A run starts with a piece of at most FIRST_PIECE (about
- * 7 s of audio: 1–1.5 s of CPU), so reading starts fast, unless a long sentence runs on (LONG_SENTENCE). MAX_PIECE bounds how long a new text or voice,
- * or a click ahead, waits behind a piece the engine has already started (about 1 s on an Apple GPU).
+ * 7 s of audio: 1–1.5 s of CPU), so reading starts fast, unless a long sentence runs on (LONG_SENTENCE).
+ * MAX_PIECE bounds how long a new text or voice, or a click ahead, waits behind a piece the engine has
+ * already started (about 1 s on an Apple GPU).
  */
 export const FIRST_PIECE = 100;
 export const MAX_PIECE = 250;
