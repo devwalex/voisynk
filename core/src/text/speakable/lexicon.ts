@@ -21,6 +21,18 @@ export const SYMBOL_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** Operators spoken when they stand alone between spaces. Spaced "-" and "/" are prose. */
+/** Mac key symbols, which Kokoro says nothing for, by name. */
+export const KEY_SYMBOL_NAMES: Readonly<Record<string, string>> = {
+  "⌘": "Command",
+  "⌥": "Option",
+  "⇧": "Shift",
+  "⌃": "Control",
+  "↩": "Return",
+  "⌫": "Delete",
+  "⇥": "Tab",
+  "⎋": "Escape",
+};
+
 export const OPERATOR_NAMES: Readonly<Record<string, string>> = {
   "===": "strictly equals",
   "!==": "strictly not equal to",

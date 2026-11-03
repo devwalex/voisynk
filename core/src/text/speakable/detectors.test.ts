@@ -22,7 +22,7 @@ describe("detector order", () => {
   it("lists detectors in priority order", () => {
     expect(DETECTORS.map((d) => d.name)).toEqual([
       "url", "email", "ip", "path", "dotfile", "fileName", "version", "dottedName",
-      "flag", "keyCombo", "not", "identifier", "operator", "pronounced",
+      "flag", "keyCombo", "keySymbol", "not", "identifier", "operator", "pronounced",
     ]);
   });
 });
@@ -222,6 +222,15 @@ describe("operator", () => {
     expect(at("Items:\n* first", 7)).toBeNull();
     expect(at("Quote:\n> hello", 7)).toBeNull();
     expect(at("* * *", 2)).toBeNull();
+  });
+});
+
+describe("keySymbol", () => {
+  it("names each Mac key symbol in a run", () => {
+    expect(run("keySymbol", "⇧⌘P")).toBe("Shift Command");
+    expect(run("keySymbol", "⌥⌃")).toBe("Option Control");
+    expect(run("keySymbol", "↩⌫⇥⎋")).toBe("Return Delete Tab Escape");
+    expect(run("keySymbol", "+")).toBeNull();
   });
 });
 

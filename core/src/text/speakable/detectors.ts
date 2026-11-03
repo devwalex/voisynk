@@ -1,5 +1,6 @@
 import {
   FILE_EXTENSIONS,
+  KEY_SYMBOL_NAMES,
   OPERATOR_NAMES,
   PRONUNCIATIONS,
   speakPart,
@@ -170,6 +171,14 @@ const keyCombo: Detector = {
   },
 };
 
+const keySymbol: Detector = {
+  name: "keySymbol",
+  // Each its own piece, so "⇧⌘P" is "Shift Command P": the builder puts a space between pieces and before a glued key.
+  pattern: new RegExp(`[${Object.keys(KEY_SYMBOL_NAMES).join("")}]+`, "y"),
+  split: (match, start) =>
+    [...match].map((symbol, i) => ({ sourceStart: start + i, sourceEnd: start + i + 1, spoken: KEY_SYMBOL_NAMES[symbol] })),
+};
+
 const not: Detector = {
   name: "not",
   // A unary "!" glued to an operand ("!isLooping", "!(a && b)"). Kokoro drops "!" silently.
@@ -229,6 +238,7 @@ export const DETECTORS: readonly Detector[] = [
   dottedName,
   flag,
   keyCombo,
+  keySymbol,
   not,
   identifier,
   operator,

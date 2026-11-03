@@ -96,6 +96,25 @@ describe("toSpeakable: id", () => {
   });
 });
 
+describe("toSpeakable: key symbols", () => {
+  const spoken = (source: string) => toSpeakable(source).speakable;
+
+  it("reads Mac key symbols as their names, apart from the key after them", () => {
+    expect(spoken("Press ⇧⌘P to open it.")).toBe("Press Shift Command P to open it.");
+    expect(spoken("⌥Space reads, ⌥⇧Space picks.")).toBe("Option Space reads, Option Shift Space picks.");
+    expect(spoken("press ⌘C.")).toBe("press Command C.");
+    expect(spoken("⌘ C")).toBe("Command C");
+  });
+
+  it("maps each name back to its symbol", () => {
+    const st = toSpeakable("Press ⇧⌘P");
+    expect(findViolation(st)).toBeNull();
+    const at = st.speakable.indexOf("Command");
+    const segment = st.segments.find((s) => s.spokenStart <= at && at < s.spokenEnd);
+    expect(segment && [segment.sourceStart, segment.sourceEnd]).toEqual([7, 8]);
+  });
+});
+
 describe("toSpeakable: bullets in plain text", () => {
   const spoken = (source: string) => toSpeakable(source).speakable;
 
