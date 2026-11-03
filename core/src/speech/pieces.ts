@@ -2,7 +2,7 @@ import { firstNot } from "../search";
 
 /**
  * Piece sizes, in characters of speakable text. A run starts with a piece of at most FIRST_PIECE (about
- * 7 s of audio: 1–1.5 s of CPU), so reading starts fast. MAX_PIECE bounds how long a new text or voice,
+ * 7 s of audio: 1–1.5 s of CPU), so reading starts fast, unless a long sentence runs on (LONG_SENTENCE). MAX_PIECE bounds how long a new text or voice,
  * or a click ahead, waits behind a piece the engine has already started (about 1 s on an Apple GPU).
  */
 export const FIRST_PIECE = 100;
@@ -45,7 +45,8 @@ function cutOnce(text: string, boundaries: readonly number[], from: number, to: 
   const fits = firstAfter(boundaries, limit) - 1;
   if (fits >= after) return boundaries[fits];
   // One sentence longer than the limit: cut after its last clause within the limit, else after its first clause
-  // past it, else take it whole, all within LONG_SENTENCE; only a longer one with no clause is cut at a space.
+  // past it, else take it whole, all within LONG_SENTENCE; only a longer one with no clause end within that is cut
+  // at a space, and one with no space either is taken whole.
   const sentenceEnd = Math.min(boundaries[after] ?? to, to);
   const longest = Math.min(from + LONG_SENTENCE, to);
   const isClauseEnd = (i: number) => CLAUSE_END.has(text[i]) && BREAK.test(text[i + 1]);
@@ -66,9 +67,9 @@ function cutOnce(text: string, boundaries: readonly number[], from: number, to: 
  * Where a piece starting at `from` ends, never past `to`: as many whole sentences as fit in `size`
  * characters (at least one). A sentence longer than that is cut after its last clause (, ; : —) that
  * fits, else after its first clause past `size`, else kept whole, within LONG_SENTENCE characters; only
- * a longer sentence with no clause is cut, at its last space within LONG_SENTENCE. A piece always has
- * something to say, and when what would be left before
- * `to` has nothing to say, the piece takes it too. `boundaries` come from `sentenceBoundaries(text)`.
+ * a longer sentence with no clause end within LONG_SENTENCE is cut, at its last space within it. A piece
+ * always has something to say, and when what would be left before `to` has nothing to say, the piece takes
+ * it too. `boundaries` come from `sentenceBoundaries(text)`.
  */
 export function cutPiece(text: string, boundaries: readonly number[], from: number, to: number, size: number): number {
   let end = cutOnce(text, boundaries, from, to, size);

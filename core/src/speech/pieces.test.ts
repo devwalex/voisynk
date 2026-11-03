@@ -60,6 +60,8 @@ describe("cutPiece", () => {
 
   it("cuts a long sentence after its first clause past the size when none fits", () => {
     expect(cutAll("aaa bbb ccc ddd, eee fff.", () => 10)).toEqual(["aaa bbb ccc ddd,", " eee fff."]);
+    // A clause ending past 400 characters doesn't count: the sentence is cut at its last space within 400.
+    expect(cutAll(`${"a".repeat(395)} aaaa, bbb.`, () => 100).map((p) => p.length)).toEqual([395, 11]);
   });
 
   it("keeps a long sentence with no clause whole, never cutting it at a plain space", () => {
@@ -81,6 +83,7 @@ describe("cutPiece", () => {
 
   it("takes a whole sentence that has no clause or space", () => {
     expect(cutAll(`${"x".repeat(30)}. Next one.`, () => 10)).toEqual([`${"x".repeat(30)}. `, "Next one."]);
+    expect(cutAll(`${"x".repeat(600)}. Next.`, () => 100).map((p) => p.length)).toEqual([602, 5]); // even past 400
   });
 
   it("joins text with nothing to say to the piece after it", () => {
