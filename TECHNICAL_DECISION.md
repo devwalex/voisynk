@@ -1053,3 +1053,17 @@ Five fixes to how a reading sounds and responds. Spec: `docs/superpowers/specs/2
 - A piece in flight still can't be cancelled (Kokoro can't stop part-way).
 - An idle engine's first request on the CPU is still slower (the keep-warm covers the GPU case).
 - The other §7h gaps: the clipboard, shortcuts, two columns.
+
+# 28. Four fixes from using Voisynk (2026-11-03)
+
+Four things the user noticed after 4d. Spec: `docs/superpowers/specs/2026-11-03-small-fixes-design.md`.
+
+- **"id" is read "I D".** Inside a name it already was (`user_id`, `userId`); on its own ("the user id", "ID card") it went to Kokoro as written, which says it like the word "id", heard as "hid". It's no longer kept as a prose word, so the whole word in any case is spelled out; words that only contain it ("idea", "IDs", "valid") are untouched.
+- **Mac key symbols are read as their names.** Kokoro says nothing for ⌘ ⌥ ⇧ ⌃ ↩ ⌫ ⇥ ⎋, so shortcut lists lost their keys. Each is now spoken as Command, Option, Shift, Control, Return, Delete, Tab or Escape, apart from the key after it ("⇧⌘P" → "Shift Command P"), and maps back to its symbol for the highlight.
+- **The panel after a reading.** When a reading ends, the panel shrinks to the bar, which the highlight in the app no longer moves (so a late "off screen" can't open it again), and closes after 5 s unless the user points at it, clicks or types in it, plays again or starts another reading. The picker opening counts as touching it, so a cancelled pick doesn't bring back a panel that had closed while away.
+- **The highlight follows only the text's own window.** The helper found the text's window among the on-screen ones by its process and frame, so two windows of one app with the same frame (VS Code maximised twice, or full screen in two Spaces) couldn't be told apart: after a switch, the other window was taken for the text's, and the highlight was drawn at the old word positions over it. The text's window is now found by its window number, from its Accessibility element through `_AXUIElementGetWindow` (a private call that window managers use; checked to give the same number as `kCGWindowNumber`), and by frame only when there's no number. After a switch the text's window is behind the other one or in another Space, so the word counts as off screen and the full panel opens, as for any covered text. ⌥-click uses the same check.
+- **How this one was made:** the spec, plan and fixes are on a feature branch; from now on nothing is committed to main directly.
+
+**Still open:**
+- A key symbol glued after a letter ("Cmd⌘") isn't read: the detectors start only at a word start.
+- Other short words that are acronyms in some texts ("us", "it").
