@@ -549,7 +549,8 @@ pub fn engine_command(install: &Install, device: &str, voice: &str, origin: &str
         // --keep-warm: macOS pages an idle engine out, and the next reading would wait seconds for it.
         .args(["--port", "0", "--device", device, "--allow-origin", origin, "--exit-with", &app_pid.to_string()])
         .args(["--keep-warm", KEEP_WARM_MINUTES])
-        .args(if voice.is_empty() { vec![] } else { vec!["--voice", voice] })
+        // One argument, so a voice can't be read as an option of its own.
+        .args(if voice.is_empty() { vec![] } else { vec![format!("--voice={voice}")] })
         .current_dir(&install.source)
         // The environment's own Python and packages, whatever the user's shell sets.
         .env_remove("PYTHONHOME")
@@ -688,7 +689,7 @@ mod tests {
             args,
             [
                 "server.py", "--models-dir", "/Data/engines/kokoro/files", "--port", "0", "--device", "mps",
-                "--allow-origin", "tauri://localhost", "--exit-with", "4242", "--keep-warm", "3", "--voice", "af_heart",
+                "--allow-origin", "tauri://localhost", "--exit-with", "4242", "--keep-warm", "3", "--voice=af_heart",
             ]
         );
         assert_eq!(command.get_current_dir(), Some(Path::new("/App/Resources/engines/kokoro")));
@@ -699,7 +700,7 @@ mod tests {
     #[test]
     fn leaves_the_voice_to_the_engine_when_there_is_none() {
         let command = engine_command(&install(), "mps", "", "tauri://localhost", 4242);
-        assert!(!command.get_args().any(|arg| arg == "--voice"));
+        assert!(!command.get_args().any(|arg| arg.to_string_lossy().starts_with("--voice")));
     }
 
     #[test]
@@ -788,6 +789,9 @@ mod tests {
     fn knows_when_the_engine_is_ready() {
         assert!(is_ready("18:41:06  warm-up done in 14.0s"));
         assert!(!is_ready("18:41:00  pronunciation for language 'a' ready in 2.7s"));
+        // The steps after the first come once the engine is ready: they mustn't count again.
+        assert!(!is_ready("18:41:09  warmed language 'b' in 2.5s"));
+        assert!(!is_ready("18:41:09  a later warm-up step failed: no UK voice"));
     }
 
     #[test]

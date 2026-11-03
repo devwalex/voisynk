@@ -481,6 +481,7 @@ class ServerTest(unittest.TestCase):
         self.assertIn("a later warm-up step failed: no UK voice", logs.output[0])
         self.assertNotIn("warm-up failed", logs.output[0])  # the desktop app already counted the engine ready
 
+    @mock.patch.object(server, "STEP_GAP", 0.5)  # room for a slow machine: the waiting request needs a moment to wake
     def test_a_request_goes_between_warm_up_steps(self) -> None:
         gate = threading.Event()
         self.start()

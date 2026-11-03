@@ -10,7 +10,9 @@ Endpoints (127.0.0.1 only; requests must be addressed to 127.0.0.1 or localhost,
 them only from an origin given with --allow-origin):
     GET  /api/voices              -> ["af_heart", ...]
     POST /api/speech {text, voice} -> {text, voice, sampleRate, audio, words}  (text spoken exactly as sent)
-    GET  /api/audio/<key>.wav     -> the cached WAV (supports a single byte Range, so browsers can seek)
+    GET  /api/audio/<key>.wav     -> the cached WAV (supports a single byte Range, so browsers can seek); speech
+                                     answers add ?made=<ms>, so audio made again has its own address (any query is
+                                     ignored here)
     GET  /api/cache               -> {bytes, pieces, limit, lowDisk}
     POST /api/cache/clear {}      -> {cleared, kept}  (bytes; pieces in use by a reading are kept)
 Errors are JSON: {"error": "..."}.
@@ -444,8 +446,9 @@ class EngineServer(ThreadingHTTPServer):
 
     def warm_up(self, steps: list[Callable[[], None]]) -> None:
         """The service's warm-up, step by step, counted as activity: idle exit waits for it, and its clock starts
-        after it. Each step holds the synthesis lock on its own, and a request waiting for it goes before the next
-        step; a step that fails ends the warm-up (the first request then loads what it needs)."""
+        after it. Each step holds the synthesis lock on its own, and a short gap after each lets a request that was
+        waiting for it go first (one; others may still wait for the next step); a step that fails ends the warm-up
+        (the first request then loads what it needs)."""
         with self.busy():
             for i, step in enumerate(steps):
                 if i > 0:
