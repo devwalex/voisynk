@@ -116,6 +116,9 @@ pub struct Engine {
     /// The setup threads that may still be running (a cancelled one can outlast the next one's start by a moment),
     /// so quitting can wait for them (`shutdown`). Nothing else is locked under it.
     setup_threads: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
+    /// The voice the user reads in (--voice): the engine warms its language up first and keeps warm with it. Each
+    /// start takes the current one; "" leaves it to the engine.
+    voice: Arc<Mutex<String>>,
 }
 
 impl Engine {
@@ -140,6 +143,7 @@ impl Engine {
             emitted: Arc::new(Mutex::new(0)),
             log: open_log(log),
             setup_threads: Arc::new(Mutex::new(Vec::new())),
+            voice: Arc::new(Mutex::new(String::new())),
         }
     }
 
@@ -176,6 +180,11 @@ impl Engine {
     fn report(&self, status: EngineStatus) {
         let change = self.inner.lock().unwrap().set_status(status);
         self.publish(change);
+    }
+
+    /// The voice the user reads in, from the engine's next start on.
+    pub fn set_voice(&self, voice: &str) {
+        *self.voice.lock().unwrap() = voice.to_string();
     }
 
     /// Stop any running engine (or setup), then set it up if needed and start it on `device` ("auto", "cpu" or
@@ -335,7 +344,8 @@ impl Engine {
     /// engine running; `inner` isn't held yet.
     fn spawn(&self, install: &Install, device: &str) {
         self.note("── Starting the speech engine ──");
-        let spawned = engine_command(install, device, &self.origin, std::process::id())
+        let voice = self.voice.lock().unwrap().clone();
+        let spawned = engine_command(install, device, &voice, &self.origin, std::process::id())
             .spawn()
             .map_err(|err| format!("Couldn't start the speech engine: {err}. Repair installs it again."));
         let mut inner = self.inner.lock().unwrap();
@@ -529,8 +539,9 @@ impl Throttle {
     }
 }
 
-/// The installed engine on `device`: its own Python running the catalog's arguments, then the app's.
-pub fn engine_command(install: &Install, device: &str, origin: &str, app_pid: u32) -> Command {
+/// The installed engine on `device`, warmed up and kept warm with `voice` ("": the engine's first): its own Python
+/// running the catalog's arguments, then the app's.
+pub fn engine_command(install: &Install, device: &str, voice: &str, origin: &str, app_pid: u32) -> Command {
     let mut command = Command::new(install.interpreter());
     command
         .args(catalog::run_args(&install.platform.run, &install.files()))
@@ -538,6 +549,7 @@ pub fn engine_command(install: &Install, device: &str, origin: &str, app_pid: u3
         // --keep-warm: macOS pages an idle engine out, and the next reading would wait seconds for it.
         .args(["--port", "0", "--device", device, "--allow-origin", origin, "--exit-with", &app_pid.to_string()])
         .args(["--keep-warm", KEEP_WARM_MINUTES])
+        .args(if voice.is_empty() { vec![] } else { vec!["--voice", voice] })
         .current_dir(&install.source)
         // The environment's own Python and packages, whatever the user's shell sets.
         .env_remove("PYTHONHOME")
@@ -669,19 +681,25 @@ mod tests {
 
     #[test]
     fn runs_the_installed_engine_with_its_own_python() {
-        let command = engine_command(&install(), "mps", "tauri://localhost", 4242);
+        let command = engine_command(&install(), "mps", "af_heart", "tauri://localhost", 4242);
         assert_eq!(command.get_program(), "/Data/engines/kokoro/env/bin/python");
         let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         assert_eq!(
             args,
             [
                 "server.py", "--models-dir", "/Data/engines/kokoro/files", "--port", "0", "--device", "mps",
-                "--allow-origin", "tauri://localhost", "--exit-with", "4242", "--keep-warm", "3",
+                "--allow-origin", "tauri://localhost", "--exit-with", "4242", "--keep-warm", "3", "--voice", "af_heart",
             ]
         );
         assert_eq!(command.get_current_dir(), Some(Path::new("/App/Resources/engines/kokoro")));
         let envs: Vec<_> = command.get_envs().map(|(key, value)| (key.to_owned(), value.map(|v| v.to_owned()))).collect();
         assert_eq!(envs, [("PYTHONDONTWRITEBYTECODE".into(), Some("1".into())), ("PYTHONHOME".into(), None), ("PYTHONPATH".into(), None)]);
+    }
+
+    #[test]
+    fn leaves_the_voice_to_the_engine_when_there_is_none() {
+        let command = engine_command(&install(), "mps", "", "tauri://localhost", 4242);
+        assert!(!command.get_args().any(|arg| arg == "--voice"));
     }
 
     #[test]
