@@ -251,6 +251,8 @@ const BAR_HEIGHT: f64 = 48.0;
 /// shown as the bar, at its last height.
 fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let Some(panel) = window(app, "panel") else { return };
+    // Whatever it shows now replaces a panel put away for the picker: a cancelled pick mustn't bring that back.
+    app.state::<AppState>().panel_away.store(false, Ordering::SeqCst);
     float_everywhere(&panel);
     let mut size = panel
         .inner_size()
@@ -481,8 +483,8 @@ fn pick_from_screen(app: &AppHandle) {
     let Some(reading) = begin_reading(app) else { return };
     // The highlight would show in the picked box's capture.
     end_highlight(app);
-    put_panel_away(app);
     let Some(picker) = window(app, "picker") else { return };
+    put_panel_away(app);
     float_everywhere(&picker);
     *app.state::<AppState>().picking.lock().unwrap() = Some(reading);
     let (px, py) = pointer(app);
@@ -736,8 +738,6 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
         bring_panel_back(&app);
         return;
     };
-    // The panel shows again with what was picked.
-    app.state::<AppState>().panel_away.store(false, Ordering::SeqCst);
     let area = Rect { x: origin.0 + rect.x, y: origin.1 + rect.y, width: rect.width, height: rect.height };
     thread::spawn(move || {
         let _reading = reading;
