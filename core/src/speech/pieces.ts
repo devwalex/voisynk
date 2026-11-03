@@ -2,11 +2,16 @@ import { firstNot } from "../search";
 
 /**
  * Piece sizes, in characters of speakable text. A run starts with a piece of at most FIRST_PIECE (about
- * 7 s of audio: 1–1.5 s of CPU), so reading starts fast. MAX_PIECE bounds how long a new text or voice
- * can wait behind a piece the engine has already started.
+ * 7 s of audio: 1–1.5 s of CPU), so reading starts fast, unless a long sentence runs on (LONG_SENTENCE). MAX_PIECE bounds how long a new text or voice,
+ * or a click ahead, waits behind a piece the engine has already started (about 1 s on an Apple GPU).
  */
 export const FIRST_PIECE = 100;
-export const MAX_PIECE = 400;
+export const MAX_PIECE = 250;
+/**
+ * A sentence longer than its piece is cut only after a clause (, ; : —), or kept whole, within this many
+ * characters: a cut at a plain space breaks the sentence where a speaker wouldn't pause.
+ */
+export const LONG_SENTENCE = 400;
 
 /**
  * The size limit for the piece after one of `length` characters: twice as long at most, so making it
@@ -39,21 +44,32 @@ function cutOnce(text: string, boundaries: readonly number[], from: number, to: 
   const after = firstAfter(boundaries, from);
   const fits = firstAfter(boundaries, limit) - 1;
   if (fits >= after) return boundaries[fits];
-  // One sentence longer than the limit: cut after a clause, else at a space, else take the whole sentence.
+  // One sentence longer than the limit: cut after its last clause within the limit, else after its first clause
+  // past it, else take it whole, all within LONG_SENTENCE; only a longer one with no clause end within that is cut
+  // at a space, and one with no space either is taken whole.
+  const sentenceEnd = Math.min(boundaries[after] ?? to, to);
+  const longest = Math.min(from + LONG_SENTENCE, to);
+  const isClauseEnd = (i: number) => CLAUSE_END.has(text[i]) && BREAK.test(text[i + 1]);
   for (let i = limit - 1; i > from; i--) {
-    if (CLAUSE_END.has(text[i]) && BREAK.test(text[i + 1])) return i + 1;
+    if (isClauseEnd(i)) return i + 1;
   }
-  for (let i = limit; i > from; i--) {
+  for (let i = limit; i < Math.min(sentenceEnd, longest); i++) {
+    if (isClauseEnd(i)) return i + 1;
+  }
+  if (sentenceEnd <= longest) return sentenceEnd;
+  for (let i = longest; i > from; i--) {
     if (BREAK.test(text[i])) return i;
   }
-  return Math.min(boundaries[after] ?? to, to);
+  return sentenceEnd;
 }
 
 /**
  * Where a piece starting at `from` ends, never past `to`: as many whole sentences as fit in `size`
- * characters (at least one); inside a sentence longer than that, after the last clause (, ; : —) or at
- * the last space that fits. A piece always has something to say, and when what would be left before
- * `to` has nothing to say, the piece takes it too. `boundaries` come from `sentenceBoundaries(text)`.
+ * characters (at least one). A sentence longer than that is cut after its last clause (, ; : —) that
+ * fits, else after its first clause past `size`, else kept whole, within LONG_SENTENCE characters; only
+ * a longer sentence with no clause end within LONG_SENTENCE is cut, at its last space within it. A piece
+ * always has something to say, and when what would be left before `to` has nothing to say, the piece takes
+ * it too. `boundaries` come from `sentenceBoundaries(text)`.
  */
 export function cutPiece(text: string, boundaries: readonly number[], from: number, to: number, size: number): number {
   let end = cutOnce(text, boundaries, from, to, size);

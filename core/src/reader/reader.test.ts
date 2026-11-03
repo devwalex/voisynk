@@ -138,13 +138,31 @@ describe("load", () => {
     expect(calls()).toEqual(["load p0.wav", "rate 1", "preload p1.wav"]);
   });
 
-  it("ends up empty with an error when the first piece's audio fails to load", async () => {
+  it("makes the first piece again when its audio fails to load, and lands on it", async () => {
     const { reader, document, audio } = setup();
     document.make(0);
     const done = reader.load(document);
+    audio.rejectLoad("p0.wav", "Not found");
+    await flush();
+    expect(document.remakes).toEqual([0]);
+    expect(reader.getState()).toMatchObject({ status: "loading", error: null });
+    document.make(0);
+    audio.resolveLoad("p0.wav");
+    await done;
+    expect(reader.getState()).toMatchObject({ status: "stopped", document });
+  });
+
+  it("ends up empty with an error when the first piece's audio fails again after being made again", async () => {
+    const { reader, document, audio } = setup();
+    document.make(0);
+    const done = reader.load(document);
+    audio.rejectLoad("p0.wav", "Not found");
+    await flush();
+    document.make(0);
     audio.rejectLoad("p0.wav", "Bad audio");
     await done;
     expect(reader.getState()).toMatchObject({ status: "empty", document: null, error: "Bad audio" });
+    expect(document.remakes).toEqual([0]);
     expect(document.status()).toBe("cancelled");
   });
 
@@ -227,10 +245,55 @@ describe("playing", () => {
     expect(reader.getState()).toMatchObject({ error: "Autoplay blocked" });
   });
 
-  it("records a playback error and pauses", async () => {
-    const { reader, audio } = await playing();
+  it("makes the playing piece again on a playback error, and carries on from the same word", async () => {
+    const { reader, document, audio, calls } = await playing();
+    audio.advance(1.1);
+    expect(word(reader)).toBe("Two");
+    audio.emit({ type: "error", message: "Not found" });
+    expect(document.remakes).toEqual([0]);
+    expect(reader.getState()).toMatchObject({ status: "buffering", currentWord: null, error: null });
+    calls();
+    document.make(0);
+    expect(calls()).toContain("load p0.wav");
+    audio.resolveLoad("p0.wav");
+    await flush();
+    expect(calls()).toEqual(["rate 1", "seek 1", "play"]);
+    expect(reader.getState()).toMatchObject({ status: "playing", currentWord: { text: "Two" } });
+  });
+
+  it("stays stopped when the stopped piece's audio has gone and is made again", async () => {
+    const { reader, document, audio, calls } = await loaded();
+    audio.emit({ type: "error", message: "Not found" });
+    expect(document.remakes).toEqual([0]);
+    expect(status(reader)).toBe("stopped");
+    document.make(0);
+    audio.resolveLoad("p0.wav");
+    await flush();
+    expect(calls()).not.toContain("play");
+    expect(reader.getState()).toMatchObject({ status: "stopped", currentWord: null });
+  });
+
+  it("can make a piece again later once it has played through", async () => {
+    const { reader, document, audio } = await playing();
+    audio.emit({ type: "error", message: "Not found" });
+    document.make(0);
+    audio.resolveLoad("p0.wav");
+    await flush();
+    audio.end(); // p0 played through; p1 isn't made
+    reader.seekTo(at("Two"));
+    audio.resolveLoad("p0.wav");
+    await flush();
+    audio.emit({ type: "error", message: "Not found" }); // its audio has gone again, e.g. a second Clear
+    expect(document.remakes).toEqual([0, 0]);
+    expect(status(reader)).toBe("buffering");
+  });
+
+  it("records a playback error and pauses when the piece can't be made again", async () => {
+    const { reader, document, audio } = await playing();
+    document.fail("Speech engine not reachable"); // a failed document makes nothing again
     audio.emit({ type: "error", message: "Decode failed" });
     expect(reader.getState()).toMatchObject({ status: "paused", error: "Decode failed" });
+    expect(document.remakes).toEqual([]);
   });
 
   it("plays on into the next piece when it's made, at the same speed", async () => {
@@ -243,6 +306,25 @@ describe("playing", () => {
     audio.resolveLoad("p1.wav");
     await flush();
     expect(calls()).toEqual(["rate 1.5", "seek 0", "play"]);
+    expect(status(reader)).toBe("playing");
+    audio.advance(0.1);
+    expect(word(reader)).toBe("Four.");
+  });
+
+  it("makes the next piece again when its audio fails to load, buffering meanwhile, then plays on", async () => {
+    const { reader, document, audio, calls } = await playing();
+    document.make(1);
+    audio.end();
+    audio.rejectLoad("p1.wav", "Not found");
+    await flush();
+    expect(document.remakes).toEqual([16]);
+    expect(document.needs).toContain(16);
+    expect(reader.getState()).toMatchObject({ status: "buffering", error: null });
+    calls();
+    document.make(1);
+    expect(calls()).toContain("load p1.wav");
+    audio.resolveLoad("p1.wav");
+    await flush();
     expect(status(reader)).toBe("playing");
     audio.advance(0.1);
     expect(word(reader)).toBe("Four.");
@@ -514,6 +596,7 @@ describe("stop and end", () => {
     await done;
     t.reader.play();
     t.audio.advance(1.5);
+    document.fail("Speech engine not reachable"); // so the error stays: a failed document makes nothing again
     t.audio.emit({ type: "error", message: "glitch" });
     t.audio.end();
     t.states.length = 0;
@@ -604,7 +687,17 @@ describe("a failed document", () => {
     reader.play();
     reader.nextSentence();
     expect(calls()).toEqual([]);
-    expect(reader.getState()).toMatchObject({ status: "paused", error: "Speech engine not reachable" });
+    expect(reader.getState()).toMatchObject({ status: "empty", document: null, error: "Speech engine not reachable" });
+  });
+
+  it("ends up empty with the error when it fails while a piece whose audio had gone is made again", async () => {
+    const { reader, document, audio } = await playing();
+    document.make(1);
+    audio.end();
+    audio.rejectLoad("p1.wav", "Not found");
+    await flush();
+    document.fail("Speech engine not reachable");
+    expect(reader.getState()).toMatchObject({ status: "empty", document: null, error: "Speech engine not reachable" });
   });
 
   it("still plays and skips back over made pieces after stopping at a piece's end", async () => {
@@ -670,6 +763,7 @@ describe("listeners acting while a piece lands", () => {
       }
     });
     void reader.load(document);
+    document.fail("Speech engine not reachable"); // so the failed load empties the Reader: nothing is made again
     audio.rejectLoad("p0.wav", "Bad audio");
     await flush();
     expect(reader.getState()).toMatchObject({ status: "loading", document: fallback });

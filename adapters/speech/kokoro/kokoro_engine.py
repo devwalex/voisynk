@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import time
+from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
 
@@ -213,21 +214,32 @@ def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
     return words
 
 
-def warm_up(voices: list[str]) -> None:
-    """Load the model and speak one short sentence per language, so first requests needn't wait for either.
+def warm_up_steps(voices: list[str], first: str) -> list[Callable[[], None]]:
+    """The warm-up, one step per language, `first`'s language first: each speaks a short sentence in one voice of
+    its language, so first requests needn't wait for the model or the language's pronunciation setup.
 
-    On the Apple GPU the very first run is several times slower (it compiles its kernels), and each
-    language's pronunciation setup loads on its first use; this pays both early.
+    On the Apple GPU the very first run is several times slower (it compiles its kernels), and each language's
+    pronunciation setup loads on its first use; this pays both early. The first step also loads the model, and
+    logs "warm-up done": the engine is then ready for the user's voice, while the other languages follow.
     """
-    started = time.perf_counter()
-    first_per_language: dict[str, str] = {}
+    first_per_language = {first[0]: first}
     for voice in voices:
         first_per_language.setdefault(voice[0], voice)
-    with tempfile.TemporaryDirectory() as tmp:
-        for voice in first_per_language.values():
-            synthesize("Getting ready to read.", voice, Path(tmp) / f"{voice}.wav")
-    # the desktop app parses this line (engine.rs engine_url / is_ready)
-    log.info("warm-up done in %.1fs", time.perf_counter() - started)
+
+    def step(voice: str, ready: bool) -> Callable[[], None]:
+        def run() -> None:
+            started = time.perf_counter()
+            with tempfile.TemporaryDirectory() as tmp:
+                synthesize("Getting ready to read.", voice, Path(tmp) / f"{voice}.wav")
+            if ready:
+                # the desktop app parses this line (engine.rs engine_url / is_ready)
+                log.info("warm-up done in %.1fs", time.perf_counter() - started)
+            else:
+                log.info("warmed language %r in %.1fs", voice[0], time.perf_counter() - started)
+
+        return run
+
+    return [step(voice, i == 0) for i, voice in enumerate(first_per_language.values())]
 
 
 def keep_warm(voice: str) -> None:

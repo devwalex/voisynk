@@ -97,6 +97,23 @@ describe("toSpeakable: bullets in plain text", () => {
     expect(spoken("Add units • Merge branch • Refactor")).toBe("Add units . Merge branch . Refactor");
   });
 
+  it("turns a square or a middle dot between blanks into a full stop too", () => {
+    expect(spoken("Home · About ▪ News ■ Sport □ More")).toBe("Home . About . News . Sport . More");
+  });
+
+  it("leaves a middle dot that isn't between blanks alone", () => {
+    expect(spoken("e·mail and 5·3")).toBe("e·mail and 5·3");
+  });
+
+  it("drops the object replacement character Chrome copies where an image was", () => {
+    const st = toSpeakable("\uFFFC Title\nSee \uFFFC here");
+    expect(st.speakable).toBe(" Title\nSee  here");
+    expect(findViolation(st)).toBeNull();
+    const at = st.speakable.indexOf("Title");
+    const segment = st.segments.find((s) => s.spokenStart <= at && at < s.spokenEnd);
+    expect(segment && segment.sourceStart + (at - segment.spokenStart)).toBe(2);
+  });
+
   it("leaves a dash inside a line alone, and markers not followed by a space", () => {
     expect(spoken("Voisynk - a reading tool")).toBe("Voisynk - a reading tool");
     expect(spoken("•bold and *emphasis*")).toBe("•bold and *emphasis*");

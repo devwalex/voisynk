@@ -72,7 +72,7 @@ describe("createSpeechDocument", () => {
     expect(document.voice).toBe("af_heart");
   });
 
-  it("asks for one piece at a time, in order, each run growing 100, 200, then 400 characters", async () => {
+  it("asks for one piece at a time, in order, each run growing 100, 200, then 250 characters", async () => {
     const fake = fakeEngine();
     const document = createSpeechDocument(fake.engine, sentences(40, 50), { voice: "af_heart" });
     expect(fake.pending.length).toBe(0); // it starts once the current task is done
@@ -81,7 +81,7 @@ describe("createSpeechDocument", () => {
     await fake.answer();
     expect(fake.pending.length).toBe(1);
     await fake.answerAll();
-    expect(fake.asked.map((text) => text.length + 1)).toEqual([100, 200, 400, 400, 400, 400, 100]);
+    expect(fake.asked.map((text) => text.length + 1)).toEqual([100, 200, 250, 250, 250, 250, 250, 250, 200]);
     expect(document.status()).toBe("done");
   });
 
@@ -128,18 +128,21 @@ describe("createSpeechDocument", () => {
     await fake.answer(); // [500, 600)
     await fake.answer(); // [600, 800)
     await fake.answer(); // [800, 1000)
-    await fake.answer(); // the gap [100, 500), at 400
+    await fake.answer(); // the gap [100, 500), at 250
+    await fake.answer();
     expect(fake.asked.map((t) => [text.indexOf(t), t.length + 1])).toEqual([
       [0, 100],
       [500, 100],
       [600, 200],
       [800, 200],
-      [100, 400],
+      [100, 250],
+      [350, 150],
     ]);
     expect(document.status()).toBe("done");
     expect(document.pieces().map((p) => [p.start, p.end])).toEqual([
       [0, 100],
-      [100, 500],
+      [100, 350],
+      [350, 500],
       [500, 600],
       [600, 800],
       [800, 999], // the text ends before its trailing space
@@ -217,7 +220,7 @@ describe("createSpeechDocument", () => {
     await fake.answer(); // [0, 100); [100, 300) in flight
     document.need(150);
     await fake.answer();
-    expect([text.indexOf(fake.pending[0].text), fake.pending[0].text.length + 1]).toEqual([300, 400]);
+    expect([text.indexOf(fake.pending[0].text), fake.pending[0].text.length + 1]).toEqual([300, 250]);
   });
 
   it("keeps filling gaps at full size after a short gap piece", async () => {
@@ -233,8 +236,50 @@ describe("createSpeechDocument", () => {
     await fake.answerAll();
     const asked = fake.asked.map((t) => [text.indexOf(t), t.length + 1]);
     expect(asked).toContainEqual([100, 150]); // a gap piece cut short by the made piece after it
-    expect(asked).toContainEqual([550, 400]); // the next gap still gets full-size pieces
+    expect(asked).toContainEqual([550, 250]); // the next gap still gets full-size pieces
     expect(document.status()).toBe("done");
+  });
+
+  it("remakes the text from a made piece on: drops it and the pieces after it, keeps the ones before", async () => {
+    const fake = fakeEngine();
+    const text = sentences(10, 50); // 500 characters
+    const document = createSpeechDocument(fake.engine, text, { voice: "af_heart" });
+    await fake.answerAll();
+    expect(document.pieces().map((p) => [p.start, p.end])).toEqual([
+      [0, 100],
+      [100, 300],
+      [300, 499],
+    ]);
+    const changes = count(document);
+    expect(document.remake(150)).toBe(true);
+    expect(changes()).toBe(1);
+    expect(document.status()).toBe("making");
+    expect(document.pieces().map((p) => [p.start, p.end])).toEqual([[0, 100]]);
+    await fake.started();
+    expect([text.indexOf(fake.pending[0].text), fake.pending[0].text.length + 1]).toEqual([100, 100]); // a short run
+    await fake.answerAll();
+    expect(document.pieces().map((p) => [p.start, p.end])).toEqual([
+      [0, 100],
+      [100, 200],
+      [200, 400],
+      [400, 499],
+    ]);
+    expect(document.status()).toBe("done");
+  });
+
+  it("doesn't remake where no piece is made, or once it has failed or been cancelled", async () => {
+    const fake = fakeEngine();
+    const document = createSpeechDocument(fake.engine, sentences(10, 50), { voice: "af_heart" });
+    await fake.answer(); // [0, 100); [100, 300) in flight
+    expect(document.remake(150)).toBe(false);
+    document.cancel();
+    expect(document.remake(50)).toBe(false);
+    expect(document.pieces()).toHaveLength(1);
+    const failing = createSpeechDocument(fake.engine, "One. Two.", { voice: "af_heart" });
+    await fake.answer(); // the cancelled document's piece in flight
+    await fake.answer(new Error("Engine down"));
+    expect(failing.status()).toBe("failed");
+    expect(failing.remake(0)).toBe(false);
   });
 
   it("lets a listener call need(), cancel() or unsubscribe while it's being notified", async () => {

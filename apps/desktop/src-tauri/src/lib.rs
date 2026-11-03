@@ -684,6 +684,10 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
             let _ = pick_item.set_accelerator(Some(&keys.pick_from_screen));
         });
     }
+    // Taken at the engine's next start: it only decides what the engine warms up first.
+    if previous.voice != saved.voice {
+        state.engine.set_voice(&saved.voice);
+    }
     if previous.device != saved.device {
         restart_engine_in_background(&app);
     }
@@ -936,6 +940,7 @@ pub fn run() {
             } else {
                 spend_launch_activation(&handle);
             }
+            engine.set_voice(&settings.voice);
             engine.start(&settings.device);
             Ok(())
         })

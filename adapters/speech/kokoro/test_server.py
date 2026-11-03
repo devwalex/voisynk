@@ -26,6 +26,16 @@ VOICES = ["af_heart", "bf_emma"]
 WAV = b"RIFF fake wav"  # 13 bytes
 
 
+def key_of(audio: str) -> str:
+    """The cache key behind an audio URL ("/api/audio/<key>.wav?made=…")."""
+    return audio.split("/")[-1].split("?")[0].removesuffix(".wav")
+
+
+def without_made(body: dict) -> dict:
+    """A /api/speech answer without its audio URL's ?made=, which changes each time the audio is made."""
+    return {**body, "audio": body["audio"].split("?")[0]}
+
+
 class FakeSynth:
     """Writes a placeholder WAV and one timed word per space-separated token; records each call.
 
@@ -105,7 +115,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(body["text"], "Hello there.")
         self.assertEqual(body["voice"], "bf_emma")
         self.assertEqual(body["sampleRate"], kokoro_engine.SAMPLE_RATE)
-        self.assertRegex(body["audio"], r"^/api/audio/[0-9a-f]{64}\.wav$")
+        self.assertRegex(body["audio"], r"^/api/audio/[0-9a-f]{64}\.wav\?made=\d+$")
         self.assertEqual(body["words"], [{"text": "Hello", "start": 0, "end": 0.5}, {"text": "there.", "start": 1, "end": 1.5}])
         self.assertEqual(self.synth.calls, [("Hello there.", "bf_emma")])
 
@@ -189,24 +199,24 @@ class ServerTest(unittest.TestCase):
     def test_rebuilds_a_corrupt_cache_entry(self) -> None:
         self.start()
         _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
-        key = first["audio"].split("/")[-1].removesuffix(".wav")
+        key = key_of(first["audio"])
         (self.cache_dir / f"{key}.json").write_text("{not json")
         status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
-        self.assertEqual((status, again), (200, first))
+        self.assertEqual((status, without_made(again)), (200, without_made(first)))
         self.assertEqual(len(self.synth.calls), 2)
 
     def test_rebuilds_a_cache_entry_without_words(self) -> None:
         self.start()
         _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
-        key = first["audio"].split("/")[-1].removesuffix(".wav")
+        key = key_of(first["audio"])
         (self.cache_dir / f"{key}.json").write_text('{"text": "Hi."}')
         status, again = self.speak({"text": "Hi.", "voice": "af_heart"})
-        self.assertEqual((status, again), (200, first))
+        self.assertEqual((status, without_made(again)), (200, without_made(first)))
         self.assertEqual(len(self.synth.calls), 2)
 
     def age(self, audio: str, seconds: float = 2 * speech_cache.PROTECT) -> Path:
         """Make the entry behind an audio URL look last used `seconds` ago (both its files); its .json."""
-        path = self.cache_dir / audio.split("/")[-1].replace(".wav", ".json")
+        path = self.cache_dir / f"{key_of(audio)}.json"
         moment = time.time() - seconds
         os.utime(path, (moment, moment))
         os.utime(path.with_suffix(".wav"), (moment, moment))
@@ -247,7 +257,7 @@ class ServerTest(unittest.TestCase):
         _, old = self.speak({"text": "Hi.", "voice": "af_heart"})
         self.age(old["audio"])
         _, new = self.speak({"text": "Hello.", "voice": "af_heart"})
-        sizes = {audio: sum(p.stat().st_size for p in self.cache_dir.glob(audio.split("/")[-1].replace(".wav", ".*")))
+        sizes = {audio: sum(p.stat().st_size for p in self.cache_dir.glob(f"{key_of(audio)}.*"))
                  for audio in (old["audio"], new["audio"])}
         status, _, data = self.request("POST", "/api/cache/clear", b"{}")
         self.assertEqual((status, json.loads(data)), (200, {"cleared": sizes[old["audio"]], "kept": sizes[new["audio"]]}))
@@ -331,6 +341,18 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(len(results), 2)
         self.assertEqual(results[0], results[1])
         self.assertEqual(len(self.synth.calls), 1)
+
+    def test_audio_made_again_gets_a_new_address_and_any_address_of_it_is_served(self) -> None:
+        self.start()
+        _, first = self.speak({"text": "Hi.", "voice": "af_heart"})
+        for path in self.cache_dir.glob(f"{key_of(first['audio'])}.*"):
+            path.unlink()  # as when the cache is cleared
+        time.sleep(0.002)
+        _, again = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual(key_of(again["audio"]), key_of(first["audio"]))
+        self.assertNotEqual(again["audio"], first["audio"])  # a web view mustn't take one for the other
+        for path in (again["audio"], first["audio"], again["audio"].split("?")[0]):
+            self.assertEqual(self.request("GET", path)[0], 200, path)
 
     def test_serves_cached_audio_and_404s_anything_else(self) -> None:
         self.start()
@@ -426,7 +448,7 @@ class ServerTest(unittest.TestCase):
         gate = threading.Event()
         self.start()
         entered = threading.Event()
-        warming = threading.Thread(target=self.server.warm_up, args=(lambda: (entered.set(), gate.wait(5)),))
+        warming = threading.Thread(target=self.server.warm_up, args=([lambda: (entered.set(), gate.wait(5))],))
         warming.start()
         self.assertTrue(entered.wait(5))
         speaking = threading.Thread(target=lambda: self.speak({"text": "Hi.", "voice": "af_heart"}))
@@ -444,25 +466,53 @@ class ServerTest(unittest.TestCase):
         def broken() -> None:
             raise RuntimeError("no GPU after all")
 
+        later = mock.Mock()
         with self.assertLogs("voisynk.server", level="WARNING") as logs:
-            self.server.warm_up(broken)
+            self.server.warm_up([broken, later])
         self.assertIn("warm-up failed: no GPU after all", logs.output[0])
+        later.assert_not_called()  # the first request loads what it needs
         self.assertEqual(self.speak({"text": "Hi.", "voice": "af_heart"})[0], 200)
+
+    def test_a_later_warm_up_step_that_fails_is_logged_as_such(self) -> None:
+        self.start()
+        with self.assertLogs("voisynk.server", level="WARNING") as logs:
+            self.server.warm_up([mock.Mock(), mock.Mock(side_effect=RuntimeError("no UK voice"))])
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("a later warm-up step failed: no UK voice", logs.output[0])
+        self.assertNotIn("warm-up failed", logs.output[0])  # the desktop app already counted the engine ready
+
+    @mock.patch.object(server, "STEP_GAP", 0.5)  # room for a slow machine: the waiting request needs a moment to wake
+    def test_a_request_goes_between_warm_up_steps(self) -> None:
+        gate = threading.Event()
+        self.start()
+        entered = threading.Event()
+        calls_when_second_step_ran: list[int] = []
+        steps = [lambda: (entered.set(), gate.wait(5)), lambda: calls_when_second_step_ran.append(len(self.synth.calls))]
+        warming = threading.Thread(target=self.server.warm_up, args=(steps,))
+        warming.start()
+        self.assertTrue(entered.wait(5))
+        speaking = threading.Thread(target=lambda: self.speak({"text": "Hi.", "voice": "af_heart"}))
+        speaking.start()
+        time.sleep(0.2)  # the request now waits for the first step
+        gate.set()
+        speaking.join(timeout=5)
+        warming.join(timeout=5)
+        self.assertEqual(calls_when_second_step_ran, [1])  # the request went before the second step
 
     def test_the_log_lines_the_desktop_app_parses_keep_their_wording(self) -> None:
         # engine.rs is_ready looks for "warm-up done" and "warm-up failed"
         with mock.patch.object(kokoro_engine, "synthesize"), self.assertLogs("voisynk.engine", level="INFO") as logs:
-            kokoro_engine.warm_up(["af_heart"])
+            kokoro_engine.warm_up_steps(["af_heart"], "af_heart")[0]()
         self.assertRegex(logs.output[-1], r"warm-up done in \d+\.\ds")
         self.start()
         with self.assertLogs("voisynk.server", level="WARNING") as logs:
-            self.server.warm_up(mock.Mock(side_effect=RuntimeError("x")))
+            self.server.warm_up([mock.Mock(side_effect=RuntimeError("x"))])
         self.assertRegex(logs.output[0], r"warm-up failed: x")
 
     def test_idle_exit_waits_for_the_warm_up(self) -> None:
         gate = threading.Event()
         self.start(idle=0.3)
-        warming = threading.Thread(target=self.server.warm_up, args=(lambda: gate.wait(5),))
+        warming = threading.Thread(target=self.server.warm_up, args=([lambda: gate.wait(5)],))
         warming.start()
         time.sleep(0.8)
         self.assertTrue(self.thread.is_alive())
@@ -474,10 +524,23 @@ class ServerTest(unittest.TestCase):
 
 
 class WarmUpTest(unittest.TestCase):
-    def test_speaks_once_with_the_first_voice_of_each_language(self) -> None:
-        with mock.patch.object(kokoro_engine, "synthesize") as synthesize:
-            kokoro_engine.warm_up(["af_heart", "am_adam", "bf_emma", "bm_george"])
-        self.assertEqual([call.args[1] for call in synthesize.call_args_list], ["af_heart", "bf_emma"])
+    def test_steps_through_one_voice_per_language_the_users_first(self) -> None:
+        steps = kokoro_engine.warm_up_steps(["af_heart", "am_adam", "bf_emma", "bm_george"], "bf_emma")
+        self.assertEqual(len(steps), 2)
+        with mock.patch.object(kokoro_engine, "synthesize") as synthesize, self.assertLogs("voisynk.engine") as logs:
+            for step in steps:
+                step()
+        self.assertEqual([call.args[1] for call in synthesize.call_args_list], ["bf_emma", "af_heart"])
+        self.assertRegex(logs.output[0], r"warm-up done in \d+\.\ds")  # ready for the user's voice
+        self.assertRegex(logs.output[1], r"warmed language 'a' in \d+\.\ds")
+
+    def test_the_voice_is_the_one_asked_for_or_else_the_first(self) -> None:
+        voices = ["af_heart", "bf_emma"]
+        self.assertEqual(server.chosen_voice("bf_emma", voices), "bf_emma")
+        self.assertEqual(server.chosen_voice(None, voices), "af_heart")
+        with self.assertLogs("voisynk.server", level="WARNING") as logs:
+            self.assertEqual(server.chosen_voice("xx_nobody", voices), "af_heart")
+        self.assertIn("unknown voice 'xx_nobody'", logs.output[0])
 
     def test_keeping_warm_speaks_one_short_word_and_says_so(self) -> None:
         with mock.patch.object(kokoro_engine, "synthesize") as synthesize, self.assertLogs("voisynk.engine") as logs:

@@ -83,6 +83,11 @@ export function createReader(audio: AudioPort): Reader {
   let held: SpeechPiece | null = null;
   /** The piece last handed to `audio.preload`. */
   let preloaded: SpeechPiece | null = null;
+  /**
+   * Starts of the pieces made again because their audio had gone: each is made again once, until it plays through
+   * (so a piece whose new audio fails too ends the reading instead of being made again and again).
+   */
+  const remade = new Set<number>();
   /** The piece and sentence index behind state.currentSentence, so ticks reuse the same object. */
   let shown: { piece: SpeechPiece; sentence: number } | null = null;
   /** Bumped by every move (moveTo), audio load, unload and dispose; an audio load whose id is no longer current is stale. */
@@ -134,6 +139,17 @@ export function createReader(audio: AudioPort): Reader {
     held = null;
     preloaded = null;
     shown = null;
+    remade.clear();
+  }
+
+  /**
+   * `gone`'s audio failed (e.g. the engine's cache was cleared): have the document make its text again, once per
+   * piece. Returns whether it will; the Reader then waits for it as for any unmade text.
+   */
+  function remake(gone: SpeechPiece): boolean {
+    if (!document || remade.has(gone.start) || !document.remake(gone.start)) return false;
+    remade.add(gone.start);
+    return true;
   }
 
   function failToEmpty(error: string): void {
@@ -169,7 +185,14 @@ export function createReader(audio: AudioPort): Reader {
     try {
       await audio.load(next.audio);
     } catch (err) {
-      if (id === loadId) failToEmpty(message(err));
+      if (id !== loadId) return;
+      const to = target;
+      landing = false;
+      if (to && remake(next)) {
+        moveTo(to); // head for it again: it's no longer made
+      } else {
+        failToEmpty(message(err));
+      }
       return;
     }
     if (id !== loadId || !target) return;
@@ -208,12 +231,13 @@ export function createReader(audio: AudioPort): Reader {
     }
     if (document.status() === "making") return;
     const error = document.error() ?? "The speech was cancelled.";
-    if (target.kind === "move") {
+    if (target.kind === "move" && held) {
       target = null;
       piece = held; // still in the port: it plays and skips as before
       held = null;
       set({ status: "paused", error });
     } else {
+      // Nothing to fall back on (e.g. the piece's audio had gone and the engine then failed making it again).
       failToEmpty(error);
     }
   }
@@ -258,6 +282,7 @@ export function createReader(audio: AudioPort): Reader {
         break;
       case "ended":
         if (!piece || target || !document) break;
+        remade.delete(piece.start); // it played through: its audio may be made again if it goes again
         if (piece.end >= document.textEnd) set({ status: "ended" });
         else moveTo({ offset: piece.end, play: true, stopped: false, sentence: false, kind: "move" });
         break;
@@ -268,11 +293,19 @@ export function createReader(audio: AudioPort): Reader {
         if (index >= 0) showWord(piece, index);
         break;
       }
-      case "error":
+      case "error": {
         // Nothing loaded, or moving on: the error belongs to audio that is gone or being replaced.
         if (state.status === "empty" || target) break;
+        // The piece's audio has gone: carry on from the same word once it's made again.
+        const offset = placeOfCurrentWord() ?? piece?.start;
+        if (piece && offset !== undefined && remake(piece)) {
+          const [play, stopped] = [state.status === "playing", state.status === "stopped"];
+          moveTo({ offset, play, stopped, sentence: false, kind: "move" });
+          break;
+        }
         set({ error: event.message, status: state.status === "playing" ? "paused" : state.status });
         break;
+      }
     }
   }
   const unsubscribe = audio.onEvent(onEvent);

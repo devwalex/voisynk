@@ -5,8 +5,13 @@ import type { Piece } from "./types";
 const WORD_CHAR = /[A-Za-z0-9_]/;
 /** A list marker at the start of a line (before a space): not spoken; the line start already ends a sentence. */
 const LINE_MARKER = /[•◦▪‣●○■□▸►–*-]/;
-/** A bullet in the middle of a line, between spaces (list items joined onto one line): spoken as a full stop. */
-const INLINE_BULLET = /[•◦‣●○▸►]/;
+/**
+ * A bullet, square or middle dot in the middle of a line, between spaces (list items joined onto one line, or
+ * "Home · About"): spoken as a full stop.
+ */
+const INLINE_BULLET = /[•◦‣●○▸►▪■□·]/;
+/** Where an image or icon sat in text copied from Chrome (U+FFFC): never spoken. */
+const OBJECT_MARK = "\uFFFC";
 /** Spaces, tabs and non-breaking spaces (copied web text often has them around separators). */
 const BLANK = /[ \t\u00a0]/;
 /** What may follow a bullet: a blank, a line break, or the end of the text. */
@@ -52,6 +57,11 @@ export function scanProse(
   let verbatimStart = from;
   let i = from;
   while (i < to) {
+    if (text[i] === OBJECT_MARK) {
+      builder.addVerbatim(verbatimStart, i);
+      verbatimStart = ++i;
+      continue;
+    }
     // Bullets: Kokoro loses word timings after a spoken "•", and they aren't words anyway.
     if (
       bullets &&
