@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOLD_MS, onState, onTick, openFull, settle, shrink, start } from "./mode";
+import { CLOSE_AFTER_END_MS, closeAfterEnd, finish, HOLD_MS, onState, onTick, openFull, settle, shrink, start } from "./mode";
 
 const placed = { state: "placed", way: "static text", words: 12, unmatched: 0, selection: "removed" } as const;
 const on = { state: "onScreen" } as const;
@@ -87,5 +87,26 @@ describe("the panel's mode", () => {
     const settled = settle(after([[0, placed], [0, on]], HOLD_MS));
     expect(settled.mode).toBe("full");
     expect(onTick(onState(settled, on, 1000), 5000).mode).toBe("full");
+  });
+});
+
+describe("the panel when a reading ends", () => {
+  it("shrinks to the bar, from full or as the bar, and the word no longer moves it", () => {
+    for (const before of [start(false), openFull(start(true)), after([[0, placed], [0, on]], HOLD_MS)]) {
+      const ended = finish(before);
+      expect(ended.mode).toBe("bar");
+      expect(onTick(onState(ended, off, 0), HOLD_MS * 2).mode).toBe("bar"); // a late off screen doesn't open it
+    }
+  });
+
+  it("can still be opened in full by the user", () => {
+    expect(openFull(finish(start(false))).mode).toBe("full");
+  });
+
+  it("closes after 5 s unless the panel was touched", () => {
+    expect(CLOSE_AFTER_END_MS).toBe(5000);
+    expect(closeAfterEnd(true, false)).toBe(5000);
+    expect(closeAfterEnd(true, true)).toBeNull();
+    expect(closeAfterEnd(false, false)).toBeNull();
   });
 });

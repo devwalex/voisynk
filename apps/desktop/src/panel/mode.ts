@@ -5,6 +5,9 @@ import type { HighlightState } from "../tauri";
 /** How long the word must stay on (or off) screen before the panel changes, so a quick scroll doesn't flicker it. */
 export const HOLD_MS = 500;
 
+/** How long the panel stays as the bar after a reading ends, before it closes on its own (unless it's touched). */
+export const CLOSE_AFTER_END_MS = 5000;
+
 export type PanelMode = "full" | "bar";
 
 export interface Highlight {
@@ -73,6 +76,16 @@ export function openFull(highlight: Highlight): Highlight {
  */
 export function shrink(highlight: Highlight): Highlight {
   return { ...highlight, mode: "bar", pending: null, pinned: false };
+}
+
+/** The reading ended: the bar, which the word no longer moves (the user can still open it), until it closes. */
+export function finish(highlight: Highlight): Highlight {
+  return { ...highlight, mode: "bar", pending: null, pinned: false, settled: true };
+}
+
+/** After a reading ends (`ended`), in how many milliseconds the panel closes; null when it doesn't (`touched`). */
+export function closeAfterEnd(ended: boolean, touched: boolean): number | null {
+  return ended && !touched ? CLOSE_AFTER_END_MS : null;
 }
 
 /**
