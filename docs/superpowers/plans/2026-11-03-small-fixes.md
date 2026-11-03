@@ -773,3 +773,5 @@ Then finishing (superpowers:finishing-a-development-branch): push the branch and
 
 | Task | Commit | Change |
 | --- | --- | --- |
+| 1–4 | — | The auto-mode permission check refused the review subagent; the controller reviewed the four commits itself (each applied with tests first, red then green, and checked byte-identical to the prototype). |
+| 3 | 8271f02 | Review: a reading that ended within 5 s of the picker opening "closed" its panel while it was away, and a cancelled pick then brought it back; the picker opening now counts as touching it. |
