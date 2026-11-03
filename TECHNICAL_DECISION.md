@@ -1006,3 +1006,24 @@ When Voisynk reads a selection, the spoken word is now highlighted on the origin
 - Whether a fresh Chrome needs its switch.
 - ⌥-click finds the word by halving through the lines, so text in columns side by side may not be found.
 - Reading quality (D) is next after 4e.
+
+# 26. Highlighting screen picks in place (2026-11-01)
+
+When Voisynk reads a box picked from the screen (⌥⇧Space), the spoken word is now highlighted on the screen inside the box, and the panel shows as the bar, as for a selection (§25). Spec: `docs/superpowers/specs/2026-11-01-screen-pick-highlight-design.md`.
+
+- **The words' places come from the text recognition that read the box.** `capture-text` gives each word's start and end in the text (UTF-16, as the panel's spans) and its rectangles on the screen: Vision's `boundingBox(for:)` on the word's range of the line it came from, flipped to a top-left origin and scaled onto the box. A word rejoined across a hyphen has two rectangles; one Vision gives no rectangle for is left out and just isn't highlighted. Nothing is matched: the panel reads exactly the text the words came from.
+- **A screen session in the same helper** (`voisynk-mac highlight`), chosen by its first line (the box, its words and the style, where a selection's has the text). It shares §25's drawing, line bands, ⌥-click and messages; it says placed "with text recognition" (the reading log leaves out the selection part, as there's none), draws the word and the sentence's bands cut to the box, and an ⌥-click on a word in the box reads from there (elsewhere in the box it goes on to the app; outside it isn't looked at).
+- **What's under the box changing ends the highlight**, and the full panel opens. A picture has no way to follow a scroll, so the session watches the box instead: every 0.5 s it captures it with ScreenCaptureKit, without Voisynk's windows (the helper's and the desktop app's, by process) or the pointer, 160 px wide in greyscale, and compares it with the first. More than 1% of the pixels moving by more than 24 (of 255) is a change ("what's under the box changed"): a blinking cursor stays under it; a scroll, a window moving or coming over the box, or a video doesn't. Captures failing for 2 s (the screen locked, the display gone) end it too ("the screen can't be seen"), and so does one that hangs.
+- **Telling the user to keep the page still:** the picker's hint says so, and while the box is read a frame in the highlight colour shows just outside it.
+- **The panel is put away while the picker is open**, its reading paused as when it's closed: a full panel covered the screen being picked from, and would have been in the capture. It shows again with what was picked, or as it was if the pick is cancelled.
+- **Found while checking:**
+  - About half the sessions said lost as soon as the first word was drawn. A capture leaves out the windows it's given, and its window list was taken before the highlight's windows existed, so the highlight itself looked like a change. A capture started before the current highlight windows were made is now thrown away and taken again at once.
+  - A capture that never came back would have kept the highlight up for good: one still out at the next check now counts as failed. After that, lost was said every 0.5 s; it's now said once.
+
+**Closed from §25:** screen-picker reads in place (4e step 2b).
+
+**Still open:**
+- Following a scroll in a screen pick, by recognising the box again and finding the words in their new places.
+- OCR for selections in apps that give no positions, or only 0×0 ones like Brave's already-open pages (4e step 2c).
+- A Voisynk window opened over the box while it's read isn't seen as a change, as Voisynk's windows are left out of the captures.
+- Reading quality (D) is next after 4e.

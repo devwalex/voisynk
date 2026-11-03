@@ -1505,4 +1505,4 @@ Then finishing (superpowers:finishing-a-development-branch): push the branch and
 | 6 | 2c2590f | Review: after a hung capture's `lost`, `follow()` kept saying `lost` every 0.5 s; it now stops at `lost`. A thrown-away picture is retaken on the next tick, so the reference comes sooner after the first word. |
 | 7 | 597b75e | Review: `new_highlight`'s comment says it numbers screen picks' sessions too. |
 | 9 | ffaa4b3 | Mac check: the user didn't want the full panel over the screen while picking. The picker opening now puts the panel away (pausing its reading, as closing does); it shows again with the pick, or as it was if the pick is cancelled. |
-| 9 | (this commit) | Mac check: scrolling stops a screen pick's highlight, so the user asked to be told to keep the page still: a second line in the picker's hint, and a frame around the box while it's read (`Layer.show(box:)`). |
+| 9 | 6c31211 | Mac check: scrolling stops a screen pick's highlight, so the user asked to be told to keep the page still: a second line in the picker's hint, and a frame around the box while it's read (`Layer.show(box:)`). |
