@@ -20,6 +20,7 @@ Errors are JSON: {"error": "..."}.
 
 import argparse
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -32,8 +33,10 @@ import time
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import kokoro_engine
+from cache_secret import load_secret
 from speech_cache import SpeechCache
 
 HERE = Path(__file__).resolve().parent
@@ -123,18 +126,22 @@ class RequestError(Exception):
 class SpeechService:
     """Validation, the disk cache and synthesis, with no HTTP in it (so tests can fake synthesis)."""
 
-    def __init__(self, cache: SpeechCache, voices: list[str], synthesize: Synthesize, engine_version: str):
+    def __init__(
+        self, cache: SpeechCache, voices: list[str], synthesize: Synthesize, engine_version: str, secret: bytes
+    ):
         self.cache = cache
         self.cache_dir = cache.folder
         self.voices = voices
         self.synthesize = synthesize
         self.engine_version = engine_version
+        self.secret = secret
         # One synthesis at a time: there is one model, and parallel runs would double memory. Trimming and clearing
         # the cache take it too, so they never run alongside each other.
         self.lock = threading.Lock()
 
     def key(self, text: str, voice: str) -> str:
-        return hashlib.sha256(f"{self.engine_version}\0{voice}\0{text}".encode()).hexdigest()
+        # Keyed with the cache's secret, so a web page can't work out a piece's name to ask /api/audio for it.
+        return hmac.new(self.secret, f"{self.engine_version}\0{voice}\0{text}".encode(), hashlib.sha256).hexdigest()
 
     def speak(self, body: object) -> dict:
         """Answer a /api/speech body: from the cache, or by synthesizing. Raises RequestError."""
@@ -558,6 +565,22 @@ def chosen_voice(asked: str | None, voices: list[str]) -> str:
     return voices[0]
 
 
+def open_cache(folder: Path, **options: Any) -> tuple[SpeechCache, bytes]:
+    """The engine's cache (SpeechCache's `options`, for tests), trimmed, and the secret for its names. When the secret
+    is new, the pieces already there can't be found any more, so they're all cleared, those in use too: their names can
+    still be worked out, and a reading makes a missing piece again."""
+    cache = SpeechCache(folder, **options)
+    secret, made = load_secret(folder)
+    if made:
+        log.info("cache: new secret for the cache's names: earlier pieces can't be found any more, so they're cleared")
+        try:
+            cache.clear(everything=True)
+        except Exception as err:  # the cache never fails speech
+            log.warning("cache: couldn't clear it: %s", err, exc_info=not isinstance(err, OSError))
+    cache.trim()
+    return cache, secret
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Voisynk's local Kokoro speech engine.")
     parser.add_argument("--port", type=int, default=8787)
@@ -603,9 +626,8 @@ def main() -> None:
             kokoro_engine.use_local_files(args.models_dir, voices)
         except ValueError as err:
             parser.error(str(err))
-    cache = SpeechCache(cache_dir)
-    cache.trim()
-    service = SpeechService(cache, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION)
+    cache, secret = open_cache(cache_dir)
+    service = SpeechService(cache, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION, secret)
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle, allowed_origins=frozenset(args.allow_origin))
     port = server.server_address[1]  # the real port, also when --port 0 asks for any free one

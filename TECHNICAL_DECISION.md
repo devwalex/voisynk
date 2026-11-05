@@ -1068,3 +1068,19 @@ Four things the user noticed after 4d. Spec: `docs/superpowers/specs/2026-11-03-
 **Still open:**
 - A key symbol glued after a letter ("Cmd⌘") isn't read: the detectors start only at a word start.
 - Other short words that are acronyms in some texts ("us", "it").
+
+# 29. Audio names a web page can't work out (2026-11-05)
+
+Closes the last engine item §24 left open. Spec: `docs/superpowers/specs/2026-11-05-audio-privacy-design.md`.
+
+- **Why:** `/api/audio` answers a request with no `Origin`, as an `<audio>` element sends, and a piece's name was a hash of public things (the engine version, the voice, the text). A web page that knew the engine's port could work out the names of a text's pieces and see whether their audio loaded: whether that text had been read aloud.
+- **A secret in every name:** a name is now HMAC-SHA256, keyed with a 32-byte secret, over the same things; still 64 hex characters, so the addresses, Clear and the trim are unchanged. The secret is the file `secret` (mode 600) in the cache folder, beside the audio it names (`cache_secret.py`): if macOS empties Caches, both go.
+- **Made once:** it's written to a temporary file and then linked into place, which fails if the file exists, so the development app and an installed Voisynk starting together use one secret. A damaged file is replaced; one that can't be read or written gives a secret for that run only, with a warning.
+- **The old audio:** the start that makes the secret clears the cache, every piece, those in use too. Kept as Clear keeps them, they'd have stayed findable by their old names until the cache was full (the trim deletes only over the size limit); an open reading makes a missing piece again (§27). A clear that fails is logged, and the engine starts anyway.
+- **Found in review:** that gap (the spec first kept the pieces in use); a damaged secret now goes through the same one-winner link as a missing one.
+- **Rejected:** a token per engine start in the addresses (an open reading's addresses would break at a restart); refusing audio requests by `Sec-Fetch-Site` or `Referer` (the app's own panel, `tauri://localhost`, is cross-site too).
+- **Checked on the user's Mac:** the first start made the secret and cleared the cache, once; readings play and highlight as before; after a restart the same text comes from the cache; `secret` is `-rw-------`.
+
+**Closed from §24:** a web page checking with `<audio src>` whether a text was read.
+
+**Still open:** the uv download cache (§24). Any program the user runs can still read the cache folder (out of scope: it could read the audio itself).

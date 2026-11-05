@@ -1,6 +1,7 @@
 """Tests for server.py with a fake synthesizer: no model, no network. Run: uv run python -m unittest -v"""
 
 import argparse
+import hashlib
 import http.client
 import json
 import logging
@@ -23,6 +24,7 @@ import speech_cache
 logging.getLogger("voisynk").addHandler(logging.NullHandler())  # keep log lines out of the test output
 
 VOICES = ["af_heart", "bf_emma"]
+SECRET = bytes(range(32))  # the cache's secret, in place of cache_secret.py's
 WAV = b"RIFF fake wav"  # 13 bytes
 
 
@@ -72,7 +74,7 @@ class ServerTest(unittest.TestCase):
         self.cache_dir = cache_dir or Path(tempfile.mkdtemp(prefix="voisynk-test-cache-"))
         # Plenty of free space, so the tests don't depend on the disk they run on.
         cache = speech_cache.SpeechCache(self.cache_dir, limit=limit, free_bytes=lambda: 10**12)
-        service = server.SpeechService(cache, VOICES, self.synth, "test-engine/1")
+        service = server.SpeechService(cache, VOICES, self.synth, "test-engine/1", SECRET)
         self.server = server.EngineServer(("127.0.0.1", 0), service, idle, read_timeout, allowed_origins)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.thread.start()
@@ -195,6 +197,13 @@ class ServerTest(unittest.TestCase):
         self.start(cache_dir=self.cache_dir)  # a fresh server with the same cache
         self.assertEqual(self.speak({"text": "Hi there.", "voice": "af_heart"}), first)
         self.assertEqual(self.synth.calls, [])
+
+    def test_a_name_worked_out_from_the_text_alone_is_not_found(self) -> None:
+        self.start()
+        _, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        guess = hashlib.sha256("test-engine/1\0af_heart\0Hi.".encode()).hexdigest()  # the name before the secret
+        self.assertEqual(self.request("GET", f"/api/audio/{guess}.wav")[0], 404)
+        self.assertEqual(self.request("GET", body["audio"])[0], 200)
 
     def test_rebuilds_a_corrupt_cache_entry(self) -> None:
         self.start()
@@ -521,6 +530,74 @@ class ServerTest(unittest.TestCase):
         self.thread.join(timeout=3)
         self.assertFalse(self.thread.is_alive())
 
+
+
+class CacheNamesTest(unittest.TestCase):
+    def service(self, secret: bytes) -> server.SpeechService:
+        folder = Path(tempfile.mkdtemp(prefix="voisynk-test-cache-"))
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        return server.SpeechService(speech_cache.SpeechCache(folder), VOICES, FakeSynth(), "test-engine/1", secret)
+
+    def test_each_secret_gives_its_own_names(self) -> None:
+        one, other = self.service(b"a" * 32), self.service(b"b" * 32)
+        self.assertNotEqual(one.key("Hi.", "af_heart"), other.key("Hi.", "af_heart"))
+        self.assertEqual(one.key("Hi.", "af_heart"), self.service(b"a" * 32).key("Hi.", "af_heart"))
+        self.assertRegex(one.key("Hi.", "af_heart"), r"^[0-9a-f]{64}$")
+
+
+class OpenCacheTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.folder = Path(tempfile.mkdtemp(prefix="voisynk-test-cache-"))
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+
+    def put(self, key: str, age: float) -> None:
+        """A cached piece last used `age` seconds ago."""
+        moment = time.time() - age
+        for kind in ("json", "wav"):
+            path = self.folder / f"{key}.{kind}"
+            path.write_bytes(b"x")
+            os.utime(path, (moment, moment))
+
+    def open(self) -> tuple[speech_cache.SpeechCache, bytes]:
+        return server.open_cache(self.folder, free_bytes=lambda: 10**12)  # plenty of free space
+
+    def names(self) -> list[str]:
+        return sorted(path.name for path in self.folder.iterdir())
+
+    def test_a_new_secret_clears_every_piece_cached_before_it_those_in_use_too(self) -> None:
+        self.put("1" * 64, 2 * speech_cache.PROTECT)
+        self.put("2" * 64, 60)  # in use, but its name can still be worked out (a reading makes it again)
+        with self.assertLogs("voisynk", "INFO") as logs:
+            cache, secret = self.open()
+        self.assertEqual(self.names(), ["secret"])
+        self.assertEqual((cache.folder, len(secret)), (self.folder, 32))
+        self.assertIn(
+            "cache: new secret for the cache's names: earlier pieces can't be found any more, so they're cleared",
+            "\n".join(logs.output),
+        )
+
+    def test_keeps_the_secret_and_the_pieces_from_one_start_to_the_next(self) -> None:
+        _, first = self.open()
+        self.put("1" * 64, 2 * speech_cache.PROTECT)
+        _, again = self.open()
+        self.assertEqual(again, first)
+        self.assertEqual(self.names(), ["1" * 64 + ".json", "1" * 64 + ".wav", "secret"])
+
+    def test_a_secret_for_this_run_only_clears_nothing(self) -> None:
+        self.put("1" * 64, 2 * speech_cache.PROTECT)
+        with mock.patch.object(server, "load_secret", return_value=(b"a" * 32, False)):
+            _, secret = self.open()
+        self.assertEqual(secret, b"a" * 32)
+        self.assertEqual(self.names(), ["1" * 64 + ".json", "1" * 64 + ".wav"])
+
+    def test_a_cache_that_cant_be_cleared_still_opens(self) -> None:
+        for failure in (PermissionError(13, "Permission denied"), RuntimeError("a bug")):
+            (self.folder / "secret").unlink(missing_ok=True)
+            with mock.patch.object(speech_cache.SpeechCache, "clear", side_effect=failure):
+                with self.assertLogs("voisynk.server", "WARNING") as logs:
+                    _, secret = self.open()
+            self.assertEqual(len(secret), 32)
+            self.assertIn(f"cache: couldn't clear it: {failure}", logs.output[0])
 
 
 class WarmUpTest(unittest.TestCase):
