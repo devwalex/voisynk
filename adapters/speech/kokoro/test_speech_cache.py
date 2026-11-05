@@ -155,6 +155,12 @@ class SpeechCacheTest(unittest.TestCase):
         self.assertEqual(self.cache.clear(), {"cleared": 500, "kept": 50})
         self.assertEqual(self.keys(), {3})
 
+    def test_clear_can_delete_the_entries_in_use_too(self) -> None:
+        self.put(1, size=300, used=START - 700)
+        self.put(2, size=50, used=START - 10)
+        self.assertEqual(self.cache.clear(everything=True), {"cleared": 350, "kept": 0})
+        self.assertEqual(list(self.folder.iterdir()), [])
+
     def test_stats_counts_complete_entries_and_says_if_the_disk_is_low(self) -> None:
         self.put(1, size=300)
         self.put(2, size=200)

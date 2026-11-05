@@ -1,5 +1,6 @@
 """Tests for cache_secret.py, with a temporary folder. Run: uv run python -m unittest -v"""
 
+import errno
 import logging
 import os
 import shutil
@@ -56,6 +57,20 @@ class LoadSecretTest(unittest.TestCase):
         self.assertEqual(self.file.read_text(), theirs)
         self.assertEqual(self.names(), ["secret"])
 
+    def test_another_engine_replacing_a_damaged_secret_first_wins(self) -> None:
+        self.file.write_text("not a secret")
+        theirs = "cd" * 32
+        link = os.link
+
+        def made_first(source: str, target: Path) -> None:
+            Path(target).write_text(theirs)
+            link(source, target)
+
+        with mock.patch.object(cache_secret.os, "link", side_effect=made_first), self.assertLogs("voisynk.cache", "WARNING"):
+            secret, made = load_secret(self.folder)
+        self.assertEqual((secret, made), (bytes.fromhex(theirs), False))
+        self.assertEqual(self.names(), ["secret"])
+
     def test_replaces_a_secret_that_isnt_one_and_says_so(self) -> None:
         for damaged in ("ab" * 31, "AB" * 32, "ab" * 32 + "\n", "not a secret"):
             self.file.write_text(damaged)
@@ -66,6 +81,15 @@ class LoadSecretTest(unittest.TestCase):
             self.assertIn("isn't one", logs.output[0])
             self.assertEqual(self.names(), ["secret"])
 
+    def test_a_failure_after_the_temporary_file_leaves_nothing_behind(self) -> None:
+        failure = OSError(errno.EPERM, "Operation not permitted")
+        with mock.patch.object(cache_secret.os, "link", side_effect=failure), self.assertLogs("voisynk.cache", "WARNING") as logs:
+            secret, made = load_secret(self.folder)
+        self.assertEqual((len(secret), made), (32, False))
+        self.assertIn("couldn't keep the secret for the cache's names", logs.output[0])
+        self.assertEqual(self.names(), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "file modes don't stop root")
     def test_a_folder_that_cant_be_written_gives_a_secret_for_this_run(self) -> None:
         self.folder.chmod(0o500)
         self.addCleanup(self.folder.chmod, 0o700)
@@ -77,6 +101,7 @@ class LoadSecretTest(unittest.TestCase):
         self.assertEqual(self.names(), [])
         self.assertNotEqual(load_secret(self.folder)[0], secret)  # a new one each run
 
+    @unittest.skipIf(os.geteuid() == 0, "file modes don't stop root")
     def test_a_secret_that_cant_be_read_gives_a_secret_for_this_run(self) -> None:
         self.file.write_text("ab" * 32)
         self.file.chmod(0)

@@ -31,9 +31,9 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import kokoro_engine
 from cache_secret import load_secret
@@ -567,15 +567,16 @@ def chosen_voice(asked: str | None, voices: list[str]) -> str:
 
 def open_cache(folder: Path, **options: Any) -> tuple[SpeechCache, bytes]:
     """The engine's cache (SpeechCache's `options`, for tests), trimmed, and the secret for its names. When the secret
-    is new, the pieces already there can't be found any more, so they're cleared (but those in use, as by Clear)."""
+    is new, the pieces already there can't be found any more, so they're all cleared, those in use too: their names can
+    still be worked out, and a reading makes a missing piece again."""
     cache = SpeechCache(folder, **options)
     secret, made = load_secret(folder)
     if made:
         log.info("cache: new secret for the cache's names: earlier pieces can't be found any more, so they're cleared")
         try:
-            cache.clear()
-        except OSError as err:  # the cache never fails speech: the trim deletes them in time
-            log.warning("cache: couldn't clear it: %s", err)
+            cache.clear(everything=True)
+        except Exception as err:  # the cache never fails speech
+            log.warning("cache: couldn't clear it: %s", err, exc_info=not isinstance(err, OSError))
     cache.trim()
     return cache, secret
 

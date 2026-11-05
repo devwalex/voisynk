@@ -27,11 +27,12 @@ def load_secret(folder: Path) -> tuple[bytes, bool]:
         try:
             data = path.read_bytes()
         except FileNotFoundError:
-            return _make(path, replace=False)
+            return _make(path)
         if SECRET.fullmatch(data):
             return bytes.fromhex(data.decode()), False
         log.warning("cache: the secret for the cache's names isn't one: making a new one")
-        return _make(path, replace=True)
+        path.unlink(missing_ok=True)
+        return _make(path)
     except OSError as err:
         log.warning(
             "cache: couldn't keep the secret for the cache's names (%s): pieces are cached until the engine stops", err
@@ -39,7 +40,7 @@ def load_secret(folder: Path) -> tuple[bytes, bool]:
         return secrets.token_bytes(SIZE), False
 
 
-def _make(path: Path, replace: bool) -> tuple[bytes, bool]:
+def _make(path: Path) -> tuple[bytes, bool]:
     """A new secret, written whole to `path`, readable only by the user, and True; or, when another engine starting at
     the same time made the file first, that engine's secret and False, so both use the same one."""
     secret = secrets.token_bytes(SIZE)
@@ -47,9 +48,6 @@ def _make(path: Path, replace: bool) -> tuple[bytes, bool]:
     try:
         with os.fdopen(fd, "wb") as file:
             file.write(secret.hex().encode())
-        if replace:
-            os.replace(name, path)
-            return secret, True
         try:
             os.link(name, path)  # unlike a rename, fails when the file exists
         except FileExistsError:

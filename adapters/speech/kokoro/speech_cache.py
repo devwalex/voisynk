@@ -95,12 +95,12 @@ class SpeechCache:
         if failures:
             log.warning("cache: couldn't delete %s: %s", pieces(len(failures)), failures[0])
 
-    def clear(self) -> dict[str, int]:
-        """Delete every entry not in use; {"cleared": bytes, "kept": bytes}."""
+    def clear(self, everything: bool = False) -> dict[str, int]:
+        """Delete every entry not in use, or with `everything`, every entry; {"cleared": bytes, "kept": bytes}."""
         entries, failures = self._sweep()
         cleared, kept = 0, 0
         for entry in entries:
-            if self._in_use(entry.used) or self._used_since_scan(entry.key):
+            if not everything and (self._in_use(entry.used) or self._used_since_scan(entry.key)):
                 kept += entry.size
                 continue
             failure = self._delete(entry.key)

@@ -564,13 +564,12 @@ class OpenCacheTest(unittest.TestCase):
     def names(self) -> list[str]:
         return sorted(path.name for path in self.folder.iterdir())
 
-    def test_a_new_secret_clears_the_pieces_cached_before_it_but_those_in_use(self) -> None:
-        old, recent = "1" * 64, "2" * 64
-        self.put(old, 2 * speech_cache.PROTECT)
-        self.put(recent, 60)
+    def test_a_new_secret_clears_every_piece_cached_before_it_those_in_use_too(self) -> None:
+        self.put("1" * 64, 2 * speech_cache.PROTECT)
+        self.put("2" * 64, 60)  # in use, but its name can still be worked out (a reading makes it again)
         with self.assertLogs("voisynk", "INFO") as logs:
             cache, secret = self.open()
-        self.assertEqual(self.names(), [f"{recent}.json", f"{recent}.wav", "secret"])
+        self.assertEqual(self.names(), ["secret"])
         self.assertEqual((cache.folder, len(secret)), (self.folder, 32))
         self.assertIn(
             "cache: new secret for the cache's names: earlier pieces can't be found any more, so they're cleared",
@@ -592,11 +591,13 @@ class OpenCacheTest(unittest.TestCase):
         self.assertEqual(self.names(), ["1" * 64 + ".json", "1" * 64 + ".wav"])
 
     def test_a_cache_that_cant_be_cleared_still_opens(self) -> None:
-        with mock.patch.object(speech_cache.SpeechCache, "clear", side_effect=PermissionError(13, "Permission denied")):
-            with self.assertLogs("voisynk.server", "WARNING") as logs:
-                _, secret = self.open()
-        self.assertEqual(len(secret), 32)
-        self.assertIn("cache: couldn't clear it: [Errno 13] Permission denied", logs.output[0])
+        for failure in (PermissionError(13, "Permission denied"), RuntimeError("a bug")):
+            (self.folder / "secret").unlink(missing_ok=True)
+            with mock.patch.object(speech_cache.SpeechCache, "clear", side_effect=failure):
+                with self.assertLogs("voisynk.server", "WARNING") as logs:
+                    _, secret = self.open()
+            self.assertEqual(len(secret), 32)
+            self.assertIn(f"cache: couldn't clear it: {failure}", logs.output[0])
 
 
 class WarmUpTest(unittest.TestCase):
