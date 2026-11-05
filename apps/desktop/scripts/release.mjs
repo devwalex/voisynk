@@ -8,7 +8,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { feed, notesFor, problems, REPOSITORY } from "./release-lib.mjs";
+import { feed, notesFor, problems, REPOSITORY, signatureProblems } from "./release-lib.mjs";
 
 const desktop = resolve(import.meta.dirname, "..");
 const root = resolve(desktop, "../..");
@@ -51,7 +51,9 @@ async function github(token, method, url, body, type = "application/json") {
 
 const local = process.argv.includes("--local") ? process.argv[process.argv.indexOf("--local") + 1] : null;
 if (process.argv.includes("--local") && !/^http:\/\/127\.0\.0\.1:\d+$/.test(local ?? "")) stop("--local takes an address like http://127.0.0.1:8765");
-const version = JSON.parse(readFileSync(join(desktop, "src-tauri/tauri.conf.json"), "utf8")).version;
+const conf = JSON.parse(readFileSync(join(desktop, "src-tauri/tauri.conf.json"), "utf8"));
+const version = conf.version;
+const updateKey = existsSync(join(homedir(), ".tauri/voisynk-updater.key")) || Boolean(process.env.TAURI_SIGNING_PRIVATE_KEY);
 const tag = `v${version}`;
 const identity = process.env.APPLE_SIGNING_IDENTITY || "Voisynk Local";
 const changelog = existsSync(join(root, "CHANGELOG.md")) ? readFileSync(join(root, "CHANGELOG.md"), "utf8") : "";
@@ -60,12 +62,26 @@ const token = local ? null : keychain("voisynk-github-token");
 
 // 1. Checks, before building anything.
 let draft = null;
+if (local && !updateKey) stop("No update key at ~/.tauri/voisynk-updater.key (README: Making a release).");
 if (!local) {
-  git("fetch", "--quiet", "origin", "main");
-  const tagged = git("tag", "--list", tag) !== "" || git("ls-remote", "--tags", "origin", `refs/tags/${tag}`) !== "";
+  git("fetch", "--quiet", "--tags", "origin", "main");
+  let released = false;
+  let githubError = null;
   if (token) {
-    const releases = await github(token, "GET", "/releases?per_page=100");
-    draft = releases.find((release) => release.tag_name === tag && release.draft) ?? null;
+    try {
+      // Only a published release counts as released; a draft is one left partway, which this run finishes.
+      const releases = await github(token, "GET", "/releases?per_page=100");
+      released = releases.some((release) => release.tag_name === tag && !release.draft);
+      draft = releases.find((release) => release.tag_name === tag && release.draft) ?? null;
+    } catch (err) {
+      githubError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  let tagCommit = null;
+  try {
+    tagCommit = git("rev-parse", "--verify", "--quiet", `refs/tags/${tag}^{commit}`) || null;
+  } catch {
+    // no such tag
   }
   const signing = execFileSync("security", ["find-identity", "-v", "-p", "codesigning"], { encoding: "utf8" });
   const found = {
@@ -74,14 +90,15 @@ if (!local) {
     head: git("rev-parse", "HEAD"),
     originMain: git("rev-parse", "origin/main"),
     version,
-    tagged,
-    draft: draft !== null,
+    released,
+    tagCommit,
     notes,
     identity,
     signingIdentity: signing.includes(`"${identity}"`),
-    updateKey: existsSync(join(homedir(), ".tauri/voisynk-updater.key")),
+    updateKey,
     updateKeyPassword: keychain("voisynk-updater-key") !== null,
     githubToken: token !== null,
+    githubError,
   };
   const stops = problems(found);
   if (stops.length) stop([`Can't release ${version}:`, ...stops.map((line) => `  - ${line}`)]);
@@ -110,7 +127,9 @@ const latest = feed({
 const feedFile = join(bundle, "latest.json");
 writeFileSync(feedFile, `${JSON.stringify(latest, null, 2)}\n`);
 
-// 4. Check the build before anything leaves this Mac.
+// 4. Check the build before anything leaves this Mac: every copy will check the signature the same way.
+const signed = signatureProblems(latest.platforms["darwin-aarch64"].signature, conf.plugins.updater.pubkey, version);
+if (signed.length) stop(signed);
 const verified = spawnSync("codesign", ["--verify", "--strict", "--deep", app], { stdio: "inherit" });
 if (verified.status !== 0) stop("The app's code signature doesn't verify (above).");
 const appVersion = execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", join(app, "Contents/Info.plist")], { encoding: "utf8" }).trim();
@@ -127,19 +146,27 @@ if (local) {
   process.exit(0);
 }
 
-// 5. Publish: the tag, a draft release with the three files, then the release itself.
-if (git("tag", "--list", tag) === "") git("tag", tag, "HEAD");
-if (git("ls-remote", "--tags", "origin", `refs/tags/${tag}`) === "") git("push", "--quiet", "origin", tag);
-const release = draft ?? (await github(token, "POST", "/releases", { tag_name: tag, name: `Voisynk ${version}`, body: notes, draft: true }));
-for (const [name, file, type] of [
-  ["Voisynk.dmg", dmg, "application/x-apple-diskimage"],
-  ["Voisynk.app.tar.gz", archive, "application/gzip"],
-  ["latest.json", feedFile, "application/json"],
-]) {
-  const old = release.assets?.find((asset) => asset.name === name);
-  if (old) await github(token, "DELETE", `/releases/assets/${old.id}`); // half-uploaded by an earlier run
-  console.log(`── Uploading ${name}`);
-  await github(token, "POST", `${UPLOADS}/releases/${release.id}/assets?name=${name}`, readFileSync(file), type);
+// 5. Publish: the tag, a draft release with the three files, then the release itself. Until the last step, every
+// copy still sees the previous release; a run that stops before it leaves the tag and the draft for the next run.
+try {
+  if (git("tag", "--list", tag) === "") git("tag", tag, "HEAD");
+  if (git("ls-remote", "--tags", "origin", `refs/tags/${tag}`) === "") git("push", "--quiet", "origin", tag);
+  const release = draft ?? (await github(token, "POST", "/releases", { tag_name: tag, name: `Voisynk ${version}`, body: notes, draft: true }));
+  for (const [name, file, type] of [
+    ["Voisynk.dmg", dmg, "application/x-apple-diskimage"],
+    ["Voisynk.app.tar.gz", archive, "application/gzip"],
+    ["latest.json", feedFile, "application/json"],
+  ]) {
+    const old = release.assets?.find((asset) => asset.name === name);
+    if (old) await github(token, "DELETE", `/releases/assets/${old.id}`); // half-uploaded by an earlier run
+    console.log(`── Uploading ${name}`);
+    await github(token, "POST", `${UPLOADS}/releases/${release.id}/assets?name=${name}`, readFileSync(file), type);
+  }
+  const published = await github(token, "PATCH", `/releases/${release.id}`, { draft: false, make_latest: "true" });
+  console.log(`\nVoisynk ${version} is out: ${published.html_url}`);
+} catch (err) {
+  stop([
+    `Publishing stopped: ${err instanceof Error ? err.message : err}`,
+    `Nothing is published yet. The tag ${tag} and the draft release, if they were made, are left: run npm run release again to finish.`,
+  ]);
 }
-const published = await github(token, "PATCH", `/releases/${release.id}`, { draft: false, make_latest: "true" });
-console.log(`\nVoisynk ${version} is out: ${published.html_url}`);

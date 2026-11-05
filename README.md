@@ -71,7 +71,7 @@ The first build asks for keychain access to the certificate: choose Always Allow
 
 `APPLE_SIGNING_IDENTITY="-"` signs ad-hoc instead: the app works, but macOS asks for its permissions again after every update.
 
-The build also signs an update archive (`macos/Voisynk.app.tar.gz`), so it needs the update key: see below.
+With the update key (below), the build also signs an update archive (`macos/Voisynk.app.tar.gz`); without it, the app is built without one.
 
 ### Making a release
 

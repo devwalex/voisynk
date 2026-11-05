@@ -7,6 +7,7 @@
 # macOS ties Accessibility and Screen Recording to the signature, and an ad-hoc one changes with every build.
 # The update archive is signed with the update key, ~/.tauri/voisynk-updater.key, its password in the keychain as
 # "voisynk-updater-key" (README: Making a release); TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) replace them when set.
+# Without a key, the app is built without an update archive.
 # VOISYNK_UPDATE_FEED: a test build, which checks that feed (plain http allowed) instead of GitHub's.
 # APPLE_API_ISSUER, APPLE_API_KEY and APPLE_API_KEY_PATH (an App Store Connect API key): Tauri notarizes the app,
 # and the disk image is notarized here; without them, nothing is notarized.
@@ -32,16 +33,6 @@ if [ "$APPLE_SIGNING_IDENTITY" != "-" ] && ! security find-identity -v -p codesi
   echo "No valid code-signing identity \"$APPLE_SIGNING_IDENTITY\" in the keychain: see the README (Building Voisynk.app)." >&2
   exit 1
 fi
-if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-  key="$HOME/.tauri/voisynk-updater.key"
-  if [ ! -f "$key" ]; then
-    echo "No update key at $key: see the README (Making a release)." >&2
-    exit 1
-  fi
-  TAURI_SIGNING_PRIVATE_KEY="$(cat "$key")"
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-$(security find-generic-password -s voisynk-updater-key -w 2>/dev/null || true)}"
-  export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-fi
 mkdir -p "$binaries"
 
 echo "── The macOS helper"
@@ -65,11 +56,22 @@ mv "$binaries/uv" "$binaries/uv-$TARGET"
 echo "── Voisynk.app"
 cd "$desktop"
 configs=(--config src-tauri/tauri.bundle.json)
+signing=() # the update key, for `tauri build` only
+key="$HOME/.tauri/voisynk-updater.key"
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  : # tauri reads it from the environment
+elif [ -f "$key" ]; then
+  password="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-$(security find-generic-password -s voisynk-updater-key -w 2>/dev/null || true)}"
+  signing=(TAURI_SIGNING_PRIVATE_KEY="$(cat "$key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$password")
+else
+  echo "No update key at $key: building without an update archive (README: Making a release)." >&2
+  configs+=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+fi
 if [ -n "${VOISYNK_UPDATE_FEED:-}" ]; then
   echo "A test build: it checks $VOISYNK_UPDATE_FEED for updates." >&2
   configs+=(--config "{\"plugins\":{\"updater\":{\"endpoints\":[\"$VOISYNK_UPDATE_FEED\"],\"dangerousInsecureTransportProtocol\":true}}}")
 fi
-npx tauri build --target "$TARGET" --bundles app "${configs[@]}"
+env ${signing[@]+"${signing[@]}"} npx tauri build --target "$TARGET" --bundles app "${configs[@]}"
 
 echo "── The disk image"
 # hdiutil rather than Tauri's dmg bundler, which lays its window out by scripting Finder (and times out without
