@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-05-audio-privacy-design.md`.
 
-**Prototyped:** every task was built and tested in a scratch clone first; the patches below are that code, and applying them in order to a fresh copy of the branch reproduces it exactly (checked). Counts: engine 105 → 113 → 118; Rust 95 (its bundle test now also covers `cache_secret.py`); Core 357, desktop 69, Swift 128 and browser 19 unchanged. A real engine start on a folder holding an old piece logged the new secret and cleared it; a second start kept the secret and logged nothing about it; `secret` was `-rw-------`.
+**Prototyped:** every task was built and tested in a scratch clone first; the patches below are that code, and applying them in order to a fresh copy of the branch reproduces it exactly (checked). Counts: engine 105 → 112 → 118; Rust 95 (its bundle test now also covers `cache_secret.py`); Core 357, desktop 69, Swift 128 and browser 19 unchanged. A real engine start on a folder holding an old piece logged the new secret and cleared it; a second start kept the secret and logged nothing about it; `secret` was `-rw-------`.
 
 **How the patches apply:** each is a complete `git diff`, applied with `git apply` from the worktree's root (`/Users/usmansalami/projects/voisynk/.worktrees/audio-privacy`) on top of the previous task's commit: its tests first (Step 1), its code second (Step 3). Save a patch to a file in the scratchpad and apply that file; don't retype it.
 
@@ -260,7 +260,7 @@ Run: `cd adapters/speech/kokoro && uv run python -m unittest test_cache_secret t
 Expected: `Ran 30 tests`, `OK`.
 
 Run: `cd adapters/speech/kokoro && uv run python -m unittest 2>&1 | tail -3`
-Expected: `Ran 113 tests`, `OK`.
+Expected: `Ran 112 tests`, `OK`.
 
 Run: `cd apps/desktop/src-tauri && cargo test --offline bundles_every_file 2>&1 | grep "test result"`
 Expected: `test result: ok. 1 passed`. (Without the bundle line it fails with "the bundle and adapters/speech/kokoro differ".)
@@ -591,4 +591,4 @@ git commit -m "docs: decision log §29, audio names a web page can't work out"
 
 ## What changed while executing
 
-(Filled in during execution.)
+- The plan first said 113 engine tests after Task 1; it's 112 (105 + 7 in `test_cache_secret.py`).
