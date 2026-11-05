@@ -4549,7 +4549,6 @@ version = "0.1.0"
 dependencies = [
  "dispatch2",
  "objc2-app-kit",
- "semver",
  "serde",
  "serde_json",
  "sha2",
