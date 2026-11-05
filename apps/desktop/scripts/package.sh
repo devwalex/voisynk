@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Builds Voisynk.app and its .dmg for Apple Silicon: the macOS helper, a pinned uv, then `tauri build` with the
-# bundle settings (tauri.bundle.json: the helper and uv inside the app, the engine's code as resources), then the
-# disk image.
+# Builds Voisynk.app, its update archive and its .dmg for Apple Silicon: the macOS helper, a pinned uv, then `tauri
+# build` with the bundle settings (tauri.bundle.json: the helper and uv inside the app, the engine's code as
+# resources, the update archive), then the disk image. `npm run release` runs it to publish a version.
 #
 # Needs APPLE_SIGNING_IDENTITY: "Voisynk Local" (the certificate the README makes), or "-" for an ad-hoc build.
 # macOS ties Accessibility and Screen Recording to the signature, and an ad-hoc one changes with every build.
+# The update archive is signed with the update key, ~/.tauri/voisynk-updater.key, its password in the keychain as
+# "voisynk-updater-key" (README: Making a release); TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) replace them when set.
+# VOISYNK_UPDATE_FEED: a test build, which checks that feed (plain http allowed) instead of GitHub's.
+# APPLE_API_ISSUER, APPLE_API_KEY and APPLE_API_KEY_PATH (an App Store Connect API key): Tauri notarizes the app,
+# and the disk image is notarized here; without them, nothing is notarized.
 set -euo pipefail
 
 UV_VERSION=0.11.23
@@ -26,6 +31,16 @@ fi
 if [ "$APPLE_SIGNING_IDENTITY" != "-" ] && ! security find-identity -v -p codesigning | grep -qF "\"$APPLE_SIGNING_IDENTITY\""; then
   echo "No valid code-signing identity \"$APPLE_SIGNING_IDENTITY\" in the keychain: see the README (Building Voisynk.app)." >&2
   exit 1
+fi
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  key="$HOME/.tauri/voisynk-updater.key"
+  if [ ! -f "$key" ]; then
+    echo "No update key at $key: see the README (Making a release)." >&2
+    exit 1
+  fi
+  TAURI_SIGNING_PRIVATE_KEY="$(cat "$key")"
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-$(security find-generic-password -s voisynk-updater-key -w 2>/dev/null || true)}"
+  export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 fi
 mkdir -p "$binaries"
 
@@ -49,7 +64,12 @@ mv "$binaries/uv" "$binaries/uv-$TARGET"
 
 echo "── Voisynk.app"
 cd "$desktop"
-npx tauri build --target "$TARGET" --bundles app --config src-tauri/tauri.bundle.json
+configs=(--config src-tauri/tauri.bundle.json)
+if [ -n "${VOISYNK_UPDATE_FEED:-}" ]; then
+  echo "A test build: it checks $VOISYNK_UPDATE_FEED for updates." >&2
+  configs+=(--config "{\"plugins\":{\"updater\":{\"endpoints\":[\"$VOISYNK_UPDATE_FEED\"],\"dangerousInsecureTransportProtocol\":true}}}")
+fi
+npx tauri build --target "$TARGET" --bundles app "${configs[@]}"
 
 echo "── The disk image"
 # hdiutil rather than Tauri's dmg bundler, which lays its window out by scripting Finder (and times out without
@@ -63,4 +83,11 @@ ln -s /Applications "$stage/Applications"
 mkdir -p "$bundle/dmg"
 dmg="$bundle/dmg/Voisynk_${version}_aarch64.dmg"
 hdiutil create -volname Voisynk -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+if [ -n "${APPLE_API_ISSUER:-}" ] && [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_KEY_PATH:-}" ]; then
+  echo "── Notarizing the disk image"
+  xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
+  xcrun stapler staple "$dmg"
+else
+  echo "Not notarized: no Apple credentials (APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_KEY_PATH)." >&2
+fi
 echo "$dmg"
