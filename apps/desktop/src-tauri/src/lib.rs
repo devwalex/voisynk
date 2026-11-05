@@ -127,24 +127,31 @@ fn window(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
 }
 
 /// Keep a floating window on every desktop (Space) and above every other window, full-screen apps included. Set again
-/// each time the window shows: after a display was unplugged, the panel stayed on one desktop out of view until
-/// Voisynk restarted, so the reading went on with nothing to show it (and the word in the app stopped moving, as the
-/// hidden panel's ticks stopped).
+/// each time the window shows: when another app leaves full screen, macOS keeps Voisynk's hidden floating windows on
+/// the desktop it goes back to only, while they still say they're on every desktop. The panel then showed on that
+/// desktop alone, out of view, so the reading went on with nothing to show it (and the word in the app stopped moving,
+/// as the hidden panel's ticks stopped).
 #[cfg(target_os = "macos")]
 fn float_everywhere(window: &WebviewWindow) {
     use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
-    let target = window.clone();
-    let _ = window.run_on_main_thread(move || {
-        let Ok(pointer) = target.ns_window() else { return };
+    let floating = NSWindowCollectionBehavior::FullScreenAuxiliary
+        | NSWindowCollectionBehavior::Stationary
+        | NSWindowCollectionBehavior::IgnoresCycle;
+    let set = |window: &WebviewWindow, behavior: NSWindowCollectionBehavior| {
+        let Ok(pointer) = window.ns_window() else { return };
         // SAFETY: Tauri's NSWindow, used on the main thread.
         let ns_window = unsafe { &*(pointer as *const NSWindow) };
-        let floating = NSWindowCollectionBehavior::FullScreenAuxiliary
-            | NSWindowCollectionBehavior::Stationary
-            | NSWindowCollectionBehavior::IgnoresCycle;
-        // Off, then on: AppKit may skip a behaviour that looks unchanged, and macOS's own has drifted from it.
-        ns_window.setCollectionBehavior(floating);
-        ns_window.setCollectionBehavior(floating | NSWindowCollectionBehavior::CanJoinAllSpaces);
+        ns_window.setCollectionBehavior(behavior);
         ns_window.setLevel(25); // NSStatusWindowLevel: above full-screen apps
+    };
+    // Off, then on in a later turn of the main thread: both in one turn don't reach macOS, which leaves the window
+    // where it is (reproduced in a test app). The main dispatch queue, as run_on_main_thread runs at once when it's
+    // called on the main thread.
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        set(&target, floating);
+        dispatch2::DispatchQueue::main()
+            .exec_async(move || set(&target, floating | NSWindowCollectionBehavior::CanJoinAllSpaces));
     });
 }
 
