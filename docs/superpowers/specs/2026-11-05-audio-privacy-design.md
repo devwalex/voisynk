@@ -27,6 +27,7 @@ adapters/speech/kokoro/server.py             SpeechService takes the secret; key
 adapters/speech/kokoro/test_cache_secret.py  new
 adapters/speech/kokoro/test_server.py        names depend on the secret; open_cache clears old pieces once
 adapters/speech/kokoro/test_speech_cache.py  Clear and trim leave the secret alone
+apps/desktop/src-tauri/tauri.bundle.json     cache_secret.py bundled with the engine
 ```
 
 ## The secret
