@@ -540,7 +540,7 @@ npm install --offline
 (cd interfaces/browser && npx vitest run 2>&1 | grep -E "Tests ")
 ```
 
-Expected: Core 357, desktop 69, Rust 95, Swift 128, engine 118 (`OK`), browser 19, all passing.
+Expected: Core 357, desktop 69, Rust 95, Swift 128, engine 121 (`OK`), browser 19, all passing.
 
 - [ ] **Step 2: Set up the worktree for `tauri dev`**
 
@@ -570,7 +570,8 @@ Closes the last engine item §24 left open. Spec: `docs/superpowers/specs/2026-1
 - **Why:** `/api/audio` answers a request with no `Origin`, as an `<audio>` element sends, and a piece's name was a hash of public things (the engine version, the voice, the text). A web page that knew the engine's port could work out the names of a text's pieces and see whether their audio loaded: whether that text had been read aloud.
 - **A secret in every name:** a name is now HMAC-SHA256, keyed with a 32-byte secret, over the same things; still 64 hex characters, so the addresses, Clear and the trim are unchanged. The secret is the file `secret` (mode 600) in the cache folder, beside the audio it names (`cache_secret.py`): if macOS empties Caches, both go.
 - **Made once:** it's written to a temporary file and then linked into place, which fails if the file exists, so the development app and an installed Voisynk starting together use one secret. A damaged file is replaced; one that can't be read or written gives a secret for that run only, with a warning.
-- **The old audio:** the start that makes the secret clears the cache, as Clear does (pieces in use stay, and go by the trim).
+- **The old audio:** the start that makes the secret clears the cache, every piece, those in use too. Kept as Clear keeps them, they'd have stayed findable by their old names until the cache was full (the trim deletes only over the size limit); an open reading makes a missing piece again (§27). A clear that fails is logged, and the engine starts anyway.
+- **Found in review:** that gap (the spec first kept the pieces in use); a damaged secret now goes through the same one-winner link as a missing one.
 - **Rejected:** a token per engine start in the addresses (an open reading's addresses would break at a restart); refusing audio requests by `Sec-Fetch-Site` or `Referer` (the app's own panel, `tauri://localhost`, is cross-site too).
 
 **Closed from §24:** a web page checking with `<audio src>` whether a text was read.
@@ -592,3 +593,4 @@ git commit -m "docs: decision log §29, audio names a web page can't work out"
 ## What changed while executing
 
 - The plan first said 113 engine tests after Task 1; it's 112 (105 + 7 in `test_cache_secret.py`).
+- Review (after Task 2): the start-up clear kept the pieces in use, whose old names stayed guessable until the cache was full, as the trim deletes only over the limit. Fixed: `SpeechCache.clear(everything=True)`, used by `open_cache`; the spec is updated. Also: a non-OSError from that clear is logged instead of stopping the engine; a damaged secret is unlinked and made through the same link as a missing one; a test for a failure after the temporary file is made; the permission tests skip under root; `typing` imported in order. Engine 118 → 121. Task 3's expected engine count is 121.

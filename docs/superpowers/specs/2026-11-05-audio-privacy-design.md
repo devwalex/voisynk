@@ -17,7 +17,7 @@ Nothing else changes: the panel, the reader and the browser extension use the ad
 | How names are made unguessable | **A secret in the name** (approach 1): a random secret, kept in the cache folder, is mixed into every name. Rejected: a token per engine start in the addresses (an open reading's addresses would break at every restart); checking `Sec-Fetch-Site` or `Referer` (Voisynk's own panel, `tauri://localhost`, is cross-site too). |
 | How it's mixed in | **HMAC-SHA256** with the secret as the key, over what's hashed today (`<engine version>\0<voice>\0<text>`). Names stay 64 hex characters, so addresses and the cache's file rules don't change. |
 | Where the secret lives | **`secret` in the cache folder** (`~/Library/Caches/voisynk/speech/secret`): the secret goes with the audio it names. If macOS empties Caches, both go, and a new secret is made. |
-| Audio cached before the secret | **Cleared at the first start that makes the secret**, as Clear cache does (pieces in use are kept and later go by the trim), so the old names don't sit on the disk until the size limit is reached. |
+| Audio cached before the secret | **Cleared at the first start that makes the secret, all of it**, those in use too, so the old names don't sit on the disk until the size limit is reached. (Not kept as Clear keeps them: the trim deletes only over the size limit, so kept pieces would stay findable by their old names for weeks; an open reading makes a missing piece again, §27.) |
 
 ## Layout
 
@@ -36,7 +36,7 @@ apps/desktop/src-tauri/tauri.bundle.json     cache_secret.py bundled with the en
 - **Loading it** (`load_secret(folder)`, at the engine's start):
   - The file holds 64 hex characters: that's the secret.
   - There's no file: make one. Write it to a temporary file in the folder (`.secret-….tmp`, mode 600), then link it to `secret`, which fails if the file exists by then. Two engines starting at once (the development app and an installed Voisynk share the folder) so end up with one secret: the one that loses the race reads the winner's. The temporary file is then removed (one left by a crash is removed by the cache's cleanup of old `.tmp` files).
-  - The file holds anything else (cut short, edited): replace it with a new one, with a warning in the log.
+  - The file holds anything else (cut short, edited): delete it and make a new one as above, with a warning in the log, so two engines starting at once end up with one secret here too.
   - It can't be read or written (the folder is read-only, the disk is full): use a secret for this run only, with a warning: `cache: couldn't keep the secret for the cache's names (…): pieces are cached until the engine stops`. Pieces are still protected; they can't be found after a restart and go by the trim.
 - **Said once when made:** `cache: new secret for the cache's names: earlier pieces can't be found any more, so they're cleared`.
 
@@ -51,7 +51,7 @@ apps/desktop/src-tauri/tauri.bundle.json     cache_secret.py bundled with the en
 
 1. Make the cache (`SpeechCache(folder)`, which makes the folder).
 2. Load the secret.
-3. If this start made it: clear the cache (as Clear cache does, so pieces in use are kept).
+3. If this start made it: clear the cache, every piece, those in use too. A clear that fails is logged, and the engine starts anyway.
 4. Trim, as today.
 
 It returns the cache and the secret for the service.
@@ -74,7 +74,7 @@ Unchanged. They only touch `<64 hex>.json`, `<64 hex>.wav` and `.*.tmp`, so `sec
 
 - **The secret (`test_cache_secret.py`):** a first load makes a mode-600 file of 64 hex characters and says it made it; a second load returns the same secret and says it didn't; another engine making the file between the write and the link means its secret is used and the temporary file is gone; a file that isn't 64 hex characters is replaced with a warning; a folder that can't be written gives a secret for the run with a warning, and no file.
 - **Names (`test_server.py`):** two secrets give two names for the same text and voice; a name worked out the old way (plain SHA-256 of the same things) gets 404 from `/api/audio`, while the address the engine gave plays.
-- **Starting (`test_server.py`):** `open_cache` on a folder with pieces and no secret clears them (keeping those in use); with a secret already there it keeps them.
+- **Starting (`test_server.py`):** `open_cache` on a folder with pieces and no secret clears them all, those in use too; with a secret already there it keeps them; a clear that fails is logged and the cache still opens.
 - **Clear and trim (`test_speech_cache.py`):** both leave `secret` in place.
 - **On the Mac (the user):** after the update, the engine log says the secret was made and the cache cleared, once; reading works; the same text read again after restarting the app comes "from the cache"; `ls -l ~/Library/Caches/voisynk/speech/secret` shows `-rw-------`.
 
