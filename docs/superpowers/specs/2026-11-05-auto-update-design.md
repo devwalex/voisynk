@@ -15,7 +15,7 @@ A copy of Voisynk finds out when there's a newer version, shows what's new, and 
 | Where releases live | **GitHub Releases on the main repository**, which the user is making public (open source). The app checks `https://github.com/devwalex/voisynk/releases/latest/download/latest.json`. |
 | How an update reaches the user | **Ask, then install**: checked at launch and every 6 hours; a menu item and Settings say so; one click downloads, installs and restarts. Rejected: silent installs (a change arriving unannounced), manual checks only. |
 | How a release is published | **The script publishes**, with a GitHub token from the keychain. Rejected for now: the script preparing files for a manual upload. |
-| The updater | **Tauri's updater plugin** (`tauri-plugin-updater`): it checks the feed, verifies the archive against our update key, replaces the app. Rejected: Sparkle (Objective-C to wire into Tauri, its own feed and keys, windows we'd restyle); our own (rewriting the signature check). |
+| The updater | **Tauri's updater plugin** (`tauri-plugin-updater`): it checks the feed, verifies the archive against our update key, replaces the app. `requireSignedVersion` on from the first release: the signature carries the version, so a tampered feed can't pass off an older, validly signed release as new. Rejected: Sparkle (Objective-C to wire into Tauri, its own feed and keys, windows we'd restyle); our own (rewriting the signature check). |
 | Signing | **"Voisynk Local"** as today, so permissions survive updates. Developer ID later is a new identity: users will be asked for the permissions once, at that update. |
 | Version and notes | **Set through a PR** (`scripts/set-version.sh`, `CHANGELOG.md`); the release script never commits. |
 
@@ -25,17 +25,17 @@ A copy of Voisynk finds out when there's a newer version, shows what's new, and 
 apps/desktop/src-tauri/src/updates.rs          new: the check schedule, the update's state, installing, when a restart may happen
 apps/desktop/src-tauri/src/lib.rs              the plugin; the menu item; the commands; whether a reading is playing
 apps/desktop/src-tauri/src/settings.rs         checkForUpdates (default true)
-apps/desktop/src-tauri/Cargo.toml              tauri-plugin-updater
-apps/desktop/src-tauri/tauri.conf.json         the updater's public key and feed address
+apps/desktop/src-tauri/Cargo.toml              tauri-plugin-updater, semver
+apps/desktop/src-tauri/tauri.conf.json         the updater's public key, feed address and requireSignedVersion
 apps/desktop/src-tauri/tauri.bundle.json       createUpdaterArtifacts
 apps/desktop/src-tauri/capabilities/*.json     the settings window's update commands; the panel's and reader's playing report
 apps/desktop/src/settings/UpdatesSection.tsx   new: the Updates section
 apps/desktop/src/settings/updates.ts           new: its status lines (pure, tested)
 apps/desktop/src/panel/Panel.tsx, src/reader/ReaderWindow.tsx   say when a reading starts and stops playing
 apps/desktop/scripts/package.sh                the update archive and its signature; the .dmg notarized when Apple credentials are set
-apps/desktop/scripts/release.sh                new: checks, build, feed, verify, publish
-apps/desktop/scripts/release-feed.mjs          new: writes latest.json (tested)
-scripts/set-version.sh                         new: sets the version everywhere it lives
+apps/desktop/scripts/release.mjs               new: checks, build, feed, verify, publish (npm run release)
+apps/desktop/scripts/release-lib.mjs           new: what it decides: the notes, latest.json, what stops a release (tested)
+apps/desktop/scripts/set-version.mjs           new: sets the version everywhere it lives (npm run set-version, tested)
 CHANGELOG.md                                   new: the release notes, one section per version
 README.md                                      "Making a release": the update key, the token, Apple credentials later
 ```
@@ -46,7 +46,7 @@ README.md                                      "Making a release": the update ke
   - At launch, then every 6 hours, while "Check for updates automatically" is on (Settings; on by default). Turning it off stops the timed checks.
   - A check fetches the feed. A version newer than the app's (semantic versioning) is remembered as available. One that isn't newer changes nothing.
   - A failed timed check is logged (`updates: couldn't check: …`) and tried again at the next one, never shown as an error.
-- **The menu:** "Update to 0.2.0…" appears above "Settings…" only while an update is available. It opens Settings, scrolled to the Updates section.
+- **The menu:** "Update to 0.2.0…" appears above "Settings…" from when an update is found until it's installed (also while it downloads, or after an install failed). It opens Settings, scrolled to the Updates section.
 - **Settings, the Updates section:**
   - The current version.
   - "Check for updates automatically".
@@ -63,14 +63,14 @@ README.md                                      "Making a release": the update ke
   - Otherwise it says "Restarts when the reading stops", and restarts when the reading ends or is paused.
   - The panel and the reader window tell the app when they start and stop playing (a new command); the app restarts only when neither is playing.
 - **After the restart:** if the new version changed the engine's packages, the engine update runs as it does today (setup.rs, `installed.json`).
-- **Test builds only:** the feed's address can be replaced at build time (`VOISYNK_UPDATE_FEED`), and only then may it be plain `http://` on 127.0.0.1, for the check on the user's Mac. Release builds always use the GitHub address over HTTPS.
+- **Test builds only:** `npm run release -- --local http://127.0.0.1:8765` (or `VOISYNK_UPDATE_FEED` for `package.sh`) merges a test feed into the build's config, and only then is plain `http://` allowed (the plugin's `dangerousInsecureTransportProtocol`). Release builds always use the GitHub address over HTTPS.
 
 ## Making a release
 
 1. **Through a PR:**
-   - `scripts/set-version.sh 0.2.0` sets the version in `tauri.conf.json`, `Cargo.toml` and `package.json`, and in their lock files.
+   - `npm run set-version -w apps/desktop -- 0.2.0` sets the version in `tauri.conf.json`, `Cargo.toml` and `package.json`, and in their lock files.
    - `CHANGELOG.md` gets a section `## 0.2.0`, which becomes the release notes on GitHub and in Settings.
-2. **`npm run release`** (`apps/desktop/scripts/release.sh`), on main after the merge. It works in five steps.
+2. **`npm run release -w apps/desktop`** (`apps/desktop/scripts/release.mjs`), on main after the merge. It works in five steps.
    1. **Checks, before building.** It stops, saying which check failed, unless:
       - it's on main, with nothing uncommitted, and level with `origin/main`;
       - there's no `v0.2.0` tag here or on GitHub, unless a draft release for it is waiting (step 5);
@@ -79,7 +79,7 @@ README.md                                      "Making a release": the update ke
    2. **Builds** with `package.sh`, which now also makes `Voisynk.app.tar.gz` and its signature (Tauri's `createUpdaterArtifacts`, signed with the update key).
       - With Apple credentials set (Tauri's `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_PATH`), Tauri notarizes the app during the build, and `package.sh` notarizes and staples the `.dmg` (`xcrun notarytool submit --wait`, `xcrun stapler staple`).
       - Without them it prints `Not notarized: no Apple credentials` and goes on.
-   3. **Writes `latest.json`** (`release-feed.mjs`): the version, the notes, the date, and for `darwin-aarch64` the archive's address (`https://github.com/devwalex/voisynk/releases/download/v0.2.0/Voisynk.app.tar.gz`) and its signature.
+   3. **Writes `latest.json`** (`release-lib.mjs`): the version, the notes, the date, and for `darwin-aarch64` the archive's address (`https://github.com/devwalex/voisynk/releases/download/v0.2.0/Voisynk.app.tar.gz`) and its signature.
    4. **Checks the build:**
       - `codesign --verify --strict --deep` passes on the app;
       - the app's version, `latest.json`'s and the tag agree.
@@ -110,7 +110,8 @@ README.md                                      "Making a release": the update ke
 | "Check now" fails | "Couldn't check for updates: …" with Retry. |
 | The download stops partway | An error with Retry; the app is unchanged. |
 | The archive's signature doesn't match | "The update couldn't be verified"; nothing is replaced. |
-| The app can't be replaced (opened from the `.dmg`, or from a folder it can't write to) | "Move Voisynk to Applications to update". |
+| The app runs from the `.dmg`, or from the read-only copy macOS makes of an app opened where it was downloaded ("translocation") | "Move Voisynk to Applications to update". |
+| The app's folder isn't writable by the user | The plugin asks for an administrator password, then installs. |
 | The feed's version isn't newer | Nothing. |
 | A check runs while one is in progress, or during an install | It waits for that one, or is skipped. |
 | The new engine needs packages while the Mac is offline | As today: setup fails, with Retry (sub-project 3). |
@@ -120,15 +121,17 @@ README.md                                      "Making a release": the update ke
 ## Testing
 
 - **Rust:**
-  - when a feed's version counts as newer;
-  - the update's state changes (available, downloading, waiting for the reading, failed);
-  - a restart only when no window is playing;
-  - the feed address: GitHub's unless a test build replaces it.
+  - the menu's label for each state, and which states make another check wait;
+  - the download's percentage;
+  - where the app can be replaced from;
+  - the plain-words failures;
+  - silent only once every window has stopped playing;
+  - the new commands, their capabilities, and the setting's default.
+  - (Whether a version is newer is the plugin's own semantic-versioning comparison.)
 - **Desktop (Vitest):** the Updates section's status lines.
-- **The release scripts:**
-  - `release-feed.mjs` writes `latest.json` from a version, notes, a date and a signature (Vitest);
-  - `set-version.sh` changes the version everywhere and nothing else (a test over a copy of the files);
-  - `release.sh` stops with the right message for each failed check.
+- **The release scripts (Vitest):**
+  - `release-lib.mjs`: the notes from `CHANGELOG.md`, `latest.json`, and the message for each check that stops a release;
+  - `set-version.mjs` changes the version everywhere and nothing else (over a copy of the files).
 - **On the user's Mac, nothing published:**
   1. Build and install 0.1.0.
   2. Build 0.1.1 as a test build whose feed is a local server.
