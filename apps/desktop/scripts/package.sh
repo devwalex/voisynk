@@ -71,7 +71,11 @@ if [ -n "${VOISYNK_UPDATE_FEED:-}" ]; then
   echo "A test build: it checks $VOISYNK_UPDATE_FEED for updates." >&2
   configs+=(--config "{\"plugins\":{\"updater\":{\"endpoints\":[\"$VOISYNK_UPDATE_FEED\"],\"dangerousInsecureTransportProtocol\":true}}}")
 fi
-env ${signing[@]+"${signing[@]}"} npx tauri build --target "$TARGET" --bundles app "${configs[@]}"
+# Exported in a subshell: the key reaches `tauri build` alone, and never shows in the process list.
+(
+  if [ ${#signing[@]} -gt 0 ]; then export "${signing[@]}"; fi
+  npx tauri build --target "$TARGET" --bundles app "${configs[@]}"
+)
 
 echo "── The disk image"
 # hdiutil rather than Tauri's dmg bundler, which lays its window out by scripting Finder (and times out without

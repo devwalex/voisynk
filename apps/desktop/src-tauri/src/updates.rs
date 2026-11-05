@@ -85,11 +85,12 @@ impl Ledger {
         true
     }
 
-    /// A check's answer. An install started meanwhile keeps its state; a timed check's failure is only logged.
-    pub fn finish_check(&mut self, checked: Checked, by_hand: bool) {
+    /// A check's answer; whether it's taken. An install started meanwhile keeps its state (and its update, for
+    /// Retry); a timed check's failure is only logged.
+    pub fn finish_check(&mut self, checked: Checked, by_hand: bool) -> bool {
         self.checking = false;
         if self.state.installing() {
-            return;
+            return false;
         }
         match checked {
             Checked::Newer { version, notes } => self.state = UpdateState::Available { version, notes },
@@ -97,6 +98,7 @@ impl Ledger {
             Checked::Failed(error) if by_hand => self.state = UpdateState::Failed { error, version: None },
             Checked::Failed(_) => {}
         }
+        true
     }
 
     /// Whether an install may start (not during another).
@@ -216,19 +218,23 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
         Ok(updater) => updater.check().await,
         Err(err) => Err(err),
     };
-    let checked = match result {
+    // The update found, to install: replaced only when the answer is taken, and kept when a check fails.
+    let (checked, found) = match result {
         Ok(Some(update)) => {
             let checked = Checked::Newer { version: update.version.clone(), notes: update.body.clone().unwrap_or_default() };
-            *updates.found.lock().unwrap() = Some(update);
-            checked
+            (checked, Some(Some(update)))
         }
-        Ok(None) => Checked::Current,
+        Ok(None) => (Checked::Current, Some(None)),
         Err(err) => {
             eprintln!("Voisynk: updates: couldn't check: {err}");
-            Checked::Failed(failure(&err))
+            (Checked::Failed(failure(&err)), None)
         }
     };
-    updates.change(app, |ledger| ledger.finish_check(checked, by_hand));
+    if updates.change(app, |ledger| ledger.finish_check(checked, by_hand)) {
+        if let Some(found) = found {
+            *updates.found.lock().unwrap() = found;
+        }
+    }
 }
 
 /// Download and install the update found, then restart once no window is reading aloud.
@@ -348,7 +354,7 @@ mod tests {
         let mut ledger = Ledger { state: available("0.2.0"), ..Ledger::default() };
         assert!(ledger.start_check(false));
         assert!(ledger.start_install("0.2.0"));
-        ledger.finish_check(newer("0.2.0"), false);
+        assert!(!ledger.finish_check(newer("0.3.0"), false), "the update being installed stays the one Retry installs");
         assert_eq!(ledger.state, UpdateState::Downloading { version: "0.2.0".into(), percent: None });
         assert!(!ledger.start_check(true), "no check during an install");
         assert!(!ledger.start_install("0.2.0"), "no second install");

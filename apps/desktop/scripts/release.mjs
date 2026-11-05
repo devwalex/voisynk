@@ -64,7 +64,11 @@ const token = local ? null : keychain("voisynk-github-token");
 let draft = null;
 if (local && !updateKey) stop("No update key at ~/.tauri/voisynk-updater.key (README: Making a release).");
 if (!local) {
-  git("fetch", "--quiet", "--tags", "origin", "main");
+  try {
+    git("fetch", "--quiet", "--tags", "origin", "main");
+  } catch (err) {
+    stop(["Couldn't fetch main and the tags from GitHub (a local tag that differs from GitHub's?):", String(err.stderr ?? err).trim()]);
+  }
   let released = false;
   let githubError = null;
   if (token) {

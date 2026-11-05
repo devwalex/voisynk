@@ -1666,7 +1666,7 @@ Item 1 of what's left before Voisynk is for other people's Macs (§23's "Still o
 - **Ask, then install:** a newer version shows as "Update to 0.2.0…" in the menu and in Settings' Updates section with its notes; "Update and restart" downloads it, checks it and replaces the app, then restarts at once, or when the reading stops (the panel and reader report when they play).
 - **Tauri's updater plugin:** it checks the feed, verifies the archive with our update key (minisign; the private half in `~/.tauri`, its password in the keychain, both backed up) and swaps the app. `requireSignedVersion` is on from the first release: the signature carries the version, so a tampered feed can't offer an old, validly signed release as new. The plugin asks for an administrator password where the app's folder isn't writable; the disk image and a translocated copy get "Move Voisynk to Applications to update".
 - **Signing stays "Voisynk Local"**, so updates keep the permissions; a Developer ID later is a new identity, and users will grant them once more at that update.
-- **Releasing:** the version and `CHANGELOG.md` change through a PR (`npm run set-version`); `npm run release` on main checks everything first, builds, signs the update, writes `latest.json`, checks the signature and versions, then tags and publishes through a draft (so `latest` never points at a half-uploaded release), with a GitHub token from the keychain. `--local` makes a test release served from 127.0.0.1, merging a test feed into the build's config (only then is plain http allowed).
+- **Releasing:** the version and `CHANGELOG.md` change through a PR (`npm run set-version`); `npm run release` on main checks everything first, builds, signs the update, writes `latest.json`, checks the archive's signature against the app's key and version, then tags and publishes through a draft (so `latest` never points at a half-uploaded release), with a GitHub token from the keychain. `--local` makes a test release served from 127.0.0.1, merging a test feed into the build's config (only then is plain http allowed).
 - **Notarization, ready:** with an App Store Connect API key set, Tauri notarizes the app and `package.sh` the disk image.
 - **Found while checking:** (from Task 5 Step 3)
 
@@ -1684,4 +1684,14 @@ git commit -m "docs: decision log §30, updates that install themselves"
 
 ## What changed while executing
 
-(Filled in during execution.)
+- Task 0: the user made the update key (key id B00B5…); Task 1's throwaway public key was replaced and checked before committing.
+- Tasks 3–4: the auto-mode classifier refused an implementer subagent, so their patches were applied in this session, tests first (both red as expected, then 82 passing).
+- Review (after Task 4) found five Important problems, all fixed:
+  - I1: a reading stopping while an install finished could leave the restart waiting forever. The state, the checking flag and the playing windows are now one `Ledger` behind one lock, with pure, tested transitions; the restart is decided once, by whichever comes last. This also fixes a check's answer overwriting an install under way, and the menu item blinking at every timed check (a timed check leaves the state until it has an answer).
+  - I2: `restart()` on the main thread skips the app's exit (the engine's shutdown, the highlight's end); both paths use `request_restart()`.
+  - I3: a `tauri dev` build would have offered to replace `target/debug`. `refusal()` accepts only a path ending in `.app` (development builds get their own message), and timed checks don't run in debug builds.
+  - I4: a release stopped after pushing its tag couldn't be resumed. "Released" now means a published GitHub release for the tag; a tag at another commit than main stops it, with what to do; a failure while publishing says what's left.
+  - I5: nothing checked the archive's signature before publishing. `signatureProblems()` checks its key id against the app's public key and its signed version.
+  - Also: timed checks go by the wall clock (time asleep counts); only Voisynk's own disk image is refused, not every `/Volumes/` path; `semver` removed; without the update key, a build still works, without an update archive, and the key reaches only `tauri build`; a token GitHub refuses is reported plainly.
+- The re-review approved, with three optional points, also done: the update key is exported into a subshell for `tauri build` (never on a command line, where the process list shows it); a failed fetch of GitHub's tags is reported plainly; a check that answers during an install no longer swaps the update Retry installs.
+- Counts after the fixes: Rust 106, desktop 86.
