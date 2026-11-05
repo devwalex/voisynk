@@ -11,6 +11,7 @@ mod paths;
 mod placement;
 mod settings;
 mod setup;
+mod updates;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ use paths::Paths;
 use placement::{place, Rect};
 use settings::{HighlightSettings, Settings};
 use setup::Install;
+use updates::{UpdateState, Updates};
 
 struct AppState {
     paths: Paths,
@@ -698,6 +700,9 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
     if previous.device != saved.device {
         restart_engine_in_background(&app);
     }
+    if saved.check_for_updates && !previous.check_for_updates {
+        check_for_updates_in_background(&app, false);
+    }
     if previous.highlight != saved.highlight {
         // A reading under way takes the new style at once; turned off, its highlight ends and the panel goes full.
         if saved.highlight.enabled {
@@ -832,6 +837,36 @@ fn open_text_file(window: WebviewWindow) -> Result<Option<OpenedFile>, String> {
 
 // MARK: - start-up
 
+/// What Settings shows about updates; "update-state" events bring the changes.
+#[tauri::command]
+fn update_state(updates: State<Updates>) -> UpdateState {
+    updates.state()
+}
+
+fn check_for_updates_in_background(app: &AppHandle, by_hand: bool) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { updates::check(&app, by_hand).await });
+}
+
+/// Settings' "Check now".
+#[tauri::command]
+fn check_for_updates(app: AppHandle) {
+    check_for_updates_in_background(&app, true);
+}
+
+/// Settings' "Update and restart": downloads and installs the update found, then restarts once nothing is read aloud.
+#[tauri::command]
+fn install_update(app: AppHandle) {
+    let bundle = std::env::current_exe().ok().and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf)).unwrap_or_default();
+    tauri::async_runtime::spawn(async move { updates::install(&app, &bundle).await });
+}
+
+/// The panel or the reader started or stopped reading aloud (an installed update waits for both to stop).
+#[tauri::command]
+fn set_playing(app: AppHandle, window: WebviewWindow, playing: bool) {
+    updates::set_playing(&app, window.label(), playing);
+}
+
 fn load_settings(app: &AppHandle) -> Settings {
     let stored = app.store(settings::FILE).ok().and_then(|store| store.get(settings::KEY));
     settings::from_stored(stored)
@@ -855,6 +890,28 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
     let quit = MenuItem::with_id(app, "quit", "Quit Voisynk", true, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(app, &[&read, &pick, &clipboard, &separator()?, &open, &settings, &separator()?, &status, &quit])?;
+    // Shown above Settings… only while there's an update to install.
+    let update = MenuItem::with_id(app, "update", "", true, None::<&str>)?;
+    let (shown_menu, handle) = (menu.clone(), app.clone());
+    app.listen_any("update-state", move |event| {
+        let Ok(state) = serde_json::from_str::<UpdateState>(event.payload()) else { return };
+        let (menu, item) = (shown_menu.clone(), update.clone());
+        let _ = handle.run_on_main_thread(move || {
+            let shown = menu.get("update").is_some();
+            match state.menu_label() {
+                Some(label) => {
+                    let _ = item.set_text(label);
+                    if !shown {
+                        let _ = menu.insert(&item, 5);
+                    }
+                }
+                None if shown => {
+                    let _ = menu.remove(&item);
+                }
+                None => {}
+            }
+        });
+    });
 
     let (status_item, handle) = (status.clone(), app.clone());
     app.listen_any("engine-status", move |event| {
@@ -879,6 +936,10 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
             "read-clipboard" => read_clipboard(app),
             "open-reader" => show_and_focus(app, "reader"),
             "open-settings" => show_and_focus(app, "settings"),
+            "update" => {
+                show_and_focus(app, "settings");
+                let _ = app.emit_to("settings", "show-updates", ());
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -893,6 +954,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             engine_status,
             restart_engine,
@@ -908,12 +970,17 @@ pub fn run() {
             highlight_word,
             highlight_end,
             fit_panel,
+            update_state,
+            check_for_updates,
+            install_update,
+            set_playing,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory); // menu bar only: no Dock icon
 
             let handle = app.handle().clone();
+            app.manage(Updates::default());
             let settings = load_settings(&handle);
             create_windows(&handle)?;
             let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
@@ -949,6 +1016,7 @@ pub fn run() {
             }
             engine.set_voice(&settings.voice);
             engine.start(&settings.device);
+            updates::check_regularly(&handle, |app| app.state::<AppState>().settings.lock().unwrap().check_for_updates);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1037,12 +1105,24 @@ mod tests {
         let picker = include_str!("../capabilities/picker.json");
         let settings = include_str!("../capabilities/settings.json");
         let welcome = include_str!("../capabilities/welcome.json");
-        assert_eq!(allowed(panel), with(&["fit_panel", "highlight_end", "highlight_word", "open_permission_settings"]));
-        assert_eq!(allowed(reader), with(&["open_text_file"]));
+        assert_eq!(allowed(panel), with(&["fit_panel", "highlight_end", "highlight_word", "open_permission_settings", "set_playing"]));
+        assert_eq!(allowed(reader), with(&["open_text_file", "set_playing"]));
         assert_eq!(allowed(picker), ["picker_done"]);
         assert_eq!(
             allowed(settings),
-            ["engine_status", "get_settings", "open_permission_settings", "permissions", "repair_engine", "restart_engine", "show_log", "update_settings"]
+            [
+                "check_for_updates",
+                "engine_status",
+                "get_settings",
+                "install_update",
+                "open_permission_settings",
+                "permissions",
+                "repair_engine",
+                "restart_engine",
+                "show_log",
+                "update_settings",
+                "update_state"
+            ]
         );
         assert_eq!(
             allowed(welcome),
@@ -1067,7 +1147,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 14, "found: {commands:?}");
+        assert_eq!(commands.len(), 18, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");

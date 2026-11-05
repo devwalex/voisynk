@@ -19,6 +19,7 @@
     "allow-open-permission-settings",
     "allow-highlight-word",
     "allow-highlight-end",
-    "allow-fit-panel"
+    "allow-fit-panel",
+    "allow-set-playing"
   ]
 }

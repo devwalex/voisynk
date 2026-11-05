@@ -58,6 +58,8 @@ pub struct Settings {
     pub autoplay: bool,
     pub panel_position: PanelPosition,
     pub highlight: HighlightSettings,
+    /// Look for a new version at launch and every 6 hours.
+    pub check_for_updates: bool,
 }
 
 impl Default for Settings {
@@ -71,6 +73,7 @@ impl Default for Settings {
             autoplay: true,
             panel_position: PanelPosition::Text,
             highlight: HighlightSettings::default(),
+            check_for_updates: true,
         }
     }
 }
@@ -121,6 +124,7 @@ mod tests {
             settings.highlight,
             HighlightSettings { enabled: true, style: HighlightStyle::Fill, color: "#ffe066".into(), sentence_band: true }
         );
+        assert!(settings.check_for_updates);
     }
 
     #[test]
