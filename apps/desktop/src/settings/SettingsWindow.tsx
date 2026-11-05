@@ -16,6 +16,7 @@ import {
 import { recordKey, shortcutLabel } from "./accelerator";
 import { CacheRow } from "./CacheRow";
 import { PermissionList } from "./PermissionList";
+import { UpdatesSection } from "./UpdatesSection";
 
 const POSITIONS: { value: PanelPosition; label: string }[] = [
   { value: "text", label: "Next to the text" },
@@ -39,7 +40,7 @@ const SHORTCUTS: { key: keyof Shortcuts; label: string }[] = [
 
 /**
  * Settings: the two shortcuts, reading, the highlight in the app, where the engine runs, its speech cache, launch at
- * login, and the permissions.
+ * login, updates, and the permissions.
  */
 export function SettingsWindow() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -280,6 +281,8 @@ export function SettingsWindow() {
           Launch at login
         </label>
       </div>
+
+      <UpdatesSection automatic={settings.checkForUpdates} onAutomatic={(on) => save({ checkForUpdates: on })} />
 
       <h2>Permissions</h2>
       <PermissionList />

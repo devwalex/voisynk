@@ -80,13 +80,15 @@ export function useReading(): Reading {
     [url],
   );
 
-  // Announce the reading when it starts to play (not when it loads), so the other windows pause.
+  // Announce the reading when it starts to play (not when it loads), so the other windows pause; and tell the app
+  // when it starts and stops, so an installed update restarts only when nothing is read aloud.
   useEffect(() => {
     let active = false;
     return reader.subscribe((next) => {
       setState(next);
       const now = next.status === "playing" || next.status === "buffering";
       if (now && !active) void emit("reading-started", label);
+      if (now !== active) void commands.setPlaying(now).catch(() => {});
       active = now;
     });
   }, [reader, label]);
