@@ -23,14 +23,16 @@ pub struct Paths {
 }
 
 impl Paths {
-    /// Running from the repository at `repo`: the helper from its `swift build` (release first), uv from `path_var`
-    /// (the PATH) or where uv's installers put it.
+    /// Running from the repository at `repo`: the helper from its `swift build` (the newer of the release and debug
+    /// builds, so one left from before isn't taken over a fresh one), uv from `path_var` (the PATH) or where uv's
+    /// installers put it.
     pub fn development(repo: &Path, home: &Path, path_var: Option<&OsStr>) -> Paths {
         let helper = ["release", "debug"]
             .iter()
             .map(|config| repo.join("adapters/macos/.build").join(config).join("voisynk-mac"))
-            .find(|path| path.is_file())
-            .ok_or_else(|| "The macOS helper isn't built. Run: cd adapters/macos && swift build".to_string());
+            .filter(|path| path.is_file())
+            .max_by_key(|path| path.metadata().and_then(|metadata| metadata.modified()).ok())
+            .ok_or_else(|| "The macOS helper isn't built. Run: cd adapters/macos && swift build -c release".to_string());
         let uv = find_uv(home, path_var)
             .ok_or_else(|| "Install uv to set up the speech engine: https://docs.astral.sh/uv/".to_string());
         Paths {
@@ -113,12 +115,22 @@ mod tests {
         assert_eq!(paths.data, home.join("Library/Application Support/Voisynk Dev"));
         assert_eq!(paths.uv_cache, home.join("Library/Caches/Voisynk/uv"));
         assert_eq!(paths.log, home.join("Library/Logs/Voisynk Dev/engine.log"));
-        assert!(paths.helper.unwrap_err().contains("swift build"));
+        assert!(paths.helper.unwrap_err().contains("swift build -c release"));
 
-        touch(&repo.join("adapters/macos/.build/debug/voisynk-mac"));
-        assert_eq!(Paths::development(&repo, &home, None).helper.unwrap(), repo.join("adapters/macos/.build/debug/voisynk-mac"));
-        touch(&repo.join("adapters/macos/.build/release/voisynk-mac"));
-        assert_eq!(Paths::development(&repo, &home, None).helper.unwrap(), repo.join("adapters/macos/.build/release/voisynk-mac"));
+        let (debug, release) =
+            (repo.join("adapters/macos/.build/debug/voisynk-mac"), repo.join("adapters/macos/.build/release/voisynk-mac"));
+        let built = |path: &Path, seconds: u64| {
+            touch(path);
+            let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+            fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+        };
+        built(&debug, 1_000);
+        assert_eq!(Paths::development(&repo, &home, None).helper.unwrap(), debug);
+        // The newer build: a release build left from before isn't taken over a fresh debug one.
+        built(&release, 2_000);
+        assert_eq!(Paths::development(&repo, &home, None).helper.unwrap(), release);
+        built(&debug, 3_000);
+        assert_eq!(Paths::development(&repo, &home, None).helper.unwrap(), debug);
         fs::remove_dir_all(repo).unwrap();
         fs::remove_dir_all(home).unwrap();
     }
