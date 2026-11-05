@@ -141,10 +141,12 @@ class SpeechCacheTest(unittest.TestCase):
         self.assertEqual(list(self.folder.iterdir()), [new])
 
     def test_leaves_other_files_alone(self) -> None:
-        (self.folder / ".DS_Store").write_bytes(b"x")
-        os.utime(self.folder / ".DS_Store", (0, 0))
+        for name in (".DS_Store", "secret"):  # secret: cache_secret.py's
+            (self.folder / name).write_bytes(b"x")
+            os.utime(self.folder / name, (0, 0))
         self.cache.clear()
-        self.assertEqual([path.name for path in self.folder.iterdir()], [".DS_Store"])
+        self.cache.trim()
+        self.assertEqual(sorted(path.name for path in self.folder.iterdir()), [".DS_Store", "secret"])
 
     def test_clear_deletes_everything_not_in_use_and_says_how_much(self) -> None:
         self.put(1, size=300, used=START - 700)

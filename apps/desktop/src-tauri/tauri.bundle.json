@@ -8,6 +8,7 @@
       "../../../adapters/speech/kokoro/server.py": "engines/kokoro/server.py",
       "../../../adapters/speech/kokoro/kokoro_engine.py": "engines/kokoro/kokoro_engine.py",
       "../../../adapters/speech/kokoro/speech_cache.py": "engines/kokoro/speech_cache.py",
+      "../../../adapters/speech/kokoro/cache_secret.py": "engines/kokoro/cache_secret.py",
       "../../../adapters/speech/kokoro/voices.txt": "engines/kokoro/voices.txt",
       "../../../adapters/speech/kokoro/pyproject.toml": "engines/kokoro/pyproject.toml",
       "../../../adapters/speech/kokoro/uv.lock": "engines/kokoro/uv.lock",
