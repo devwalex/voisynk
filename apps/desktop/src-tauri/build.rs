@@ -15,6 +15,10 @@ const COMMANDS: &[&str] = &[
     "highlight_word",
     "highlight_end",
     "fit_panel",
+    "update_state",
+    "check_for_updates",
+    "install_update",
+    "set_playing",
 ];
 
 fn main() {

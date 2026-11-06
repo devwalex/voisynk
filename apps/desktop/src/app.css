@@ -87,6 +87,7 @@ body.picker { background: transparent; }
 .settings-row { display: flex; justify-content: space-between; align-items: center; margin: 8px 0; gap: 12px; }
 .settings-problem { color: var(--problem); font-size: 13px; }
 .settings-refusal { margin: -4px 0 8px; text-align: right; }
+.settings-notes { margin: 0 0 8px; white-space: pre-line; color: var(--text-soft); font-size: 13px; }
 .settings-hint { margin: -4px 0 8px; text-align: right; color: var(--text-soft); font-size: 13px; }
 .settings-soft { color: var(--text-soft); }
 

@@ -45,7 +45,22 @@ export interface Settings {
   autoplay: boolean;
   panelPosition: PanelPosition;
   highlight: HighlightSettings;
+  /** Look for a new version at launch and every 6 hours. */
+  checkForUpdates: boolean;
 }
+
+/** What Settings shows about updates (updates.rs UpdateState). */
+export type UpdateState =
+  | { state: "unknown" }
+  | { state: "checking" }
+  | { state: "upToDate" }
+  | { state: "available"; version: string; notes: string }
+  /** `percent` once the download's size is known. */
+  | { state: "downloading"; version: string; percent: number | null }
+  /** Installed: Voisynk restarts when no window is reading aloud. */
+  | { state: "waitingForReading"; version: string }
+  /** `version`: the update being installed when it failed; null for a failed check. */
+  | { state: "failed"; error: string; version: string | null };
 
 /** Core's Range in the copied text, as the highlight in the app takes it. */
 export interface Span {
@@ -125,6 +140,13 @@ export const commands = {
   highlightEnd: () => invoke<void>("highlight_end"),
   /** Resizes the panel to `height` points, keeping it on its screen; `bar`: it shows the bar. */
   fitPanel: (height: number, bar: boolean) => invoke<void>("fit_panel", { height, bar }),
+  updateState: () => invoke<UpdateState>("update_state"),
+  /** "Check now": the answer comes as "update-state" events. */
+  checkForUpdates: () => invoke<void>("check_for_updates"),
+  /** Downloads and installs the update found, then restarts once no window is reading aloud. */
+  installUpdate: () => invoke<void>("install_update"),
+  /** This window started or stopped reading aloud. */
+  setPlaying: (playing: boolean) => invoke<void>("set_playing", { playing }),
 };
 
 /** A readable message for anything thrown, including the helper's and commands' error objects. */

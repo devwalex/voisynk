@@ -26,5 +26,12 @@
   "bundle": {
     "active": false,
     "icon": ["icons/icon.png"]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIwMEI1NzUxREI4QTM3NDQKUldSRU40cmJVVmNMc0hiUFZSWXFUS2t6Yzc4eEhkVlN5ZlF2MTBVeGVORVhILzNIaDNHY1pUeE0K",
+      "endpoints": ["https://github.com/devwalex/voisynk/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    }
   }
 }

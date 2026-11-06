@@ -71,4 +71,32 @@ The first build asks for keychain access to the certificate: choose Always Allow
 
 `APPLE_SIGNING_IDENTITY="-"` signs ad-hoc instead: the app works, but macOS asks for its permissions again after every update.
 
+With the update key (below), the build also signs an update archive (`macos/Voisynk.app.tar.gz`); without it, the app is built without one.
+
+### Making a release
+
+Every copy of Voisynk checks `https://github.com/devwalex/voisynk/releases/latest/download/latest.json` at launch and every 6 hours, and offers a newer version in its menu and in Settings. Releases are published from this Mac.
+
+Once, before the first release:
+1. The update key, which signs every update (copies of Voisynk accept only updates signed with it):
+   ```bash
+   npx tauri signer generate -w ~/.tauri/voisynk-updater.key          # asks for a password
+   security add-generic-password -s voisynk-updater-key -a "$USER" -w  # asks for that password again
+   ```
+   Its public half, `~/.tauri/voisynk-updater.key.pub`, goes in `apps/desktop/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`) through a PR. **Back up the key file and its password**, in a password manager: if they're lost, no installed copy can update itself again, and everyone has to download the new version by hand.
+2. A GitHub token: GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token, with access to `devwalex/voisynk` only, the permission Contents: Read and write, and an expiry date. Then:
+   ```bash
+   security add-generic-password -s voisynk-github-token -a "$USER" -w  # paste the token
+   ```
+
+Each release:
+1. Through a PR: `npm run set-version -w apps/desktop -- 0.2.0`, and a `## 0.2.0` section in `CHANGELOG.md`, whose text becomes the release's notes (Settings shows them too).
+2. Once it's merged, on main: `npm run release -w apps/desktop`. It checks that everything is in place, builds and signs the app and its update, and publishes `Voisynk.dmg`, `Voisynk.app.tar.gz` and `latest.json` as the newest release. If it stops partway, run it again: it finishes the draft it left.
+
+`https://github.com/devwalex/voisynk/releases/latest/download/Voisynk.dmg` is always the newest installer.
+
+To try an update without publishing anything, `npm run release -w apps/desktop -- --local http://127.0.0.1:8765` builds a test app that checks that address instead of GitHub, and prints how to serve its update there.
+
+Notarization, once there's an Apple Developer account: set `APPLE_SIGNING_IDENTITY` to the Developer ID certificate, and `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_PATH` to an App Store Connect API key. The app and the disk image are then notarized as they're built; without them, the build says it isn't notarized and carries on.
+
 `experiments/day3-timing/generate-all.sh` still generates audio ahead of time into `experiments/day3-timing/out/` (gitignored); the page no longer needs it.
