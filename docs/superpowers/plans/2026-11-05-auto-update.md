@@ -1652,7 +1652,7 @@ open ~/Applications/Voisynk.app
 5. "Check for updates automatically" off, then on: turning it on checks at once.
 6. Afterwards: quit the test copy, stop the server, `rm -rf ~/Applications/Voisynk.app /tmp/Voisynk-0.1.0-test.app`, and open the real Voisynk again.
 
-- [ ] **Step 4: The decision log**
+- [x] **Step 4: The decision log**
 
 Append to `TECHNICAL_DECISION.md`, after §29, filling **Found while checking** with anything Step 3 turned up:
 
