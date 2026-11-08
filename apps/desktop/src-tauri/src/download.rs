@@ -33,6 +33,8 @@ pub enum Stop {
     Cancelled,
     /// A message for the user.
     Failed(String),
+    /// The internet couldn't be reached (a message for the user): setup waits for it, and tries again.
+    Offline(String),
 }
 
 /// Whether `path` holds the file whose sha256 is `sha256`.
@@ -146,14 +148,20 @@ impl Curl {
 
     fn stop(self, file: &FileEntry) -> Stop {
         let host = host(&file.url);
+        let offline = match self {
+            Curl::Exit { code: 6, .. } => Some(format!("Couldn't find {host}: check your internet connection.")),
+            Curl::Exit { code: 7 | 28 | 35 | 52 | 55 | 56, .. } => Some(format!("Couldn't reach {host}: check your internet connection.")),
+            Curl::Exit { code: 18, .. } => Some(format!("The download of {} stopped before the end: check your internet connection.", file.path)),
+            _ => None,
+        };
+        if let Some(message) = offline {
+            return Stop::Offline(message);
+        }
         let message = match self {
             Curl::Cancelled => return Stop::Cancelled,
             Curl::NoResume => format!("{host} couldn't continue the download of {}. Try again.", file.path),
             Curl::Io(err) => format!("Couldn't download {}: {err}", file.path),
             Curl::Exit { code: 22, status, .. } => format!("{host} answered {status} for {}.", file.path),
-            Curl::Exit { code: 6, .. } => format!("Couldn't find {host}: check your internet connection."),
-            Curl::Exit { code: 7 | 28 | 35 | 52 | 55 | 56, .. } => format!("Couldn't reach {host}: check your internet connection."),
-            Curl::Exit { code: 18, .. } => format!("The download of {} stopped before the end: check your internet connection.", file.path),
             Curl::Exit { code: 23, .. } => format!("Couldn't save {}: is the disk full?", file.path),
             Curl::Exit { code, message, .. } => {
                 let message = message.strip_prefix("curl: (").and_then(|rest| rest.split_once(") ")).map_or(message.as_str(), |(_, text)| text);
@@ -360,7 +368,7 @@ mod tests {
         // The first connection ends after 10 000 bytes and later ones send nothing: fetch tries 4 times, then gives up.
         let cut = serve(body.clone(), Mode::CutThenNothing(10_000));
         let stopped = fetch(&entry(&cut.url, &body), &dest, &mut |_| {}, &never).unwrap_err();
-        assert_eq!(stopped, Stop::Failed("The download of voices/af_heart.pt stopped before the end: check your internet connection.".into()));
+        assert_eq!(stopped, Stop::Offline("The download of voices/af_heart.pt stopped before the end: check your internet connection.".into()));
         assert_eq!(*cut.ranges.lock().unwrap(), ["", "10000-", "10000-", "10000-"]);
         assert_eq!(fs::metadata(part_path(&dest)).unwrap().len(), 10_000);
 
@@ -472,7 +480,7 @@ mod tests {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // closed again at once
         let file = entry(&format!("http://127.0.0.1:{port}/config.json"), b"x");
         let err = fetch(&file, &dir.join("config.json"), &mut |_| {}, &never).unwrap_err();
-        assert_eq!(err, Stop::Failed("Couldn't reach 127.0.0.1: check your internet connection.".into()));
+        assert_eq!(err, Stop::Offline("Couldn't reach 127.0.0.1: check your internet connection.".into()));
         fs::remove_dir_all(dir).unwrap();
     }
 
