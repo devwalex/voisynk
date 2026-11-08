@@ -1,16 +1,23 @@
 //! Updates: checking the release feed (the updater plugin, with the feed's address and our update key in
 //! tauri.conf.json), what Settings and the menu show, installing, and restarting once no window is reading aloud.
+//! Between the download and the install, the new version's speech engine is prepared (prepare.rs), so it starts
+//! without the internet.
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
+
+use crate::engine::Engine;
+use crate::paths::Paths;
+use crate::prepare::{self, Preparing};
 
 /// How often the app looks for a new version while "Check for updates automatically" is on.
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -18,6 +25,8 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(30);
 /// How often the timer looks at the clock: a sleeping thread doesn't count the time the Mac is asleep, the clock does.
 const TICK: Duration = Duration::from_secs(15 * 60);
+/// How long quitting waits for preparing to stop (uv and curl are stopped within 200 ms).
+const PREPARE_STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// What Settings shows about updates ("update-state" events).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -31,6 +40,8 @@ pub enum UpdateState {
     Available { version: String, notes: String },
     /// `percent` once the download's size is known.
     Downloading { version: String, percent: Option<u8> },
+    /// Downloaded: the new version's speech engine is being set up beside the one in use.
+    Preparing { version: String },
     /// Installed: Voisynk restarts when no window is reading aloud.
     WaitingForReading { version: String },
     /// `version`: the update being installed when it failed (Retry installs it again); None for a failed check.
@@ -43,13 +54,14 @@ impl UpdateState {
         match self {
             UpdateState::Available { version, .. }
             | UpdateState::Downloading { version, .. }
+            | UpdateState::Preparing { version }
             | UpdateState::Failed { version: Some(version), .. } => Some(format!("Update to {version}…")),
             _ => None,
         }
     }
 
     fn installing(&self) -> bool {
-        matches!(self, UpdateState::Downloading { .. } | UpdateState::WaitingForReading { .. })
+        matches!(self, UpdateState::Downloading { .. } | UpdateState::Preparing { .. } | UpdateState::WaitingForReading { .. })
     }
 }
 
@@ -113,6 +125,13 @@ impl Ledger {
     pub fn progress(&mut self, percent: Option<u8>) {
         if let UpdateState::Downloading { percent: shown, .. } = &mut self.state {
             *shown = percent;
+        }
+    }
+
+    /// The download is done and the new version's engine has something to set up.
+    pub fn preparing(&mut self) {
+        if let UpdateState::Downloading { version, .. } = &self.state {
+            self.state = UpdateState::Preparing { version: version.clone() };
         }
     }
 
@@ -181,11 +200,14 @@ pub fn failure(err: &tauri_plugin_updater::Error) -> String {
     }
 }
 
-/// The ledger, and the update the last check found (the plugin's, to install).
+/// The ledger, the update the last check found (the plugin's, to install), and whether an update's engine is being
+/// prepared and the app is quitting (which stops it).
 #[derive(Default)]
 pub struct Updates {
     ledger: Mutex<Ledger>,
     found: Mutex<Option<Update>>,
+    preparing: AtomicBool,
+    quitting: AtomicBool,
 }
 
 impl Updates {
@@ -237,8 +259,9 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
     }
 }
 
-/// Download and install the update found, then restart once no window is reading aloud.
-pub async fn install(app: &AppHandle, bundle: &Path) {
+/// Download the update found, prepare its speech engine (`paths`: this app's, whose data folder it shares; `engine`:
+/// for the log), install it, then restart once no window is reading aloud. If preparing fails, nothing is installed.
+pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engine) {
     let updates = app.state::<Updates>();
     let Some(update) = updates.found.lock().unwrap().clone() else { return };
     let version = update.version.clone();
@@ -253,7 +276,28 @@ pub async fn install(app: &AppHandle, bundle: &Path) {
         done += chunk as u64;
         updates.change(app, |ledger| ledger.progress(percent(done, total)));
     };
-    match update.download_and_install(progress, || {}).await {
+    let archive = match update.download(progress, || {}).await {
+        Ok(archive) => archive,
+        Err(err) => {
+            eprintln!("Voisynk: updates: couldn't download {version}: {err}");
+            return updates.change(app, |ledger| ledger.install_failed(&version, failure(&err)));
+        }
+    };
+    let prepared = {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let prepared = prepare_engines(&app, &archive, &paths, &engine);
+            (prepared, archive)
+        })
+        .await
+    };
+    let archive = match prepared {
+        Ok((Ok(()), archive)) => archive,
+        Ok((Err(None), _)) => return, // quitting
+        Ok((Err(Some(error)), _)) => return updates.change(app, |ledger| ledger.install_failed(&version, error)),
+        Err(err) => return updates.change(app, |ledger| ledger.install_failed(&version, err.to_string())),
+    };
+    match update.install(&archive) {
         Ok(()) => {
             *updates.found.lock().unwrap() = None;
             if updates.change(app, |ledger| ledger.installed(&version)) {
@@ -264,6 +308,34 @@ pub async fn install(app: &AppHandle, bundle: &Path) {
             eprintln!("Voisynk: updates: couldn't install {version}: {err}");
             updates.change(app, |ledger| ledger.install_failed(&version, failure(&err)));
         }
+    }
+}
+
+/// Prepare the speech engines of the update in `archive` (prepare.rs), showing "Preparing…" once there's something to
+/// set up. Err: what Settings says, or None when it was stopped by quitting.
+fn prepare_engines(app: &AppHandle, archive: &[u8], paths: &Paths, engine: &Engine) -> Result<(), Option<String>> {
+    let updates = app.state::<Updates>();
+    updates.preparing.store(true, Ordering::SeqCst);
+    let note = |line: &str| engine.note(line);
+    let cancelled = || updates.quitting.load(Ordering::SeqCst);
+    let working = || updates.change(app, Ledger::preparing);
+    let host = Preparing::new(&note, &cancelled, &working);
+    let prepared = prepare::prepare_update(archive, paths, &host).map_err(|stop| host.failure(stop));
+    updates.preparing.store(false, Ordering::SeqCst);
+    if let Err(Some(error)) = &prepared {
+        engine.note(&format!("── Couldn't prepare the update: {error} ──"));
+    }
+    prepared
+}
+
+/// When the app quits: stop preparing an update's engine, and wait up to 3 s for uv or curl to end, so neither
+/// outlives the app.
+pub fn shutdown(app: &AppHandle) {
+    let updates = app.state::<Updates>();
+    updates.quitting.store(true, Ordering::SeqCst);
+    let deadline = Instant::now() + PREPARE_STOP_WAIT;
+    while updates.preparing.load(Ordering::SeqCst) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -313,6 +385,7 @@ mod tests {
         assert_eq!(downloading.menu_label().as_deref(), Some("Update to 0.2.0…"));
         let failed = UpdateState::Failed { error: "x".into(), version: Some("0.2.0".into()) };
         assert_eq!(failed.menu_label().as_deref(), Some("Update to 0.2.0…"));
+        assert_eq!(UpdateState::Preparing { version: "0.2.0".into() }.menu_label().as_deref(), Some("Update to 0.2.0…"));
         for none in [
             UpdateState::Unknown,
             UpdateState::Checking,
@@ -368,6 +441,21 @@ mod tests {
         assert_eq!(ledger.state, UpdateState::Downloading { version: "0.2.0".into(), percent: Some(40) });
         ledger.install_failed("0.2.0", "The update couldn't be verified.".into());
         assert_eq!(ledger.state, UpdateState::Failed { error: "The update couldn't be verified.".into(), version: Some("0.2.0".into()) });
+        assert!(ledger.start_install("0.2.0"), "Retry");
+    }
+
+    #[test]
+    fn prepares_the_engine_after_the_download_and_keeps_checks_out_meanwhile() {
+        let mut ledger = Ledger::default();
+        ledger.preparing();
+        assert_eq!(ledger.state, UpdateState::Unknown, "only after a download");
+        assert!(ledger.start_install("0.2.0"));
+        ledger.progress(Some(100));
+        ledger.preparing();
+        assert_eq!(ledger.state, UpdateState::Preparing { version: "0.2.0".into() });
+        assert!(!ledger.start_check(true), "no check while preparing");
+        assert!(!ledger.start_install("0.2.0"), "no second install");
+        ledger.install_failed("0.2.0", "Couldn't download the speech engine's Python or packages: check your internet connection.".into());
         assert!(ledger.start_install("0.2.0"), "Retry");
     }
 

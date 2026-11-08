@@ -9,6 +9,7 @@ mod helper;
 mod highlight;
 mod paths;
 mod placement;
+mod prepare;
 mod settings;
 mod setup;
 mod updates;
@@ -856,9 +857,10 @@ fn check_for_updates(app: AppHandle) {
 
 /// Settings' "Update and restart": downloads and installs the update found, then restarts once nothing is read aloud.
 #[tauri::command]
-fn install_update(app: AppHandle) {
+fn install_update(app: AppHandle, state: State<AppState>) {
     let bundle = std::env::current_exe().ok().and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf)).unwrap_or_default();
-    tauri::async_runtime::spawn(async move { updates::install(&app, &bundle).await });
+    let (paths, engine) = (state.paths.clone(), state.engine.clone());
+    tauri::async_runtime::spawn(async move { updates::install(&app, &bundle, paths, engine).await });
 }
 
 /// The panel or the reader started or stopped reading aloud (an installed update waits for both to stop).
@@ -1043,6 +1045,7 @@ pub fn run() {
             if let RunEvent::Exit = event {
                 end_highlight(app);
                 app.state::<AppState>().engine.shutdown();
+                updates::shutdown(app);
             }
         });
 }
