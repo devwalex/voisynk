@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-use crate::catalog;
-use crate::download::Stop;
+use crate::catalog::{self, FileEntry};
+use crate::download::{self, Stop};
 use crate::setup::{self, Install, Needs, Step};
 
 /// After this many minutes without reading, the engine speaks a short word to stay in memory (about 0.5 s of work).
@@ -71,9 +71,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 /// How long quitting waits for a cancelled setup to end (a download notices within 200 ms).
 const SETUP_STOP_WAIT: Duration = Duration::from_secs(3);
 
-/// What setup waiting for the internet tries to reach (uv's package index, and where the catalog's files come from:
-/// a network that lets one through and not the other would set up again every time), how often, and for how long.
-const ONLINE_CHECKS: [&str; 2] = ["pypi.org:443", "huggingface.co:443"];
+/// How often setup waiting for the internet looks (see `online_checks`), and for how long each time.
 const ONLINE_EVERY: Duration = Duration::from_secs(30);
 const ONLINE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -353,6 +351,7 @@ impl Engine {
     /// unless the engine was started, stopped or repaired meanwhile, or the app quit. `update`: as for set_up.
     fn wait_for_internet(&self, device: String, generation: u64, update: bool) {
         let engine = self.clone();
+        let checks = online_checks(self.install.as_ref().map_or(&[][..], |install| &install.platform.files));
         thread::spawn(move || loop {
             let waited = Instant::now();
             while waited.elapsed() < ONLINE_EVERY {
@@ -361,7 +360,7 @@ impl Engine {
                 }
                 thread::sleep(Duration::from_millis(500));
             }
-            if ONLINE_CHECKS.iter().all(|address| reachable(address, ONLINE_TIMEOUT)) {
+            if checks.iter().all(|address| reachable(address, ONLINE_TIMEOUT)) {
                 let _lifecycle = engine.lifecycle.lock().unwrap();
                 if engine.current(generation) {
                     engine.note("── Online again: setting up ──");
@@ -645,8 +644,20 @@ pub fn after_exit(restarts: u32) -> AfterExit {
     if restarts == 0 { AfterExit::Restart } else { AfterExit::Fail }
 }
 
-/// What uv says when it can't reach the internet: no DNS (Wi-Fi off), or no connection.
-const OFFLINE_SIGNS: [&str; 5] = ["dns error", "failed to lookup address", "tcp connect error", "connection refused", "network is unreachable"];
+/// What uv says when it can't reach the internet: no DNS (Wi-Fi off), no connection, or one that dropped or stalled
+/// ("error sending request" is the HTTP client's word for a failed connection or transfer; an HTTP error status, such
+/// as a 404, is worded otherwise, and isn't the internet).
+const OFFLINE_SIGNS: [&str; 9] = [
+    "dns error",
+    "failed to lookup address",
+    "tcp connect error",
+    "connection refused",
+    "network is unreachable",
+    "error sending request",
+    "timed out",
+    "connection reset",
+    "connection closed",
+];
 
 /// Whether uv's last lines say it couldn't reach the internet.
 pub fn offline(last_lines: &VecDeque<String>) -> bool {
@@ -662,6 +673,19 @@ pub fn after_setup(stop: Stop, last_lines: &VecDeque<String>, update: bool) -> O
         Stop::Failed(error) if error == setup::PACKAGES_FAILED && offline(last_lines) => Some(EngineStatus::WaitingForInternet { update }),
         Stop::Failed(error) => Some(EngineStatus::InstallFailed { error: setup_failure(error, last_lines) }),
     }
+}
+
+/// What setup waiting for the internet tries to reach: uv's package index, and each host the engine's files come from
+/// (a network that lets one through and not another would otherwise set up again every time).
+pub fn online_checks(files: &[FileEntry]) -> Vec<String> {
+    let mut checks = vec!["pypi.org:443".to_string()];
+    for file in files {
+        let check = format!("{}:443", download::host(&file.url));
+        if !checks.contains(&check) {
+            checks.push(check);
+        }
+    }
+    checks
 }
 
 /// Whether a connection to `address` ("host:port") opens within `timeout`: the Mac is online.
@@ -803,6 +827,13 @@ mod tests {
         assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &no_dns), offline);
         let refused = lines(&["  Caused by: tcp connect error", "  Caused by: Connection refused (os error 61)"]);
         assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &refused), offline);
+        // A connection that dropped or stalled partway (flaky Wi-Fi).
+        let timed_out = lines(&["  Caused by: error sending request for url (https://files.pythonhosted.org/x.whl)", "  Caused by: operation timed out"]);
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &timed_out), offline);
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["  Caused by: Connection reset by peer (os error 54)"])), offline);
+        // Not the internet: a file that isn't there.
+        let missing = lines(&["error: Failed to download `x`", "  Caused by: HTTP status client error (404 Not Found) for url (https://files.pythonhosted.org/x.whl)"]);
+        assert_ne!(setup_failure(setup::PACKAGES_FAILED.into(), &missing), offline);
     }
 
     #[test]
@@ -896,8 +927,11 @@ mod tests {
     }
 
     #[test]
-    fn online_means_both_the_package_index_and_the_model_files_answer() {
-        assert_eq!(ONLINE_CHECKS, ["pypi.org:443", "huggingface.co:443"]);
+    fn online_means_the_package_index_and_every_host_of_the_files_answer() {
+        let file = |url: &str| crate::catalog::FileEntry { url: url.into(), path: "x".into(), size: 1, sha256: "0".repeat(64) };
+        let files = [file("https://huggingface.co/a/config.json"), file("https://huggingface.co/a/voices/af.pt"), file("https://example.org/b.bin")];
+        assert_eq!(online_checks(&files), ["pypi.org:443", "huggingface.co:443", "example.org:443"]);
+        assert_eq!(online_checks(&[]), ["pypi.org:443"]);
     }
 
     #[test]

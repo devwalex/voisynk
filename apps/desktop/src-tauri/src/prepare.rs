@@ -45,9 +45,13 @@ pub fn read_archive(archive: &[u8]) -> Result<BTreeMap<PathBuf, Vec<u8>>, String
     Ok(engines)
 }
 
-/// Write the files of `engines` under `source/` (one engine's folder) into `dest`, which is emptied first.
+/// Write the files of `engines` under `source/` (one engine's folder) into `dest`, which is emptied first (or it's an
+/// error: uv would read files the update doesn't have).
 pub fn unpack(engines: &BTreeMap<PathBuf, Vec<u8>>, source: &str, dest: &Path) -> io::Result<()> {
-    let _ = fs::remove_dir_all(dest);
+    match fs::remove_dir_all(dest) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
     fs::create_dir_all(dest)?;
     for (path, bytes) in engines {
         if let Ok(inside) = path.strip_prefix(source) {
@@ -59,26 +63,20 @@ pub fn unpack(engines: &BTreeMap<PathBuf, Vec<u8>>, source: &str, dest: &Path) -
     Ok(())
 }
 
-/// Prepare each engine in the update at `archive` that was set up here (setup::prepare: only what changed). Its code is
-/// unpacked for uv to read into the data folder's update/<id> (emptied first, so one left by a killed app goes too),
-/// and removed afterwards.
+/// Prepare each engine in the update at `archive` that was set up here (setup::prepare: only what changed), its code
+/// unpacked for uv to read into the engine's update/ folder.
 pub fn prepare_update(archive: &[u8], paths: &Paths, host: &dyn Host) -> Result<(), Stop> {
     let engines = read_archive(archive).map_err(Stop::Failed)?;
     let catalog = engines.get(Path::new("catalog.json")).ok_or_else(|| Stop::Failed("The update is incomplete: it has no speech engine catalog.".into()))?;
     let catalog = catalog::parse(&String::from_utf8_lossy(catalog)).map_err(|err| Stop::Failed(format!("The update is incomplete: {err}")))?;
     for engine in &catalog.engines {
         let Some(platform) = engine.platform(&catalog::this_platform()) else { continue };
-        let source = paths.data.join("update").join(&engine.id);
-        let next = Install { source: source.clone(), ..Install::new(paths, engine, platform) };
+        let mut next = Install::new(paths, engine, platform);
         if !next.ever_installed() {
-            continue; // the new version sets it up
+            continue; // the new version sets it up (and nothing is made in its folder meanwhile)
         }
-        let prepared = unpack(&engines, &engine.source, &source)
-            .map_err(|err| Stop::Failed(format!("Couldn't unpack the update's speech engine: {err}")))
-            .and_then(|()| setup::prepare(&next, host));
-        let _ = fs::remove_dir_all(&source);
-        let _ = fs::remove_dir(paths.data.join("update")); // once empty
-        prepared?;
+        next.source = next.update_source();
+        setup::prepare(&next, host, || unpack(&engines, &engine.source, &next.source))?;
     }
     Ok(())
 }
@@ -222,6 +220,17 @@ mod tests {
     }
 
     #[test]
+    fn unpacking_fails_when_what_was_there_can_not_be_removed() {
+        let dest = std::env::temp_dir().join(format!("voisynk-unpack-stuck-{}", std::process::id()));
+        fs::create_dir_all(dest.join("stuck")).unwrap();
+        fs::write(dest.join("stuck/.python-version"), "3.11").unwrap();
+        fs::set_permissions(dest.join("stuck"), std::os::unix::fs::PermissionsExt::from_mode(0o555)).unwrap();
+        assert!(unpack(&BTreeMap::new(), "kokoro", &dest).is_err(), "uv would read the old files");
+        fs::set_permissions(dest.join("stuck"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        fs::remove_dir_all(dest).unwrap();
+    }
+
+    #[test]
     fn unpacks_one_engines_folder() {
         let dest = std::env::temp_dir().join(format!("voisynk-unpack-test-{}", std::process::id()));
         fs::create_dir_all(dest.join("stale")).unwrap();
@@ -258,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn prepares_an_engine_set_up_here_from_the_update_and_leaves_no_unpacked_code() {
+    fn prepares_an_engine_set_up_here_from_the_update() {
         let data = std::env::temp_dir().join(format!("voisynk-prepare-update-{}", std::process::id()));
         let _ = fs::remove_dir_all(&data);
         let home = data.join("engines/kokoro");
@@ -283,7 +292,7 @@ mod tests {
         let envs: Vec<_> = fs::read_dir(home.join("envs")).unwrap().map(|entry| entry.unwrap().path()).collect();
         assert_eq!(envs.len(), 1);
         assert!(envs[0].join(".voisynk-ready").is_file());
-        assert!(!data.join("update").exists(), "the unpacked code is removed");
+        assert_eq!(fs::read_to_string(home.join("update/uv.lock")).unwrap(), "version = 2\n", "unpacked in the engine's folder, for setup to remove");
         assert!(!data.join("engines/other").exists(), "an engine never set up here is left to the new version");
         fs::remove_dir_all(data).unwrap();
     }
@@ -320,6 +329,16 @@ mod tests {
             Stopped::Other(setup::PACKAGES_FAILED.into()),
             "uv failed, not for the internet"
         );
+    }
+
+    #[test]
+    fn a_download_that_timed_out_is_the_internet_out_of_reach() {
+        let (note, cancelled, working) = (|_: &str| {}, || false, || {});
+        let host = Preparing::new(&note, &cancelled, &working);
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "echo 'error: Failed to download `torch==2.8.0`' >&2; echo '  Caused by: error sending request for url (https://files.pythonhosted.org/x.whl)' >&2; echo '  Caused by: operation timed out' >&2; exit 2"]);
+        assert_eq!(host.run(command), Ok(false));
+        assert!(matches!(host.stopped(Stop::Failed(setup::PACKAGES_FAILED.into())), Stopped::Offline(_)));
     }
 
     #[test]

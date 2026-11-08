@@ -172,8 +172,8 @@ impl Curl {
     }
 }
 
-/// The host in `url`, for messages.
-fn host(url: &str) -> &str {
+/// The host in `url`, for messages (and the engine's online check).
+pub fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split(['/', ':']).next().unwrap_or(rest)
 }

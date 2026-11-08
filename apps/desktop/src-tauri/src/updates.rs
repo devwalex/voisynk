@@ -300,6 +300,9 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
             return updates.change(app, |ledger| ledger.install_failed(&version, "Preparing the speech engine stopped unexpectedly. Try again.".into()));
         }
     };
+    if updates.quitting.load(Ordering::SeqCst) {
+        return; // not while the app quits: it could exit halfway through replacing itself
+    }
     match update.install(&archive) {
         Ok(()) => {
             *updates.found.lock().unwrap() = None;
@@ -320,14 +323,14 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
 fn prepare_engines(app: &AppHandle, archive: &[u8], paths: &Paths, engine: &Engine) -> Result<(), Option<String>> {
     let updates = app.state::<Updates>();
     /// Clears `preparing` however preparing ends, a panic included, so quitting doesn't wait for it.
-    struct Preparing<'a>(&'a AtomicBool);
-    impl Drop for Preparing<'_> {
+    struct ClearOnDrop<'a>(&'a AtomicBool);
+    impl Drop for ClearOnDrop<'_> {
         fn drop(&mut self) {
             self.0.store(false, Ordering::SeqCst);
         }
     }
     updates.preparing.store(true, Ordering::SeqCst);
-    let _preparing = Preparing(&updates.preparing);
+    let _preparing = ClearOnDrop(&updates.preparing);
     let note = |line: &str| engine.note(line);
     let cancelled = || updates.quitting.load(Ordering::SeqCst);
     let working = || updates.change(app, Ledger::preparing);

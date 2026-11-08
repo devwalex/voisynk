@@ -122,6 +122,11 @@ impl Install {
         self.home.join("downloads")
     }
 
+    /// Where an update's code for this engine is unpacked, for uv to read while it's prepared.
+    pub fn update_source(&self) -> PathBuf {
+        self.home.join("update")
+    }
+
     /// The environment in envs/ an update prepared for the uv.lock whose sha256 is `lock`, if one is ready: its name.
     fn prepared(&self, lock: &str) -> Option<String> {
         let mut ready: Vec<String> = fs::read_dir(self.home.join("envs"))
@@ -222,7 +227,7 @@ impl Install {
     }
 
     /// Once an install is recorded: remove the environments other than `in_use` (the one an update replaced, or one
-    /// it prepared and never installed), and the downloads an update left. (This version's own setup can so remove
+    /// it prepared and never installed), and the downloads and code an update left. (This version's own setup can so remove
     /// what an update prepared before it's installed; the new version then sets up at its start, as without it.)
     fn clean_up(&self, in_use: &Path) {
         for env in self.environments() {
@@ -231,6 +236,7 @@ impl Install {
             }
         }
         let _ = fs::remove_dir_all(self.downloads());
+        let _ = fs::remove_dir_all(self.update_source());
     }
 
     /// Remove the environments Repair couldn't remove when it set them aside.
@@ -255,7 +261,9 @@ pub fn needs(recorded: Option<&Record>, wanted: &Record) -> Needs {
 /// `uv sync` of the engine's uv.lock into the environment at `env`, with a Python uv downloads into the data folder (never
 /// Homebrew's or the system's, which can change under it). The engine's folder isn't written to: inside the app it
 /// is part of the signed bundle. The packages are compiled to bytecode here, in setup (about 3 s), so the engine, which
-/// runs with PYTHONDONTWRITEBYTECODE, never has to compile them at each start.
+/// runs with PYTHONDONTWRITEBYTECODE, never has to compile them at each start. An older version prepares an update's
+/// environment with this command and marks it ready for the lock alone (`.voisynk-ready`): a change to how
+/// environments are built must change the catalog's method or what the marker holds.
 pub fn uv_sync(install: &Install, uv: &Path, env: &Path) -> Command {
     let mut command = Command::new(uv);
     command
@@ -375,17 +383,19 @@ pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
     Ok(())
 }
 
-/// Prepare an update's engine while the version in use runs on: `next` is the update's copy of the engine (its code
-/// unpacked in `next.source`). If this engine was set up here, a changed uv.lock is installed into envs/<lock>, beside
+/// Prepare an update's engine while the version in use runs on: `next` is the update's copy of the engine, whose code
+/// `unpack` puts in `next.source` (under setup.lock, so two copies of the app never share it; the folder is the
+/// engine's update/, which the next setup removes). If this engine was set up here, a changed uv.lock is installed into envs/<lock>, beside
 /// the environment in use, and changed files are downloaded into downloads/<sha256>; nothing is recorded, so the
 /// version in use is untouched. Setup takes both when the new version starts. The environment in use is never
 /// written to, even when it has the name envs/<lock> (an earlier update's, updated in place since): then the new one
 /// goes into envs/<lock>-2.
-pub fn prepare(next: &Install, host: &dyn Host) -> Result<(), Stop> {
+pub fn prepare(next: &Install, host: &dyn Host, unpack: impl FnOnce() -> io::Result<()>) -> Result<(), Stop> {
     let _lock = take_lock(next, host)?;
     let cancelled = || if host.cancelled() { Err(Stop::Cancelled) } else { Ok(()) };
     cancelled()?;
     let Some(recorded) = next.recorded() else { return Ok(()) }; // never set up here: the new version sets it up
+    unpack().map_err(|err| Stop::Failed(format!("Couldn't unpack the update's speech engine: {err}")))?;
     let wanted = next.wanted().map_err(|err| Stop::Failed(format!("The update is incomplete: its speech engine has no uv.lock ({err}).")))?;
     let environment = match needs(Some(&recorded), &wanted) {
         Needs::Nothing => return Ok(()),
@@ -835,7 +845,7 @@ mod tests {
         python(&install.env());
         let next = next(&install, &dir, "version = 2\n");
         let host = uv_works();
-        prepare(&next, &host).unwrap();
+        prepare(&next, &host, || Ok(())).unwrap();
         let runs = host.runs.lock().unwrap();
         assert_eq!(runs.len(), 1);
         let prepared = install.home.join(prepared_env(&sha("version = 2\n"), "env"));
@@ -853,8 +863,9 @@ mod tests {
         set_up(&install, &uv_works()).unwrap();
         python(&install.env());
         let next = next(&install, &dir, "version = 2\n");
-        prepare(&next, &uv_works()).unwrap();
+        prepare(&next, &uv_works(), || Ok(())).unwrap();
         python(&install.home.join(prepared_env(&sha("version = 2\n"), "env"))); // what uv would have installed
+        fs::create_dir_all(install.home.join("update")).unwrap(); // the update's code, unpacked to prepare it
         let offline = Fake::default(); // uv fails: it mustn't be run
         set_up(&next, &offline).unwrap();
         assert!(offline.runs.lock().unwrap().is_empty());
@@ -862,6 +873,7 @@ mod tests {
         assert_eq!(next.recorded().unwrap(), Record { lock: sha("version = 2\n"), files: next.wanted().unwrap().files, env: Some(name.clone()) });
         assert_eq!(next.interpreter(), install.home.join(&name).join("bin/python"));
         assert!(!install.home.join("env").exists(), "the old environment is removed");
+        assert!(!install.home.join("update").exists(), "and the update's unpacked code");
         assert!(offline.notes.lock().unwrap().contains(&"── Using the environment the update prepared ──".to_string()));
         fs::remove_dir_all(dir).unwrap();
     }
@@ -880,7 +892,7 @@ mod tests {
             sha256: hex(&Sha256::digest([3; 100])),
         });
         let host = uv_works();
-        prepare(&next, &host).unwrap();
+        prepare(&next, &host, || Ok(())).unwrap();
         assert!(host.runs.lock().unwrap().is_empty(), "the same lock: no environment to prepare");
         assert_eq!(fs::read(install.home.join("downloads").join(hex(&Sha256::digest([3; 100])))).unwrap(), [3; 100]);
         assert!(!install.files().join("extra.bin").exists(), "the version in use is untouched");
@@ -894,14 +906,44 @@ mod tests {
     }
 
     #[test]
+    fn the_updates_code_is_unpacked_under_the_lock_and_only_for_an_engine_set_up_here() {
+        let dir = scratch("prepare-unpack");
+        let install = install(&dir);
+        let unpacked = AtomicBool::new(false);
+        let unpack = || {
+            unpacked.store(true, Ordering::SeqCst);
+            Ok(())
+        };
+        prepare(&next(&install, &dir, "version = 2\n"), &uv_works(), unpack).unwrap();
+        assert!(!unpacked.load(Ordering::SeqCst), "never set up here: nothing to unpack");
+        set_up(&install, &uv_works()).unwrap();
+        let lock = hold_lock(&install);
+        let host = uv_works();
+        std::thread::scope(|scope| {
+            let preparing = scope.spawn(|| prepare(&next(&install, &dir, "version = 2\n"), &host, unpack));
+            wait_for_note(&host, "Waiting for another setup");
+            assert!(!unpacked.load(Ordering::SeqCst), "not before the lock");
+            drop(lock);
+            preparing.join().unwrap().unwrap();
+        });
+        assert!(unpacked.load(Ordering::SeqCst));
+        let failing = || Err(io::Error::other("disk full"));
+        assert_eq!(
+            prepare(&next(&install, &dir, "version = 3\n"), &uv_works(), failing),
+            Err(Stop::Failed("Couldn't unpack the update's speech engine: disk full".into()))
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn nothing_is_prepared_for_an_engine_never_set_up_or_unchanged() {
         let dir = scratch("prepare-nothing");
         let install = install(&dir);
         let host = uv_works();
-        prepare(&next(&install, &dir, "version = 2\n"), &host).unwrap();
+        prepare(&next(&install, &dir, "version = 2\n"), &host, || Ok(())).unwrap();
         assert!(host.runs.lock().unwrap().is_empty() && !install.home.join("envs").exists());
         set_up(&install, &uv_works()).unwrap();
-        prepare(&next(&install, &dir, "version = 1\n"), &host).unwrap();
+        prepare(&next(&install, &dir, "version = 1\n"), &host, || Ok(())).unwrap();
         assert!(host.runs.lock().unwrap().is_empty() && host.notes.lock().unwrap().is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
@@ -914,13 +956,13 @@ mod tests {
         python(&install.env());
         let next = next(&install, &dir, "version = 2\n");
         let dropped = Fake::default(); // uv fails partway: the connection dropped
-        assert_eq!(prepare(&next, &dropped), Err(Stop::Failed(PACKAGES_FAILED.into())));
+        assert_eq!(prepare(&next, &dropped, || Ok(())), Err(Stop::Failed(PACKAGES_FAILED.into())));
         let prepared = install.home.join(prepared_env(&sha("version = 2\n"), "env"));
         python(&prepared); // uv got this far
         assert!(!ready(&prepared, &sha("version = 2\n")));
 
         let again = uv_works();
-        prepare(&next, &again).unwrap();
+        prepare(&next, &again, || Ok(())).unwrap();
         assert_eq!(again.runs.lock().unwrap().len(), 1, "Retry finishes it");
         assert!(ready(&prepared, &sha("version = 2\n")));
         fs::remove_dir_all(dir).unwrap();
@@ -958,7 +1000,7 @@ mod tests {
         fs::write(install.record_path(), serde_json::to_vec(&record).unwrap()).unwrap();
         let next = next(&install, &dir, "version = 2\n");
         let host = uv_works();
-        prepare(&next, &host).unwrap();
+        prepare(&next, &host, || Ok(())).unwrap();
         assert_eq!(host.runs.lock().unwrap().len(), 1);
         assert_eq!(fs::read_to_string(install.home.join(&name).join(READY)).unwrap(), sha("version = 1\n"), "untouched");
         let beside = install.home.join(format!("{name}-2"));
