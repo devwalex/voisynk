@@ -1043,6 +1043,7 @@ pub fn run() {
         .expect("error while building Voisynk")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                updates::cancel(app); // first: stopping the engine can take seconds
                 end_highlight(app);
                 app.state::<AppState>().engine.shutdown();
                 updates::shutdown(app);

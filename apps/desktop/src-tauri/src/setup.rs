@@ -196,9 +196,14 @@ impl Install {
         Ok(())
     }
 
-    /// Every environment folder: `env` and envs/*.
+    /// Every environment folder: `env` and the folders in envs/ (not the files Finder leaves there).
     fn environments(&self) -> Vec<PathBuf> {
-        let prepared = fs::read_dir(self.home.join("envs")).into_iter().flatten().flatten().map(|entry| entry.path());
+        let prepared = fs::read_dir(self.home.join("envs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path());
         std::iter::once(self.home.join(ENV)).chain(prepared).collect()
     }
 
@@ -217,7 +222,8 @@ impl Install {
     }
 
     /// Once an install is recorded: remove the environments other than `in_use` (the one an update replaced, or one
-    /// it prepared and never installed), and the downloads an update left.
+    /// it prepared and never installed), and the downloads an update left. (This version's own setup can so remove
+    /// what an update prepared before it's installed; the new version then sets up at its start, as without it.)
     fn clean_up(&self, in_use: &Path) {
         for env in self.environments() {
             if env != in_use && env.exists() {
@@ -231,7 +237,7 @@ impl Install {
     fn sweep_discarded(&self) {
         for entry in fs::read_dir(&self.home).into_iter().flatten().flatten() {
             if entry.file_name().to_string_lossy().starts_with(".env-discarded-") {
-                let _ = fs::remove_dir_all(entry.path());
+                let _ = fs::remove_dir_all(entry.path()).or_else(|_| fs::remove_file(entry.path()));
             }
         }
     }
@@ -283,6 +289,7 @@ fn take_lock(install: &Install, host: &dyn Host) -> Result<File, Stop> {
             Err(TryLockError::WouldBlock) => {
                 if !waiting {
                     host.note("── Waiting for another setup to finish ──");
+                    host.progress(Step::Environment, 0, 0); // work under way, for what the windows show
                     waiting = true;
                 }
                 if host.cancelled() {
@@ -338,7 +345,8 @@ pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
         if let Some(prepared) = install.prepared(&wanted.lock) {
             host.note("── Using the environment the update prepared ──");
             env = prepared;
-        } else {
+        } else if !ready(&install.home.join(&env), &wanted.lock) {
+            // (Ready already when uv finished and the files didn't: setup then runs again without uv.)
             sync(install, host, &install.home.join(&env), &wanted.lock)?;
             cancelled()?;
         }
@@ -734,7 +742,8 @@ mod tests {
             drop(lock);
             assert_eq!(waiter.join().unwrap(), Ok(()));
         });
-        assert!(host.runs.lock().unwrap().is_empty() && host.progress.lock().unwrap().is_empty());
+        assert!(host.runs.lock().unwrap().is_empty());
+        assert_eq!(*host.progress.lock().unwrap(), [(Step::Environment, 0, 0)], "only that it waited");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -959,6 +968,35 @@ mod tests {
         set_up(&next, &Fake::default()).unwrap();
         assert_eq!(next.recorded().unwrap().env, Some(format!("{name}-2")));
         assert!(!install.home.join(&name).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_setup_after_one_that_installed_the_lock_but_not_the_files_runs_no_uv() {
+        let dir = scratch("ready-in-place");
+        let install = install(&dir);
+        python(&install.env());
+        fs::write(install.env().join(READY), install.wanted().unwrap().lock).unwrap(); // uv finished; then the files failed
+        let host = uv_works();
+        set_up(&install, &host).unwrap();
+        assert!(host.runs.lock().unwrap().is_empty());
+        assert!(install.ever_installed());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn finders_files_in_envs_are_not_environments() {
+        let dir = scratch("ds-store");
+        let install = install(&dir);
+        set_up(&install, &uv_works()).unwrap();
+        fs::create_dir_all(install.home.join("envs")).unwrap();
+        fs::write(install.home.join("envs/.DS_Store"), "x").unwrap();
+        fs::write(install.home.join(".env-discarded-1"), "x").unwrap(); // left by an earlier version
+        python(&install.home.join("envs/0123456789abcdef"));
+        fs::write(dir.join("source/uv.lock"), "version = 2\n").unwrap();
+        set_up(&install, &uv_works()).unwrap();
+        assert!(!install.home.join("envs/0123456789abcdef").exists());
+        assert!(leftovers(&install).is_empty(), "nothing set aside is left behind");
         fs::remove_dir_all(dir).unwrap();
     }
 

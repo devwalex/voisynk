@@ -1,27 +1,26 @@
 //! Preparing an update's speech engines before the update replaces the app (updates::install): the new version's
 //! catalog and engine code are read from the downloaded Voisynk.app.tar.gz, and setup::prepare installs what changed
-//! beside the engine in use, so the new version starts without the internet.
+//! beside the engine in use, so the new version starts without the internet. Preparing is a head start: only the
+//! internet out of reach stops the update (installed anyway, the new version would start without speech); any other
+//! problem, such as a catalog this version can't read, is left to the new version's own setup when it starts.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
 use crate::catalog;
 use crate::download::Stop;
-use crate::engine;
+use crate::engine::{self, LAST_LINES};
 use crate::paths::Paths;
 use crate::setup::{self, Host, Install, Step};
 
 /// Where the engines are in the app: Voisynk.app/Contents/Resources/engines.
 const ENGINES: &str = "Contents/Resources/engines/";
-
-/// How many of uv's last lines a failure's message looks at.
-const LAST_LINES: usize = 12;
 
 /// The engines' files in the update's archive (catalog.json and each engine's folder), by their path in engines/.
 pub fn read_archive(archive: &[u8]) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
@@ -60,24 +59,40 @@ pub fn unpack(engines: &BTreeMap<PathBuf, Vec<u8>>, source: &str, dest: &Path) -
     Ok(())
 }
 
-/// Prepare each engine in the update at `archive` (setup::prepare: only those set up here, and only what changed).
-/// Each engine's code is unpacked into a folder of its own in the system's temporary folder, for uv to read, and
-/// removed afterwards.
+/// Prepare each engine in the update at `archive` that was set up here (setup::prepare: only what changed). Its code is
+/// unpacked for uv to read into the data folder's update/<id> (emptied first, so one left by a killed app goes too),
+/// and removed afterwards.
 pub fn prepare_update(archive: &[u8], paths: &Paths, host: &dyn Host) -> Result<(), Stop> {
     let engines = read_archive(archive).map_err(Stop::Failed)?;
     let catalog = engines.get(Path::new("catalog.json")).ok_or_else(|| Stop::Failed("The update is incomplete: it has no speech engine catalog.".into()))?;
     let catalog = catalog::parse(&String::from_utf8_lossy(catalog)).map_err(|err| Stop::Failed(format!("The update is incomplete: {err}")))?;
     for engine in &catalog.engines {
         let Some(platform) = engine.platform(&catalog::this_platform()) else { continue };
-        let source = std::env::temp_dir().join(format!("voisynk-update-{}-{}", engine.id, std::process::id()));
+        let source = paths.data.join("update").join(&engine.id);
         let next = Install { source: source.clone(), ..Install::new(paths, engine, platform) };
+        if !next.ever_installed() {
+            continue; // the new version sets it up
+        }
         let prepared = unpack(&engines, &engine.source, &source)
             .map_err(|err| Stop::Failed(format!("Couldn't unpack the update's speech engine: {err}")))
             .and_then(|()| setup::prepare(&next, host));
         let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir(paths.data.join("update")); // once empty
         prepared?;
     }
     Ok(())
+}
+
+/// What a preparation that stopped means for the update.
+#[derive(Debug, PartialEq)]
+pub enum Stopped {
+    /// The app is quitting.
+    Quitting,
+    /// The internet was out of reach: the update waits (a message for Settings), as installing it would leave the new
+    /// version without speech until the Mac is online.
+    Offline(String),
+    /// Anything else (a message for the log): the update installs, and the new version sets its engine up itself.
+    Other(String),
 }
 
 /// Setup's view of preparing an update: uv's output goes to the engine log (its last lines are kept for a failure's
@@ -103,17 +118,22 @@ impl<'a> Preparing<'a> {
         }
     }
 
-    /// What Settings says for `stop` (in setup's words: see engine::setup_failure), or None when it was cancelled.
-    pub fn failure(&self, stop: Stop) -> Option<String> {
+    /// What stopping with `stop` means for the update, in setup's words (see engine::setup_failure).
+    pub fn stopped(&self, stop: Stop) -> Stopped {
+        let last_lines = self.last_lines.lock().unwrap();
         match stop {
-            Stop::Cancelled => None,
-            Stop::Failed(error) | Stop::Offline(error) => Some(engine::setup_failure(error, &self.last_lines.lock().unwrap())),
+            Stop::Cancelled => Stopped::Quitting,
+            Stop::Offline(error) => Stopped::Offline(error),
+            Stop::Failed(error) if error == setup::PACKAGES_FAILED && engine::offline(&last_lines) => Stopped::Offline(engine::setup_failure(error, &last_lines)),
+            Stop::Failed(error) => Stopped::Other(engine::setup_failure(error, &last_lines)),
         }
     }
 }
 
 impl Host for Preparing<'_> {
-    /// Run uv to its end, in its own process group so a cancel stops all of it.
+    /// Run uv to its end, in its own process group so a cancel stops all of it. A cancel means the app is quitting:
+    /// uv is killed at once (the environment it leaves isn't marked ready, and the next preparation finishes it), as
+    /// the app waits for it only briefly.
     fn run(&self, mut command: Command) -> Result<bool, Stop> {
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(unix)]
@@ -133,7 +153,7 @@ impl Host for Preparing<'_> {
                 match child.try_wait() {
                     Ok(Some(status)) => return Ok(status.success()),
                     Ok(None) if (self.cancelled)() => {
-                        engine::terminate(child);
+                        kill(child);
                         return Err(Stop::Cancelled);
                     }
                     Ok(None) => thread::sleep(Duration::from_millis(200)),
@@ -157,6 +177,14 @@ impl Host for Preparing<'_> {
     fn note(&self, line: &str) {
         (self.note)(line);
     }
+}
+
+/// Kill a process group at once, and reap its leader (while unreaped, the group's number can't be anyone else's).
+fn kill(mut child: Child) {
+    let group = format!("-{}", child.id());
+    let _ = Command::new("kill").args(["-KILL", "--", &group]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(test)]
@@ -208,20 +236,90 @@ mod tests {
         fs::remove_dir_all(dest).unwrap();
     }
 
-    #[test]
-    fn an_update_without_a_catalog_is_incomplete() {
-        let paths = Paths {
+    /// Paths with the data folder at `data`, and `uv` as uv.
+    fn paths(data: &Path, uv: &str) -> Paths {
+        Paths {
             engines: PathBuf::from("/nowhere"),
             helper: Err(String::new()),
-            uv: Err(String::new()),
-            data: std::env::temp_dir().join("voisynk-prepare-test-unused"),
+            uv: Ok(PathBuf::from(uv)),
+            data: data.to_path_buf(),
             uv_cache: PathBuf::from("/nowhere"),
             log: PathBuf::from("/nowhere"),
-        };
+        }
+    }
+
+    #[test]
+    fn an_update_without_a_catalog_is_incomplete() {
         let (note, cancelled, working) = (|_: &str| {}, || false, || {});
         let host = Preparing::new(&note, &cancelled, &working);
         let update = archive(&[("Voisynk.app/Contents/Info.plist", b"plist")]);
-        assert_eq!(prepare_update(&update, &paths, &host), Err(Stop::Failed("The update is incomplete: it has no speech engine catalog.".into())));
+        let data = std::env::temp_dir().join("voisynk-prepare-test-unused");
+        assert_eq!(prepare_update(&update, &paths(&data, "/nowhere"), &host), Err(Stop::Failed("The update is incomplete: it has no speech engine catalog.".into())));
+    }
+
+    #[test]
+    fn prepares_an_engine_set_up_here_from_the_update_and_leaves_no_unpacked_code() {
+        let data = std::env::temp_dir().join(format!("voisynk-prepare-update-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        let home = data.join("engines/kokoro");
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join("installed.json"), r#"{ "lock": "old", "files": "old" }"#).unwrap();
+        let catalog = format!(
+            r#"{{ "engines": [
+                {{ "id": "kokoro", "name": "Kokoro", "source": "kokoro", "platforms": {{ "{}": {{ "environment": {{ "method": "uv-lock" }}, "files": [], "run": ["server.py"] }} }} }},
+                {{ "id": "other", "name": "Other", "source": "other", "platforms": {{ "{}": {{ "environment": {{ "method": "uv-lock" }}, "files": [], "run": ["server.py"] }} }} }}
+            ] }}"#,
+            catalog::this_platform(),
+            catalog::this_platform()
+        );
+        let update = archive(&[
+            ("Voisynk.app/Contents/Resources/engines/catalog.json", catalog.as_bytes()),
+            ("Voisynk.app/Contents/Resources/engines/kokoro/uv.lock", b"version = 2\n"),
+            ("Voisynk.app/Contents/Resources/engines/other/uv.lock", b"version = 1\n"),
+        ]);
+        let (note, cancelled, working) = (|_: &str| {}, || false, || {});
+        let host = Preparing::new(&note, &cancelled, &working);
+        prepare_update(&update, &paths(&data, "/usr/bin/true"), &host).unwrap(); // a uv that succeeds and installs nothing
+        let envs: Vec<_> = fs::read_dir(home.join("envs")).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(envs.len(), 1);
+        assert!(envs[0].join(".voisynk-ready").is_file());
+        assert!(!data.join("update").exists(), "the unpacked code is removed");
+        assert!(!data.join("engines/other").exists(), "an engine never set up here is left to the new version");
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn skips_archive_entries_that_would_leave_the_engines_folder() {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        for name in ["Voisynk.app/Contents/Resources/engines/../../MacOS/evil", "Voisynk.app/Contents/Resources/engines/kokoro/uv.lock"] {
+            let mut header = tar::Header::new_gnu();
+            header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name.as_bytes()); // as written, unchecked
+            header.set_size(1);
+            header.set_mode(0o644);
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_cksum();
+            tar.append(&header, &b"x"[..]).unwrap();
+        }
+        let engines = read_archive(&tar.into_inner().unwrap().finish().unwrap()).unwrap();
+        assert_eq!(engines.keys().collect::<Vec<_>>(), [Path::new("kokoro/uv.lock")]);
+    }
+
+    #[test]
+    fn only_the_internet_out_of_reach_stops_an_update() {
+        let (note, cancelled, working) = (|_: &str| {}, || false, || {});
+        let host = Preparing::new(&note, &cancelled, &working);
+        assert_eq!(host.stopped(Stop::Cancelled), Stopped::Quitting);
+        let offline = "Couldn't reach huggingface.co: check your internet connection.";
+        assert_eq!(host.stopped(Stop::Offline(offline.into())), Stopped::Offline(offline.into()));
+        assert_eq!(
+            host.stopped(Stop::Failed("The engine catalog is malformed: unknown variant `conda`".into())),
+            Stopped::Other("The engine catalog is malformed: unknown variant `conda`".into())
+        );
+        assert_eq!(
+            host.stopped(Stop::Failed(setup::PACKAGES_FAILED.into())),
+            Stopped::Other(setup::PACKAGES_FAILED.into()),
+            "uv failed, not for the internet"
+        );
     }
 
     #[test]
@@ -235,11 +333,9 @@ mod tests {
         assert_eq!(host.run(command), Ok(false));
         assert_eq!(notes.lock().unwrap().len(), 2);
         assert_eq!(
-            host.failure(Stop::Failed(setup::PACKAGES_FAILED.into())),
-            Some("Couldn't download the speech engine's Python or packages: check your internet connection.".into())
+            host.stopped(Stop::Failed(setup::PACKAGES_FAILED.into())),
+            Stopped::Offline("Couldn't download the speech engine's Python or packages: check your internet connection.".into())
         );
-        assert_eq!(host.failure(Stop::Offline("Couldn't reach huggingface.co: check your internet connection.".into())), Some("Couldn't reach huggingface.co: check your internet connection.".into()));
-        assert_eq!(host.failure(Stop::Cancelled), None);
     }
 
     #[test]
@@ -254,9 +350,9 @@ mod tests {
         assert_eq!(worked.load(Ordering::SeqCst), 1);
         quitting.store(true, Ordering::SeqCst);
         let started = std::time::Instant::now();
-        let mut command = Command::new("/bin/sleep");
-        command.arg("30");
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "trap '' TERM; sleep 30"]); // a uv slow to stop
         assert_eq!(host.run(command), Err(Stop::Cancelled));
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(2), "stopped at once, so it can't outlive the app");
     }
 }

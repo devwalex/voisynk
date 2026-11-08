@@ -17,7 +17,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::engine::Engine;
 use crate::paths::Paths;
-use crate::prepare::{self, Preparing};
+use crate::prepare::{self, Stopped};
 
 /// How often the app looks for a new version while "Check for updates automatically" is on.
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -25,7 +25,7 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(30);
 /// How often the timer looks at the clock: a sleeping thread doesn't count the time the Mac is asleep, the clock does.
 const TICK: Duration = Duration::from_secs(15 * 60);
-/// How long quitting waits for preparing to stop (uv and curl are stopped within 200 ms).
+/// How long quitting waits for preparing to stop (it notices within 200 ms, and kills uv or curl at once).
 const PREPARE_STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// What Settings shows about updates ("update-state" events).
@@ -295,7 +295,10 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
         Ok((Ok(()), archive)) => archive,
         Ok((Err(None), _)) => return, // quitting
         Ok((Err(Some(error)), _)) => return updates.change(app, |ledger| ledger.install_failed(&version, error)),
-        Err(err) => return updates.change(app, |ledger| ledger.install_failed(&version, err.to_string())),
+        Err(err) => {
+            eprintln!("Voisynk: updates: preparing {version} stopped: {err}");
+            return updates.change(app, |ledger| ledger.install_failed(&version, "Preparing the speech engine stopped unexpectedly. Try again.".into()));
+        }
     };
     match update.install(&archive) {
         Ok(()) => {
@@ -312,24 +315,43 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
 }
 
 /// Prepare the speech engines of the update in `archive` (prepare.rs), showing "Preparing…" once there's something to
-/// set up. Err: what Settings says, or None when it was stopped by quitting.
+/// set up. Err: what Settings says when the internet was out of reach, or None when it was stopped by quitting. Any
+/// other problem is only logged: the update installs, and the new version sets its engine up itself.
 fn prepare_engines(app: &AppHandle, archive: &[u8], paths: &Paths, engine: &Engine) -> Result<(), Option<String>> {
     let updates = app.state::<Updates>();
+    /// Clears `preparing` however preparing ends, a panic included, so quitting doesn't wait for it.
+    struct Preparing<'a>(&'a AtomicBool);
+    impl Drop for Preparing<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
     updates.preparing.store(true, Ordering::SeqCst);
+    let _preparing = Preparing(&updates.preparing);
     let note = |line: &str| engine.note(line);
     let cancelled = || updates.quitting.load(Ordering::SeqCst);
     let working = || updates.change(app, Ledger::preparing);
-    let host = Preparing::new(&note, &cancelled, &working);
-    let prepared = prepare::prepare_update(archive, paths, &host).map_err(|stop| host.failure(stop));
-    updates.preparing.store(false, Ordering::SeqCst);
-    if let Err(Some(error)) = &prepared {
-        engine.note(&format!("── Couldn't prepare the update: {error} ──"));
+    let host = prepare::Preparing::new(&note, &cancelled, &working);
+    let Err(stop) = prepare::prepare_update(archive, paths, &host) else { return Ok(()) };
+    match host.stopped(stop) {
+        Stopped::Quitting => Err(None),
+        Stopped::Offline(error) => {
+            engine.note(&format!("── Couldn't prepare the update: {error} ──"));
+            Err(Some(error))
+        }
+        Stopped::Other(error) => {
+            engine.note(&format!("── Couldn't prepare the update ({error}): the new version sets its engine up when it starts ──"));
+            Ok(())
+        }
     }
-    prepared
 }
 
-/// When the app quits: stop preparing an update's engine, and wait up to 3 s for uv or curl to end, so neither
-/// outlives the app.
+/// When the app starts quitting: stop preparing an update's engine (its uv or curl is killed within 200 ms).
+pub fn cancel(app: &AppHandle) {
+    app.state::<Updates>().quitting.store(true, Ordering::SeqCst);
+}
+
+/// When the app quits, after `cancel`: wait up to 3 s for preparing to end, so neither uv nor curl outlives the app.
 pub fn shutdown(app: &AppHandle) {
     let updates = app.state::<Updates>();
     updates.quitting.store(true, Ordering::SeqCst);

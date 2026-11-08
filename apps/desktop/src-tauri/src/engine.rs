@@ -59,8 +59,8 @@ pub fn is_ready(line: &str) -> bool {
     line.contains("warm-up done") || line.contains("warm-up failed")
 }
 
-/// How many of the engine's last log lines a failure shows.
-const LAST_LINES: usize = 12;
+/// How many of the engine's last log lines (or uv's) a failure shows.
+pub const LAST_LINES: usize = 12;
 
 /// How big the engine log grows before a new one starts (the old one is kept as engine.log.1).
 const LOG_LIMIT: u64 = 10 * 1024 * 1024;
@@ -71,8 +71,9 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 /// How long quitting waits for a cancelled setup to end (a download notices within 200 ms).
 const SETUP_STOP_WAIT: Duration = Duration::from_secs(3);
 
-/// What setup waiting for the internet tries to reach (uv's package index), how often, and for how long each time.
-const ONLINE_CHECK: &str = "pypi.org:443";
+/// What setup waiting for the internet tries to reach (uv's package index, and where the catalog's files come from:
+/// a network that lets one through and not the other would set up again every time), how often, and for how long.
+const ONLINE_CHECKS: [&str; 2] = ["pypi.org:443", "huggingface.co:443"];
 const ONLINE_EVERY: Duration = Duration::from_secs(30);
 const ONLINE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -338,7 +339,7 @@ impl Engine {
                     drop(inner);
                     engine.publish(change);
                     if waiting {
-                        engine.wait_for_internet(device, generation);
+                        engine.wait_for_internet(device, generation, update);
                     }
                 }
             }
@@ -349,8 +350,8 @@ impl Engine {
     }
 
     /// While setup waits for the internet: every 30 s, see whether the Mac is online, and once it is, set up again,
-    /// unless the engine was started, stopped or repaired meanwhile, or the app quit.
-    fn wait_for_internet(&self, device: String, generation: u64) {
+    /// unless the engine was started, stopped or repaired meanwhile, or the app quit. `update`: as for set_up.
+    fn wait_for_internet(&self, device: String, generation: u64, update: bool) {
         let engine = self.clone();
         thread::spawn(move || loop {
             let waited = Instant::now();
@@ -360,11 +361,11 @@ impl Engine {
                 }
                 thread::sleep(Duration::from_millis(500));
             }
-            if reachable(ONLINE_CHECK, ONLINE_TIMEOUT) {
+            if ONLINE_CHECKS.iter().all(|address| reachable(address, ONLINE_TIMEOUT)) {
                 let _lifecycle = engine.lifecycle.lock().unwrap();
                 if engine.current(generation) {
                     engine.note("── Online again: setting up ──");
-                    engine.begin(&device, false);
+                    engine.begin(&device, update);
                 }
                 return;
             }
@@ -648,7 +649,7 @@ pub fn after_exit(restarts: u32) -> AfterExit {
 const OFFLINE_SIGNS: [&str; 5] = ["dns error", "failed to lookup address", "tcp connect error", "connection refused", "network is unreachable"];
 
 /// Whether uv's last lines say it couldn't reach the internet.
-fn offline(last_lines: &VecDeque<String>) -> bool {
+pub fn offline(last_lines: &VecDeque<String>) -> bool {
     last_lines.iter().any(|line| OFFLINE_SIGNS.iter().any(|sign| line.to_lowercase().contains(sign)))
 }
 
@@ -892,6 +893,11 @@ mod tests {
             Some(EngineStatus::InstallFailed { error: "Couldn't save x: is the disk full?".into() })
         );
         assert_eq!(after_setup(Stop::Cancelled, &no_dns, true), None);
+    }
+
+    #[test]
+    fn online_means_both_the_package_index_and_the_model_files_answer() {
+        assert_eq!(ONLINE_CHECKS, ["pypi.org:443", "huggingface.co:443"]);
     }
 
     #[test]

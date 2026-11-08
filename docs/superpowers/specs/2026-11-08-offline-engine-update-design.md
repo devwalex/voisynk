@@ -14,7 +14,7 @@ An update that changes the speech engine's packages or files gets them while it'
 | --- | --- |
 | When the new engine is set up | **During "Update and restart"**, after the download and before the app is replaced: the update is downloaded online anyway. |
 | Where | **A second environment beside the one in use** (`engines/<id>/envs/<lock>`); the running engine is never touched, and the new version runs from the ready one. Rejected: only filling uv's download cache ahead (in `~/Library/Caches`, which cleaner apps empty); updating the environment in place before the restart (it changes files under an engine that's speaking). |
-| If preparing fails | **Nothing is installed**: Settings says "Couldn't update to 0.2.0" with Retry, and the current version keeps working. |
+| If preparing fails | **Because the internet is out of reach: nothing is installed**: Settings says "Couldn't update to 0.2.0" with Retry, and the current version keeps working. **For any other reason** (a catalog or `uv.lock` this version can't read, a package that won't install): logged, and the update installs; the new version sets its engine up itself when it starts, as before. Preparing is a head start, and it must never block updates for good. |
 | When a new version still can't set up offline | **It says it needs the internet once, and finishes by itself** once the Mac is online (a quiet check every 30 s). Rejected: keeping the previous version's engine running (every app change would have to keep working with older engines; §27 changed the engine's interface); "setup failed" with Retry, as today. |
 
 ## How it works
@@ -27,11 +27,11 @@ An update that changes the speech engine's packages or files gets them while it'
 2. **Read the new version's engines** from the archive, in memory (`flate2` and `tar`, already built for the plugin, added as our own dependencies): `Voisynk.app/Contents/Resources/engines/catalog.json`, and for each engine that is installed here (has `installed.json`), its folder `engines/<source>/` (`pyproject.toml`, `uv.lock`, `.python-version`, the code).
 3. **Compare** each engine's wanted record (the sha256 of the new `uv.lock` and of its new file list, as `Install::wanted` computes) with `installed.json`:
    - The same: nothing to prepare (most updates).
-   - **The lock differs:** unpack that engine's folder into a folder of its own in the system's temporary folder and run setup's `uv sync` with it as the project, into `engines/<id>/envs/<first 16 hex of the lock's sha256>`, under the engine's `setup.lock`. On success, write `.voisynk-ready` (holding the lock's sha256) inside the environment. (The engine's `pyproject.toml` has no build system, so the project itself isn't installed there, and the temporary folder is removed afterwards.) A new `.python-version` is downloaded into the shared `python` folder as usual. The environment in use is never written to: if it has the name `envs/<lock>` (an earlier update's, updated in place to another lock since, when the user went back a version), the new one goes into `envs/<lock>-2`. Nothing is installed when an environment in `envs/` is already ready for the lock.
+   - **The lock differs:** unpack that engine's folder into the data folder's `update/<id>` (emptied first) and run setup's `uv sync` with it as the project, into `engines/<id>/envs/<first 16 hex of the lock's sha256>`, under the engine's `setup.lock`. On success, write `.voisynk-ready` (holding the lock's sha256) inside the environment. (The engine's `pyproject.toml` has no build system, so the project itself isn't installed there, and the temporary folder is removed afterwards.) A new `.python-version` is downloaded into the shared `python` folder as usual. The environment in use is never written to: if it has the name `envs/<lock>` (an earlier update's, updated in place to another lock since, when the user went back a version), the new one goes into `envs/<lock>-2`. Nothing is installed when an environment in `envs/` is already ready for the lock.
    - Checked on the user's Mac: uv built a second environment from the installed app's cache in 8 s, offline, using about 0 MB more disk (macOS clones the cached files).
    - **The file list differs:** each file not already present with its sha256 is downloaded into `engines/<id>/downloads/<sha256>` (checked, resumed, as setup downloads them).
    - Settings and the menu show "Preparing the speech engine for 0.2.0…" (a new `UpdateState::Preparing { version }`; the menu still says "Update to 0.2.0…").
-4. **If preparing fails** or is cancelled (quitting cancels it, as it cancels setup, waiting up to 3 s for uv or curl to stop): `Failed { error, version }` with setup's own message (such as "Couldn't download the speech engine's Python or packages: check your internet connection."), under "Couldn't update to 0.2.0", with Retry. Nothing is installed; the temporary folder is removed.
+4. **If preparing can't reach the internet:** `Failed { error, version }` with setup's own message (such as "Couldn't download the speech engine's Python or packages: check your internet connection."), under "Couldn't update to 0.2.0", with Retry; nothing is installed. **Any other failure** is logged and the update installs. **Quitting** cancels it first thing (uv and curl are killed at once; an unfinished environment isn't marked ready) and waits up to 3 s. The unpacked code is removed in every case.
 5. **Install** the bytes (`Update::install`) and restart once no reading plays, as now.
 
 ### When the new version starts (`setup.rs`)
@@ -47,7 +47,7 @@ An update that changes the speech engine's packages or files gets them while it'
 - A setup that failed because the Mac is offline (uv's offline signs, as `setup_failure` reads them, or a file download that couldn't connect) becomes a new status, **`WaitingForInternet { update }`**, not `InstallFailed`:
   - Settings, the panel and the Welcome window: "Voisynk needs the internet once to update the speech engine. It finishes by itself when you're online." (For a first install: "Voisynk needs the internet to set up the speech engine. …") Retry and the log stay.
   - The menu: "Waiting for the internet…".
-- **While waiting**, every 30 s a thread tries a TCP connection (3 s timeout) to `pypi.org:443`. When it connects, setup runs again, showing its steps; if it fails offline again, it goes back to waiting. Nothing else changes on screen between tries.
+- **While waiting**, every 30 s a thread tries TCP connections (3 s timeout) to `pypi.org:443` and `huggingface.co:443`, where the packages and the files come from (a network that lets only one through would otherwise set up again every 30 s). When it connects, setup runs again, showing its steps; if it fails offline again, it goes back to waiting. Nothing else changes on screen between tries.
 - Any other failure (the disk is full, a package that won't install) stays `InstallFailed`, with Retry.
 
 ## Error handling
@@ -58,7 +58,8 @@ An update that changes the speech engine's packages or files gets them while it'
 | Quitting while preparing | Cancelled; nothing installed; the next Retry continues. |
 | Repair while preparing | Repair waits about a second for `setup.lock`, then says a setup is finishing (as today). |
 | The update has no engine changes | No preparing; installs as now. |
-| The archive has no catalog, or no `uv.lock` for an engine set up here | "The update is incomplete: …". Nothing is installed. |
+| The archive has no catalog, or no `uv.lock` for an engine set up here, or a catalog this version can't read | Logged ("The update is incomplete: …"); the update installs, and the new version sets up at its start. |
+| An older version runs after a newer one recorded `envs/<…>` | It ignores the field and starts `env`'s Python, which is gone: "Couldn't start… Repair installs it again", and Repair does (its Repair leaves `envs/` behind). Rare: only going back to a version from before this one. |
 | A new version installed from a `.dmg` while offline | `WaitingForInternet`; finishes by itself online. |
 | uv's cache was emptied after preparing | Nothing: the prepared environment doesn't need the cache. |
 | The prepared environment was deleted by hand | As a `.dmg` installed offline (the environment in use is updated in place, online). |
