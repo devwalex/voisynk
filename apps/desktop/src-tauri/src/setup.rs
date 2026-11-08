@@ -398,7 +398,10 @@ pub fn prepare(next: &Install, host: &dyn Host, unpack: impl FnOnce() -> io::Res
     unpack().map_err(|err| Stop::Failed(format!("Couldn't unpack the update's speech engine: {err}")))?;
     let wanted = next.wanted().map_err(|err| Stop::Failed(format!("The update is incomplete: its speech engine has no uv.lock ({err}).")))?;
     let environment = match needs(Some(&recorded), &wanted) {
-        Needs::Nothing => return Ok(()),
+        Needs::Nothing => {
+            let _ = fs::remove_dir_all(&next.source); // most updates: the unpacked code isn't needed
+            return Ok(());
+        }
         Needs::Setup { environment } => environment,
     };
     host.note(&format!("── Preparing {} for the update ──", next.name));
@@ -943,8 +946,10 @@ mod tests {
         prepare(&next(&install, &dir, "version = 2\n"), &host, || Ok(())).unwrap();
         assert!(host.runs.lock().unwrap().is_empty() && !install.home.join("envs").exists());
         set_up(&install, &uv_works()).unwrap();
-        prepare(&next(&install, &dir, "version = 1\n"), &host, || Ok(())).unwrap();
+        let unchanged = next(&install, &dir, "version = 1\n");
+        prepare(&unchanged, &host, || Ok(())).unwrap();
         assert!(host.runs.lock().unwrap().is_empty() && host.notes.lock().unwrap().is_empty());
+        assert!(!unchanged.source.exists(), "the unpacked code goes at once when there's nothing to prepare");
         fs::remove_dir_all(dir).unwrap();
     }
 

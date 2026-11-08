@@ -644,24 +644,28 @@ pub fn after_exit(restarts: u32) -> AfterExit {
     if restarts == 0 { AfterExit::Restart } else { AfterExit::Fail }
 }
 
-/// What uv says when it can't reach the internet: no DNS (Wi-Fi off), no connection, or one that dropped or stalled
-/// ("error sending request" is the HTTP client's word for a failed connection or transfer; an HTTP error status, such
-/// as a 404, is worded otherwise, and isn't the internet).
-const OFFLINE_SIGNS: [&str; 9] = [
+/// What uv says when it can't reach the internet: no DNS (Wi-Fi off), no connection, or one that stalled or dropped
+/// partway (flaky Wi-Fi; uv 0.11's own words for a download, checked against a server that stalls and one that hangs
+/// up). Not "timed out" alone, which is also a slow Mac compiling bytecode, nor "error sending request", which also
+/// wraps a certificate a network replaced: neither is fixed by waiting for the internet.
+const OFFLINE_SIGNS: [&str; 10] = [
     "dns error",
     "failed to lookup address",
     "tcp connect error",
     "connection refused",
     "network is unreachable",
-    "error sending request",
-    "timed out",
+    "operation timed out",
+    "network timeout",
     "connection reset",
     "connection closed",
+    "end of file before message length reached",
 ];
 
-/// Whether uv's last lines say it couldn't reach the internet.
+/// Whether uv's last lines say it couldn't reach the internet. They're read as one text, as uv wraps its messages at
+/// 80 columns.
 pub fn offline(last_lines: &VecDeque<String>) -> bool {
-    last_lines.iter().any(|line| OFFLINE_SIGNS.iter().any(|sign| line.to_lowercase().contains(sign)))
+    let said = last_lines.iter().map(|line| line.trim()).collect::<Vec<_>>().join(" ").to_lowercase();
+    OFFLINE_SIGNS.iter().any(|sign| said.contains(sign))
 }
 
 /// What a setup that stopped with `stop` leaves the windows: waiting for the internet when it couldn't reach it (a
@@ -675,10 +679,10 @@ pub fn after_setup(stop: Stop, last_lines: &VecDeque<String>, update: bool) -> O
     }
 }
 
-/// What setup waiting for the internet tries to reach: uv's package index, and each host the engine's files come from
-/// (a network that lets one through and not another would otherwise set up again every time).
+/// What setup waiting for the internet tries to reach: where uv downloads the locked packages from, and each host the
+/// engine's files come from (a network that lets one through and not another would otherwise set up again every time).
 pub fn online_checks(files: &[FileEntry]) -> Vec<String> {
-    let mut checks = vec!["pypi.org:443".to_string()];
+    let mut checks = vec!["files.pythonhosted.org:443".to_string()];
     for file in files {
         let check = format!("{}:443", download::host(&file.url));
         if !checks.contains(&check) {
@@ -827,13 +831,33 @@ mod tests {
         assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &no_dns), offline);
         let refused = lines(&["  Caused by: tcp connect error", "  Caused by: Connection refused (os error 61)"]);
         assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &refused), offline);
-        // A connection that dropped or stalled partway (flaky Wi-Fi).
-        let timed_out = lines(&["  Caused by: error sending request for url (https://files.pythonhosted.org/x.whl)", "  Caused by: operation timed out"]);
-        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &timed_out), offline);
-        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["  Caused by: Connection reset by peer (os error 54)"])), offline);
-        // Not the internet: a file that isn't there.
-        let missing = lines(&["error: Failed to download `x`", "  Caused by: HTTP status client error (404 Not Found) for url (https://files.pythonhosted.org/x.whl)"]);
-        assert_ne!(setup_failure(setup::PACKAGES_FAILED.into(), &missing), offline);
+        // What `uv sync` (0.11) said when a download stalled, and when the connection closed partway (flaky Wi-Fi),
+        // its lines wrapped at 80 columns.
+        let stalled = lines(&[
+            "  × Failed to download `foo==1.0`",
+            "  ├─▶ Failed to write to the distribution cache",
+            "  ╰─▶ Failed to download distribution due to network timeout. Try increasing",
+            "      UV_HTTP_TIMEOUT (current value: 3s).",
+        ]);
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &stalled), offline);
+        let cut = lines(&[
+            "  × Failed to download `foo==1.0`",
+            "  ├─▶ error decoding response body",
+            "  ├─▶ request or response body error",
+            "  ├─▶ error reading a body from connection",
+            "  ╰─▶ end of file before message length reached",
+        ]);
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &cut), offline);
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["  ╰─▶ Operation timed out (os error 60)"])), offline);
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["  ╰─▶ Connection reset by peer (os error 54)"])), offline);
+        // A sign wrapped across two lines.
+        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["  ╰─▶ Failed to download distribution due to network", "      timeout. Try increasing UV_HTTP_TIMEOUT"])), offline);
+        // Not the internet: a file that isn't there, a certificate this network replaced, a slow Mac.
+        let not = |said: &[&str]| assert_ne!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(said)), offline, "{said:?}");
+        not(&["error: Failed to download `x`", "  ╰─▶ HTTP status client error (404 Not Found) for url (https://files.pythonhosted.org/x.whl)"]);
+        not(&["  ├─▶ error sending request for url (https://files.pythonhosted.org/x.whl)", "  ├─▶ client error (Connect)", "  ╰─▶ invalid peer certificate: UnknownIssuer"]);
+        not(&["  ╰─▶ Bytecode timed out (60s) compiling file: /x/site-packages/torch/__init__.py"]);
+        not(&["  ╰─▶ Python startup timed out (10s)"]);
     }
 
     #[test]
@@ -930,8 +954,8 @@ mod tests {
     fn online_means_the_package_index_and_every_host_of_the_files_answer() {
         let file = |url: &str| crate::catalog::FileEntry { url: url.into(), path: "x".into(), size: 1, sha256: "0".repeat(64) };
         let files = [file("https://huggingface.co/a/config.json"), file("https://huggingface.co/a/voices/af.pt"), file("https://example.org/b.bin")];
-        assert_eq!(online_checks(&files), ["pypi.org:443", "huggingface.co:443", "example.org:443"]);
-        assert_eq!(online_checks(&[]), ["pypi.org:443"]);
+        assert_eq!(online_checks(&files), ["files.pythonhosted.org:443", "huggingface.co:443", "example.org:443"]);
+        assert_eq!(online_checks(&[]), ["files.pythonhosted.org:443"]);
     }
 
     #[test]

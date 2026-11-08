@@ -336,7 +336,7 @@ mod tests {
         let (note, cancelled, working) = (|_: &str| {}, || false, || {});
         let host = Preparing::new(&note, &cancelled, &working);
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", "echo 'error: Failed to download `torch==2.8.0`' >&2; echo '  Caused by: error sending request for url (https://files.pythonhosted.org/x.whl)' >&2; echo '  Caused by: operation timed out' >&2; exit 2"]);
+        command.args(["-c", "echo '  × Failed to download `torch==2.8.0`' >&2; echo '  ├─▶ Failed to write to the distribution cache' >&2; echo '  ╰─▶ Failed to download distribution due to network timeout. Try increasing' >&2; echo '      UV_HTTP_TIMEOUT (current value: 30s).' >&2; exit 2"]);
         assert_eq!(host.run(command), Ok(false));
         assert!(matches!(host.stopped(Stop::Failed(setup::PACKAGES_FAILED.into())), Stopped::Offline(_)));
     }
@@ -348,7 +348,7 @@ mod tests {
         let (cancelled, working) = (|| false, || {});
         let host = Preparing::new(&note, &cancelled, &working);
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", "echo 'Resolved 80 packages'; echo '  Caused by: dns error' >&2; exit 2"]);
+        command.args(["-c", "echo 'Resolved 80 packages'; echo '  ╰─▶ dns error: failed to lookup address information' >&2; exit 2"]);
         assert_eq!(host.run(command), Ok(false));
         assert_eq!(notes.lock().unwrap().len(), 2);
         assert_eq!(

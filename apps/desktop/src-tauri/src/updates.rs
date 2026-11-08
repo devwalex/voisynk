@@ -25,7 +25,7 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(30);
 /// How often the timer looks at the clock: a sleeping thread doesn't count the time the Mac is asleep, the clock does.
 const TICK: Duration = Duration::from_secs(15 * 60);
-/// How long quitting waits for preparing to stop (it notices within 200 ms, and kills uv or curl at once).
+/// How long quitting waits for preparing (which notices within 200 ms, and kills uv or curl at once) or installing to end.
 const PREPARE_STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// What Settings shows about updates ("update-state" events).
@@ -200,14 +200,23 @@ pub fn failure(err: &tauri_plugin_updater::Error) -> String {
     }
 }
 
-/// The ledger, the update the last check found (the plugin's, to install), and whether an update's engine is being
-/// prepared and the app is quitting (which stops it).
+/// The ledger, the update the last check found (the plugin's, to install), whether an update's engine is being
+/// prepared or the update installed (`busy`: quitting waits for it), and whether the app is quitting (which stops them).
 #[derive(Default)]
 pub struct Updates {
     ledger: Mutex<Ledger>,
     found: Mutex<Option<Update>>,
-    preparing: AtomicBool,
+    busy: AtomicBool,
     quitting: AtomicBool,
+}
+
+/// Clears a flag however the work it marks ends, a panic included, so quitting doesn't wait for it.
+struct ClearOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for ClearOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Updates {
@@ -300,8 +309,12 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
             return updates.change(app, |ledger| ledger.install_failed(&version, "Preparing the speech engine stopped unexpectedly. Try again.".into()));
         }
     };
+    // Marked busy before looking at `quitting`, so a quit either stops the install here or waits for it to end: the
+    // app never exits halfway through replacing itself.
+    updates.busy.store(true, Ordering::SeqCst);
+    let _busy = ClearOnDrop(&updates.busy);
     if updates.quitting.load(Ordering::SeqCst) {
-        return; // not while the app quits: it could exit halfway through replacing itself
+        return;
     }
     match update.install(&archive) {
         Ok(()) => {
@@ -322,15 +335,8 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
 /// other problem is only logged: the update installs, and the new version sets its engine up itself.
 fn prepare_engines(app: &AppHandle, archive: &[u8], paths: &Paths, engine: &Engine) -> Result<(), Option<String>> {
     let updates = app.state::<Updates>();
-    /// Clears `preparing` however preparing ends, a panic included, so quitting doesn't wait for it.
-    struct ClearOnDrop<'a>(&'a AtomicBool);
-    impl Drop for ClearOnDrop<'_> {
-        fn drop(&mut self) {
-            self.0.store(false, Ordering::SeqCst);
-        }
-    }
-    updates.preparing.store(true, Ordering::SeqCst);
-    let _preparing = ClearOnDrop(&updates.preparing);
+    updates.busy.store(true, Ordering::SeqCst);
+    let _busy = ClearOnDrop(&updates.busy);
     let note = |line: &str| engine.note(line);
     let cancelled = || updates.quitting.load(Ordering::SeqCst);
     let working = || updates.change(app, Ledger::preparing);
@@ -354,12 +360,13 @@ pub fn cancel(app: &AppHandle) {
     app.state::<Updates>().quitting.store(true, Ordering::SeqCst);
 }
 
-/// When the app quits, after `cancel`: wait up to 3 s for preparing to end, so neither uv nor curl outlives the app.
+/// When the app quits, after `cancel`: wait up to 3 s for preparing or installing to end, so neither uv nor curl
+/// outlives the app, and the app isn't left half replaced.
 pub fn shutdown(app: &AppHandle) {
     let updates = app.state::<Updates>();
     updates.quitting.store(true, Ordering::SeqCst);
     let deadline = Instant::now() + PREPARE_STOP_WAIT;
-    while updates.preparing.load(Ordering::SeqCst) && Instant::now() < deadline {
+    while updates.busy.load(Ordering::SeqCst) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(50));
     }
 }
