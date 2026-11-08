@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { EngineActions } from "../reading/EngineActions";
 import { engineSummary } from "../reading/setup";
-import { settingsActions } from "../reading/statusLine";
+import { settingsActions, waitingForInternet } from "../reading/statusLine";
 import {
   commands,
   message,
@@ -269,6 +269,7 @@ export function SettingsWindow() {
         <span>
           Status: {engineSummary(engine)}
           {(engine.state === "failed" || engine.state === "installFailed") && <span className="settings-problem"> · {engine.error}</span>}
+          {engine.state === "waitingForInternet" && <span className="settings-soft"> · {waitingForInternet(engine.update)}</span>}
         </span>
         <span className="engine-actions">
           <EngineActions actions={settingsActions(engine)} />

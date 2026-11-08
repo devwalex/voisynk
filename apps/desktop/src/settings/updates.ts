@@ -31,6 +31,8 @@ export function updateSummary(update: UpdateState): UpdateSummary {
         problem: null,
         action: null,
       };
+    case "preparing":
+      return { line: `Preparing the speech engine for ${update.version}…`, notes: null, problem: null, action: null };
     case "waitingForReading":
       return { line: `${update.version} is installed: Voisynk restarts when the reading stops`, notes: null, problem: null, action: null };
     case "failed":

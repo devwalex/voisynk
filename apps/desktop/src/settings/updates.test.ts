@@ -21,6 +21,7 @@ describe("updateSummary", () => {
   it("follows the download, then waits for the reading", () => {
     expect(updateSummary({ state: "downloading", version: "0.2.0", percent: null })).toMatchObject({ line: "Downloading 0.2.0…", action: null });
     expect(updateSummary({ state: "downloading", version: "0.2.0", percent: 40 }).line).toBe("Downloading 0.2.0… 40%");
+    expect(updateSummary({ state: "preparing", version: "0.2.0" })).toMatchObject({ line: "Preparing the speech engine for 0.2.0…", action: null });
     expect(updateSummary({ state: "waitingForReading", version: "0.2.0" })).toMatchObject({
       line: "0.2.0 is installed: Voisynk restarts when the reading stops",
       action: null,

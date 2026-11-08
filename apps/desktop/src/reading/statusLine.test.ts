@@ -32,6 +32,12 @@ describe("statusLine", () => {
     expect(statusLine({ ...everything, engine: { state: "installFailed", error: "Couldn't reach huggingface.co." } }, false)).toBe(
       "Couldn't reach huggingface.co.",
     );
+    expect(statusLine({ ...everything, engine: { state: "waitingForInternet", update: true } }, false)).toBe(
+      "Voisynk needs the internet once to update the speech engine. It finishes by itself when you're online.",
+    );
+    expect(statusLine({ ...everything, engine: { state: "waitingForInternet", update: false } }, false)).toBe(
+      "Voisynk needs the internet to set up the speech engine. It finishes by itself when you're online.",
+    );
   });
 
   it("else nothing", () => {
@@ -43,6 +49,11 @@ describe("statusLine", () => {
 describe("engineActions", () => {
   it("offers Retry and the log when setup failed", () => {
     expect(engineActions({ ...fine, engine: { state: "installFailed", error: "x" } })).toEqual(["retry", "log"]);
+  });
+
+  it("offers Retry and the log while waiting for the internet, though setup runs again by itself", () => {
+    expect(engineActions({ ...fine, engine: { state: "waitingForInternet", update: true } })).toEqual(["retry", "log"]);
+    expect(settingsActions({ state: "waitingForInternet", update: true })).toEqual(["retry", "log"]);
   });
 
   it("offers a restart, Repair and the log when the engine failed", () => {

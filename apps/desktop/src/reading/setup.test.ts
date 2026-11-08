@@ -39,6 +39,12 @@ describe("welcomeLine", () => {
     expect(welcomeLine({ state: "failed", error: "The engine quit." }, keys)).toBe("The engine quit.");
     expect(welcomeLine({ state: "stopped" }, keys)).toBe("The speech engine is stopped.");
   });
+
+  it("says the internet is needed, and that setup finishes by itself", () => {
+    expect(welcomeLine({ state: "waitingForInternet", update: false }, keys)).toBe(
+      "Voisynk needs the internet to set up the speech engine. It finishes by itself when you're online.",
+    );
+  });
 });
 
 describe("engineSummary", () => {
@@ -48,6 +54,7 @@ describe("engineSummary", () => {
     expect(engineSummary(environment)).toBe("setting up the speech engine…");
     expect(engineSummary({ ...environment, update: true })).toBe("updating the speech engine…");
     expect(engineSummary({ state: "installFailed", error: "x" })).toBe("setup failed");
+    expect(engineSummary({ state: "waitingForInternet", update: true })).toBe("waiting for the internet");
     expect(engineSummary({ state: "ready", url: "u" })).toBe("ready");
     expect(engineSummary({ state: "starting" })).toBe("starting");
   });
