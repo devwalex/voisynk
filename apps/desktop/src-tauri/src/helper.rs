@@ -2,7 +2,7 @@
 //! so the app's "a reading is under way" flag can't stick.
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -66,7 +66,7 @@ struct FailureJson {
 /// How long the helper may take before it's stopped (reading a selection takes well under a second).
 const TIME_LIMIT: Duration = Duration::from_secs(15);
 
-/// How many of the helper's last stderr lines a failure shows.
+/// How many of the helper's last stderr lines a failure keeps for the log.
 const STDERR_LINES: usize = 5;
 
 /// Turn the helper's exit code (None: stopped by a signal) and output into its result.
@@ -109,10 +109,34 @@ fn collect(output: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Str
     })
 }
 
-/// Run the helper at `helper` (or say why it's missing: see paths.rs) with `args` and return its result; a helper
-/// still running after 15 s is killed.
-pub fn run<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str]) -> Result<T, HelperError> {
+/// What the windows say when the helper failed reading the selection, reading the screen, or checking permissions.
+pub const SELECTION_FAILED: &str = "Couldn't get the selected text. Try again.";
+pub const SCREEN_FAILED: &str = "Couldn't read the screen. Try again.";
+pub const PERMISSIONS_FAILED: &str = "Couldn't check the permissions. Try again.";
+
+/// Run the helper at `helper` with `args` and return its result; a helper still running after 15 s is killed. A
+/// failure is said in plain words: `shown` (what the user was doing went wrong), with the helper's own words sent to
+/// stderr for the log. A missing permission is plain already (the helper's words), and so is a helper missing from the
+/// app (paths.rs).
+pub fn run<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str], shown: &str) -> Result<T, HelperError> {
     let path = helper.as_ref().map_err(|error| HelperError::Failed { error: error.clone() })?;
+    attempt(path, args).map_err(|error| plainly(error, shown, args))
+}
+
+/// A helper failure for the windows: `shown` in place of the helper's words (a missing permission's are kept), which
+/// go to stderr.
+fn plainly(error: HelperError, shown: &str, args: &[&str]) -> HelperError {
+    match error {
+        HelperError::Failed { error } => {
+            eprintln!("Voisynk: helper {}: {error}", args.first().unwrap_or(&""));
+            HelperError::Failed { error: shown.into() }
+        }
+        permission => permission,
+    }
+}
+
+/// Run the helper at `path` with `args`: its result, or its failure in its own words.
+fn attempt<T: for<'de> Deserialize<'de>>(path: &Path, args: &[&str]) -> Result<T, HelperError> {
     let mut child = Command::new(path)
         .args(args)
         .stdin(Stdio::null())
@@ -212,6 +236,29 @@ mod tests {
         let Err(HelperError::Failed { error }) = parse::<Selection>(Some(1), "", &stderr) else { panic!("expected a failure") };
         assert!(error.ends_with("line 16\nline 17\nline 18\nline 19\nline 20"), "{error}");
         assert!(!error.contains("line 15"), "{error}");
+    }
+
+    #[test]
+    fn says_a_failure_in_plain_words_but_keeps_a_permissions() {
+        let failed = HelperError::Failed { error: "The macOS helper failed: Fatal error: no window server".into() };
+        assert_eq!(plainly(failed, SELECTION_FAILED, &["selection"]), HelperError::Failed { error: SELECTION_FAILED.into() });
+        let missing = HelperError::Permission { code: "accessibility".into(), error: "Voisynk needs Accessibility permission to read selected text.".into() };
+        assert_eq!(plainly(missing.clone(), SELECTION_FAILED, &["selection"]), missing);
+    }
+
+    #[test]
+    fn runs_the_helper_and_says_plainly_when_it_fails() {
+        // A helper that fails without its JSON: its words go to the log, the window gets the plain sentence.
+        let failed = run::<Selection>(&Ok(PathBuf::from("/usr/bin/false")), &["selection"], SELECTION_FAILED);
+        assert_eq!(failed, Err(HelperError::Failed { error: SELECTION_FAILED.into() }));
+        let gone = run::<Capture>(&Ok(PathBuf::from("/nowhere/voisynk-mac")), &["capture-text"], SCREEN_FAILED);
+        assert_eq!(gone, Err(HelperError::Failed { error: SCREEN_FAILED.into() }));
+        // A helper missing from the app says so itself (plainly; a development build says how to build it).
+        let missing = run::<Selection>(&Err("Part of Voisynk is missing. Install Voisynk again.".into()), &["selection"], SELECTION_FAILED);
+        assert_eq!(missing, Err(HelperError::Failed { error: "Part of Voisynk is missing. Install Voisynk again.".into() }));
+        // In its own words, for the log.
+        let detail = attempt::<Selection>(Path::new("/usr/bin/false"), &["selection"]);
+        assert_eq!(detail, Err(HelperError::Failed { error: "The macOS helper failed (exit code 1)".into() }));
     }
 
     #[test]
