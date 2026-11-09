@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::catalog::{EngineEntry, Environment, Platform};
-use crate::download::{self, hex, Stop};
+use crate::download::{self, hex, Failure, Stop};
 use crate::paths::Paths;
 
 /// One engine's install: where its code is, and where setup puts its environment and files.
@@ -279,11 +279,26 @@ pub fn uv_sync(install: &Install, uv: &Path, env: &Path) -> Command {
     command
 }
 
-/// Why setup failed when `uv sync` did (the engine adds uv's last words: see engine::setup_failure).
-pub const PACKAGES_FAILED: &str = "Couldn't install the speech engine's packages. The log has uv's messages.";
+/// What the windows say when the speech engine couldn't be set up (uv failed, or a step of setup did): plain words,
+/// with the details in the log.
+pub const SETUP_FAILED: &str = "Couldn't set up the speech engine. Try again.";
+/// … when uv couldn't reach the internet (see engine::setup_failure).
+pub const ENGINE_OFFLINE: &str = "Couldn't download the speech engine. Check your internet connection.";
+/// … when a file inside the app is missing or can't be read.
+pub const MISSING: &str = "Part of Voisynk is missing. Install Voisynk again.";
 
+/// The detail of a failure when `uv sync` did: engine::setup_failure adds uv's last words, and decides whether it
+/// couldn't reach the internet.
+pub const PACKAGES_FAILED: &str = "uv couldn't install the speech engine's packages";
+
+/// A step of setup that failed with `err`, for the log; the windows say SETUP_FAILED (or that the disk is full).
 fn failed(what: &str, err: io::Error) -> Stop {
-    Stop::Failed(format!("Couldn't {what}: {err}"))
+    Stop::Failed(Failure::io(SETUP_FAILED, format!("Couldn't {what}: {err}"), &err))
+}
+
+/// uv failed: the detail engine::setup_failure looks for.
+pub fn packages_failed() -> Stop {
+    Stop::Failed(Failure::new(SETUP_FAILED, PACKAGES_FAILED))
 }
 
 /// Take the engine's setup.lock, waiting for another copy's setup (or an update being prepared) to finish.
@@ -318,13 +333,14 @@ fn sync(install: &Install, host: &dyn Host, env: &Path, lock: &str) -> Result<()
     match install.platform.environment {
         Environment::UvLock => {
             host.progress(Step::Environment, 0, 0);
-            let uv = install.uv.clone().map_err(Stop::Failed)?;
+            // Its error is for the windows already (paths.rs): plain in the app, how to install uv in development.
+            let uv = install.uv.clone().map_err(|err| Stop::Failed(Failure::new(&err, format!("No uv to run: {err}"))))?;
             if env.exists() && !env.join("bin/python").exists() {
                 install.discard(env).map_err(|err| failed("remove the broken speech engine environment", err))?;
             }
             let _ = fs::remove_file(env.join(READY)); // until uv has finished
             if !host.run(uv_sync(install, &uv, env))? {
-                return Err(Stop::Failed(PACKAGES_FAILED.into()));
+                return Err(packages_failed());
             }
             fs::create_dir_all(env).and_then(|()| fs::write(env.join(READY), lock)).map_err(|err| failed("mark the speech engine environment ready", err))
         }
@@ -340,7 +356,7 @@ pub fn set_up(install: &Install, host: &dyn Host) -> Result<(), Stop> {
     let cancelled = || if host.cancelled() { Err(Stop::Cancelled) } else { Ok(()) };
     cancelled()?;
     // Checked under the lock: another copy may have just finished.
-    let wanted = install.wanted().map_err(|err| Stop::Failed(format!("Couldn't read the speech engine's uv.lock ({err}). Install Voisynk again.")))?;
+    let wanted = install.wanted().map_err(|err| Stop::Failed(Failure::new(MISSING, format!("Couldn't read the speech engine's uv.lock: {err}"))))?;
     let recorded = install.recorded();
     let environment = match needs(recorded.as_ref(), &wanted) {
         Needs::Nothing => return Ok(()),
@@ -395,8 +411,9 @@ pub fn prepare(next: &Install, host: &dyn Host, unpack: impl FnOnce() -> io::Res
     let cancelled = || if host.cancelled() { Err(Stop::Cancelled) } else { Ok(()) };
     cancelled()?;
     let Some(recorded) = next.recorded() else { return Ok(()) }; // never set up here: the new version sets it up
-    unpack().map_err(|err| Stop::Failed(format!("Couldn't unpack the update's speech engine: {err}")))?;
-    let wanted = next.wanted().map_err(|err| Stop::Failed(format!("The update is incomplete: its speech engine has no uv.lock ({err}).")))?;
+    // Only for the log: anything but the internet out of reach is left to the new version's own setup (prepare.rs).
+    unpack().map_err(|err| Stop::Failed(Failure::io(SETUP_FAILED, format!("Couldn't unpack the update's speech engine: {err}"), &err)))?;
+    let wanted = next.wanted().map_err(|err| Stop::Failed(Failure::new(SETUP_FAILED, format!("The update is incomplete: its speech engine has no uv.lock ({err})."))))?;
     let environment = match needs(Some(&recorded), &wanted) {
         Needs::Nothing => {
             let _ = fs::remove_dir_all(&next.source); // most updates: the unpacked code isn't needed
@@ -606,7 +623,7 @@ mod tests {
         let dir = scratch("failed");
         let install = install(&dir);
         let err = set_up(&install, &Fake::default()).unwrap_err();
-        assert_eq!(err, Stop::Failed(PACKAGES_FAILED.into()));
+        assert_eq!(err, Stop::Failed(Failure::new(SETUP_FAILED, PACKAGES_FAILED)));
         assert!(!install.ever_installed());
 
         let cancelled = Fake { uv_succeeds: true, cancel: true.into(), ..Fake::default() };
@@ -615,7 +632,14 @@ mod tests {
 
         let mut no_uv = install.clone();
         no_uv.uv = Err("Install uv to set up the speech engine: https://docs.astral.sh/uv/".into());
-        assert_eq!(set_up(&no_uv, &uv_works()), Err(Stop::Failed("Install uv to set up the speech engine: https://docs.astral.sh/uv/".into())));
+        let install_uv = "Install uv to set up the speech engine: https://docs.astral.sh/uv/"; // a development build's
+        assert_eq!(set_up(&no_uv, &uv_works()), Err(Stop::Failed(Failure::new(install_uv, format!("No uv to run: {install_uv}")))));
+
+        let mut no_lock = install.clone();
+        no_lock.source = dir.join("nowhere");
+        let Err(Stop::Failed(failure)) = set_up(&no_lock, &uv_works()) else { panic!("set up without a uv.lock") };
+        assert_eq!(failure.shown, MISSING);
+        assert!(failure.detail.starts_with("Couldn't read the speech engine's uv.lock: "), "{}", failure.detail);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -931,9 +955,12 @@ mod tests {
         });
         assert!(unpacked.load(Ordering::SeqCst));
         let failing = || Err(io::Error::other("disk full"));
+        let full = || Err(io::Error::from(io::ErrorKind::StorageFull));
+        let Err(Stop::Failed(failure)) = prepare(&next(&install, &dir, "version = 3\n"), &uv_works(), full) else { panic!("unpacked on a full disk") };
+        assert_eq!(failure.shown, download::DISK_FULL);
         assert_eq!(
             prepare(&next(&install, &dir, "version = 3\n"), &uv_works(), failing),
-            Err(Stop::Failed("Couldn't unpack the update's speech engine: disk full".into()))
+            Err(Stop::Failed(Failure::new(SETUP_FAILED, "Couldn't unpack the update's speech engine: disk full")))
         );
         fs::remove_dir_all(dir).unwrap();
     }
@@ -961,7 +988,7 @@ mod tests {
         python(&install.env());
         let next = next(&install, &dir, "version = 2\n");
         let dropped = Fake::default(); // uv fails partway: the connection dropped
-        assert_eq!(prepare(&next, &dropped, || Ok(())), Err(Stop::Failed(PACKAGES_FAILED.into())));
+        assert_eq!(prepare(&next, &dropped, || Ok(())), Err(packages_failed()));
         let prepared = install.home.join(prepared_env(&sha("version = 2\n"), "env"));
         python(&prepared); // uv got this far
         assert!(!ready(&prepared, &sha("version = 2\n")));

@@ -35,10 +35,11 @@ export function statusLine(reading: Seen, slow: boolean): string | null {
   return null;
 }
 
-/** The buttons the status line offers: for a failed setup or engine, a stopped engine, or one that isn't answering. */
+/** The buttons the status line offers (the panel's and Welcome's): for a failed setup or engine, a stopped engine, or one
+ * that isn't answering. Never the log: its technical details are for Settings, which offers it. */
 export function engineActions({ engine, error, state }: Seen): EngineAction[] {
-  if (engine.state === "installFailed" || engine.state === "waitingForInternet") return ["retry", "log"];
-  if (engine.state === "failed") return ["restart", "repair", "log"];
+  if (engine.state === "installFailed" || engine.state === "waitingForInternet") return ["retry"];
+  if (engine.state === "failed") return ["restart", "repair"];
   if (engine.state === "stopped" || error === UNREACHABLE || state.error === UNREACHABLE) return ["restart"];
   return [];
 }

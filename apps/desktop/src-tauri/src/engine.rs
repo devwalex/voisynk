@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::catalog::{self, FileEntry};
-use crate::download::{self, Stop};
+use crate::download::{self, Failure, Stop};
 use crate::setup::{self, Install, Needs, Step};
 
 /// After this many minutes without reading, the engine speaks a short word to stay in memory (about 0.5 s of work).
@@ -59,7 +59,7 @@ pub fn is_ready(line: &str) -> bool {
     line.contains("warm-up done") || line.contains("warm-up failed")
 }
 
-/// How many of the engine's last log lines (or uv's) a failure shows.
+/// How many of the engine's last log lines (or uv's) are kept, to tell why setup failed.
 pub const LAST_LINES: usize = 12;
 
 /// How big the engine log grows before a new one starts (the old one is kept as engine.log.1).
@@ -111,7 +111,7 @@ impl Inner {
 pub struct Engine {
     app: AppHandle,
     /// The engine to set up and run, or why there's none (no catalog, or no entry for this Mac).
-    install: Result<Install, String>,
+    install: Result<Install, Failure>,
     origin: String,
     inner: Arc<Mutex<Inner>>,
     /// Held for the whole of a start or a stop.
@@ -130,7 +130,7 @@ pub struct Engine {
 
 impl Engine {
     /// `origin`: the app's window origin, which the engine must allow (--allow-origin). `log`: the engine log.
-    pub fn new(app: AppHandle, install: Result<Install, String>, origin: String, log: &Path) -> Self {
+    pub fn new(app: AppHandle, install: Result<Install, Failure>, origin: String, log: &Path) -> Self {
         let inner = Inner {
             child: None,
             status: EngineStatus::Stopped,
@@ -230,7 +230,10 @@ impl Engine {
                 // Busy: a setup (perhaps this app's own, cancelled just now) still holds setup.lock, and says so itself.
                 let error = match err.kind() {
                     std::io::ErrorKind::WouldBlock => err.to_string(),
-                    _ => format!("Couldn't remove the old environment: {err}"),
+                    _ => {
+                        self.note(&format!("── Couldn't remove the old environment: {err} ──"));
+                        "Couldn't remove the old speech engine. Try again.".into()
+                    }
                 };
                 return self.report(EngineStatus::InstallFailed { error });
             }
@@ -292,14 +295,18 @@ impl Engine {
     fn begin(&self, device: &str, was_installed: bool) {
         let install = match &self.install {
             Ok(install) => install,
-            Err(error) => return self.report(EngineStatus::Failed { error: error.clone() }),
+            Err(failure) => {
+                self.note(&format!("── No speech engine: {} ──", failure.detail));
+                return self.report(EngineStatus::Failed { error: failure.shown.clone() });
+            }
         };
         match install.needs() {
             Ok(Needs::Nothing) => self.spawn(install, device),
             Ok(Needs::Setup { .. }) => self.set_up(install, device, was_installed || install.ever_installed()),
-            Err(err) => self.report(EngineStatus::InstallFailed {
-                error: format!("Couldn't read the speech engine's uv.lock ({err}). Install Voisynk again."),
-            }),
+            Err(err) => {
+                self.note(&format!("── Couldn't read the speech engine's uv.lock: {err} ──"));
+                self.report(EngineStatus::InstallFailed { error: setup::MISSING.into() })
+            }
         }
     }
 
@@ -309,7 +316,7 @@ impl Engine {
         let generation = {
             let mut inner = self.inner.lock().unwrap();
             inner.generation += 1;
-            inner.last_lines.clear(); // from here on, only setup's (uv's) lines: a failure shows the last of them
+            inner.last_lines.clear(); // from here on, only setup's (uv's) lines: a failure reads the last of them
             inner.generation
         };
         self.report(EngineStatus::Installing { step: Step::Environment, done: 0, total: 0, update });
@@ -324,14 +331,16 @@ impl Engine {
                     }
                 }
                 Err(stop) => {
-                    if let Stop::Failed(error) | Stop::Offline(error) = &stop {
-                        engine.note(&format!("── Setup failed: {error} ──"));
+                    let last_lines = engine.inner.lock().unwrap().last_lines.clone();
+                    let stop = setup_failure(stop, &last_lines);
+                    if let Stop::Failed(failure) | Stop::Offline(failure) = &stop {
+                        engine.note(&format!("── Setup failed: {} ──", failure.detail));
                     }
                     let mut inner = engine.inner.lock().unwrap();
                     if inner.generation != generation || inner.closed {
                         return;
                     }
-                    let Some(status) = after_setup(stop, &inner.last_lines, update) else { return };
+                    let Some(status) = after_setup(stop, update) else { return };
                     let waiting = matches!(status, EngineStatus::WaitingForInternet { .. });
                     let change = inner.set_status(status);
                     drop(inner);
@@ -382,9 +391,10 @@ impl Engine {
     fn spawn(&self, install: &Install, device: &str) {
         self.note("── Starting the speech engine ──");
         let voice = self.voice.lock().unwrap().clone();
-        let spawned = engine_command(install, device, &voice, &self.origin, std::process::id())
-            .spawn()
-            .map_err(|err| format!("Couldn't start the speech engine: {err}. Repair installs it again."));
+        let spawned = engine_command(install, device, &voice, &self.origin, std::process::id()).spawn().map_err(|err| {
+            self.note(&format!("── Couldn't start the speech engine: {err} ──"));
+            "Couldn't start the speech engine. Repair installs it again.".to_string()
+        });
         let mut inner = self.inner.lock().unwrap();
         inner.generation += 1;
         inner.url = None;
@@ -470,11 +480,10 @@ impl Engine {
                     engine.respawn(&device, generation);
                 }
                 AfterExit::Fail => {
-                    let lines: Vec<String> = inner.last_lines.iter().cloned().collect();
-                    let change = inner.set_status(EngineStatus::Failed {
-                        error: format!("The speech engine stopped. Its last log lines:\n{}", lines.join("\n")),
-                    });
+                    // Its last lines are in the log, just above.
+                    let change = inner.set_status(EngineStatus::Failed { error: "The speech engine stopped unexpectedly.".into() });
                     drop(inner);
+                    engine.note("── The speech engine stopped again after a restart ──");
                     engine.publish(change);
                 }
             }
@@ -498,7 +507,7 @@ impl setup::Host for SetupHost<'_> {
         // Its own process group, as the engine's, so stopping it (terminate) reaches anything it starts.
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command.spawn().map_err(|err| Stop::Failed(format!("Couldn't run uv: {err}")))?;
+        let mut child = command.spawn().map_err(|err| Stop::Failed(Failure::new(setup::SETUP_FAILED, format!("Couldn't run uv: {err}"))))?;
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         {
             let mut inner = self.engine.inner.lock().unwrap();
@@ -529,7 +538,7 @@ impl setup::Host for SetupHost<'_> {
                 }
                 Some(Err(err)) => {
                     inner.child = None;
-                    return Err(Stop::Failed(format!("Lost track of uv: {err}")));
+                    return Err(Stop::Failed(Failure::new(setup::SETUP_FAILED, format!("Lost track of uv: {err}"))));
                 }
                 None => return Err(Stop::Cancelled),
             }
@@ -668,14 +677,13 @@ pub fn offline(last_lines: &VecDeque<String>) -> bool {
     OFFLINE_SIGNS.iter().any(|sign| said.contains(sign))
 }
 
-/// What a setup that stopped with `stop` leaves the windows: waiting for the internet when it couldn't reach it (a
-/// download said so, or uv's last lines do), else its failure; None when it was cancelled.
-pub fn after_setup(stop: Stop, last_lines: &VecDeque<String>, update: bool) -> Option<EngineStatus> {
+/// What a setup that stopped with `stop` (as `setup_failure` words it) leaves the windows: waiting for the internet
+/// when it couldn't reach it, else its failure in plain words; None when it was cancelled.
+pub fn after_setup(stop: Stop, update: bool) -> Option<EngineStatus> {
     match stop {
         Stop::Cancelled => None,
         Stop::Offline(_) => Some(EngineStatus::WaitingForInternet { update }),
-        Stop::Failed(error) if error == setup::PACKAGES_FAILED && offline(last_lines) => Some(EngineStatus::WaitingForInternet { update }),
-        Stop::Failed(error) => Some(EngineStatus::InstallFailed { error: setup_failure(error, last_lines) }),
+        Stop::Failed(failure) => Some(EngineStatus::InstallFailed { error: failure.shown }),
     }
 }
 
@@ -697,22 +705,23 @@ pub fn reachable(address: &str, timeout: Duration) -> bool {
     address.to_socket_addrs().into_iter().flatten().any(|address| TcpStream::connect_timeout(&address, timeout).is_ok())
 }
 
-/// Setup's failure message for the windows. When uv couldn't install the packages, uv's last line or two (from
-/// `last_lines`, kept since setup began) say why; the log has the rest. When it couldn't reach the internet, it says
-/// so, as a failed download of the files does.
-pub fn setup_failure(error: String, last_lines: &VecDeque<String>) -> String {
-    if error != setup::PACKAGES_FAILED {
-        return error;
+/// Setup's stop, once uv's last lines (`last_lines`, kept since setup began) are read: when uv failed, they say
+/// whether it couldn't reach the internet (then it's Offline). The windows say so in plain words; the log keeps uv's
+/// last line or two (the rest is just above them).
+pub fn setup_failure(stop: Stop, last_lines: &VecDeque<String>) -> Stop {
+    match stop {
+        Stop::Failed(failure) if failure.detail == setup::PACKAGES_FAILED => {
+            let said: Vec<&str> = last_lines.iter().map(|line| line.trim()).filter(|line| !line.is_empty()).collect();
+            let said = said[said.len().saturating_sub(2)..].join(" ");
+            let detail = if said.is_empty() { failure.detail } else { format!("{}: {said}", failure.detail) };
+            if offline(last_lines) {
+                Stop::Offline(Failure::new(setup::ENGINE_OFFLINE, detail))
+            } else {
+                Stop::Failed(Failure::new(setup::SETUP_FAILED, detail))
+            }
+        }
+        stop => stop,
     }
-    if offline(last_lines) {
-        return "Couldn't download the speech engine's Python or packages: check your internet connection.".into();
-    }
-    let said: Vec<&str> = last_lines.iter().map(|line| line.trim()).filter(|line| !line.is_empty()).collect();
-    if said.is_empty() {
-        return error;
-    }
-    let said = said[said.len().saturating_sub(2)..].join(" ");
-    format!("Couldn't install the speech engine's packages: {}. The log has the rest.", said.trim_end_matches('.'))
 }
 
 /// The menu bar's line about the engine.
@@ -805,21 +814,31 @@ mod tests {
     }
 
     #[test]
-    fn says_what_uv_said_when_the_packages_failed() {
+    fn says_in_plain_words_that_setup_failed_and_keeps_what_uv_said_for_the_log() {
         let lines = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect::<VecDeque<_>>();
-        let uv = lines(&["Resolved 80 packages", "error: Failed to fetch `torch`", "  Caused by: no network.", "   "]);
+        let uv = lines(&["Resolved 80 packages", "error: Failed to build `torch`", "  Caused by: no compiler.", "   "]);
         assert_eq!(
-            setup_failure(setup::PACKAGES_FAILED.into(), &uv),
-            "Couldn't install the speech engine's packages: error: Failed to fetch `torch` Caused by: no network. The log has the rest."
+            setup_failure(setup::packages_failed(), &uv),
+            Stop::Failed(Failure::new(setup::SETUP_FAILED, "uv couldn't install the speech engine's packages: error: Failed to build `torch` Caused by: no compiler."))
         );
-        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["", " "])), setup::PACKAGES_FAILED);
-        assert_eq!(setup_failure("Couldn't download x".into(), &uv), "Couldn't download x");
+        assert_eq!(setup_failure(setup::packages_failed(), &lines(&["", " "])), Stop::Failed(Failure::new(setup::SETUP_FAILED, setup::PACKAGES_FAILED)));
+        let other = || Stop::Failed(Failure::new(download::VOICE_FAILED, "127.0.0.1 answered 404 for x"));
+        assert_eq!(setup_failure(other(), &uv), other());
+        assert_eq!(setup_failure(Stop::Cancelled, &uv), Stop::Cancelled);
     }
 
     #[test]
     fn says_to_check_the_internet_when_uv_could_not_reach_it() {
         let lines = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect::<VecDeque<_>>();
-        let offline = "Couldn't download the speech engine's Python or packages: check your internet connection.";
+        // Offline, in plain words; the log keeps uv's words.
+        let offline = |said: &VecDeque<String>| match setup_failure(setup::packages_failed(), said) {
+            Stop::Offline(failure) => {
+                assert!(failure.detail.starts_with(setup::PACKAGES_FAILED), "{}", failure.detail);
+                failure.shown
+            }
+            stop => format!("{stop:?}"),
+        };
+        let shown = setup::ENGINE_OFFLINE;
         // What uv said on the user's Mac with Wi-Fi off, and with no route to the internet.
         let no_dns = lines(&[
             "error: Request failed after 3 retries in 11.5s",
@@ -828,9 +847,9 @@ mod tests {
             "  Caused by: dns error",
             "  Caused by: failed to lookup address information: nodename nor servname provided, or not known",
         ]);
-        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &no_dns), offline);
+        assert_eq!(offline(&no_dns), shown);
         let refused = lines(&["  Caused by: tcp connect error", "  Caused by: Connection refused (os error 61)"]);
-        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &refused), offline);
+        assert_eq!(offline(&refused), shown);
         // What `uv sync` (0.11) said when a download stalled, and when the connection closed partway (flaky Wi-Fi),
         // its lines wrapped at 80 columns.
         let stalled = lines(&[
@@ -839,7 +858,7 @@ mod tests {
             "  ╰─▶ Failed to download distribution due to network timeout. Try increasing",
             "      UV_HTTP_TIMEOUT (current value: 3s).",
         ]);
-        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &stalled), offline);
+        assert_eq!(offline(&stalled), shown);
         let cut = lines(&[
             "  × Failed to download `foo==1.0`",
             "  ├─▶ error decoding response body",
@@ -847,13 +866,13 @@ mod tests {
             "  ├─▶ error reading a body from connection",
             "  ╰─▶ end of file before message length reached",
         ]);
-        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &cut), offline);
-        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["  ╰─▶ Operation timed out (os error 60)"])), offline);
-        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["  ╰─▶ Connection reset by peer (os error 54)"])), offline);
+        assert_eq!(offline(&cut), shown);
+        assert_eq!(offline(&lines(&["  ╰─▶ Operation timed out (os error 60)"])), shown);
+        assert_eq!(offline(&lines(&["  ╰─▶ Connection reset by peer (os error 54)"])), shown);
         // A sign wrapped across two lines.
-        assert_eq!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(&["  ╰─▶ Failed to download distribution due to network", "      timeout. Try increasing UV_HTTP_TIMEOUT"])), offline);
+        assert_eq!(offline(&lines(&["  ╰─▶ Failed to download distribution due to network", "      timeout. Try increasing UV_HTTP_TIMEOUT"])), shown);
         // Not the internet: a file that isn't there, a certificate this network replaced, a slow Mac.
-        let not = |said: &[&str]| assert_ne!(setup_failure(setup::PACKAGES_FAILED.into(), &lines(said)), offline, "{said:?}");
+        let not = |said: &[&str]| assert_ne!(offline(&lines(said)), shown, "{said:?}");
         not(&["error: Failed to download `x`", "  ╰─▶ HTTP status client error (404 Not Found) for url (https://files.pythonhosted.org/x.whl)"]);
         not(&["  ├─▶ error sending request for url (https://files.pythonhosted.org/x.whl)", "  ├─▶ client error (Connect)", "  ╰─▶ invalid peer certificate: UnknownIssuer"]);
         not(&["  ╰─▶ Bytecode timed out (60s) compiling file: /x/site-packages/torch/__init__.py"]);
@@ -935,19 +954,16 @@ mod tests {
     fn waits_for_the_internet_only_when_setup_could_not_reach_it() {
         let lines = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect::<VecDeque<_>>();
         let waiting = Some(EngineStatus::WaitingForInternet { update: true });
-        assert_eq!(after_setup(Stop::Offline("Couldn't reach huggingface.co: check your internet connection.".into()), &lines(&[]), true), waiting);
+        let after = |stop, said: &VecDeque<String>, update| after_setup(setup_failure(stop, said), update);
+        let voice_offline = || Stop::Offline(Failure::new(download::VOICE_OFFLINE, "Couldn't reach huggingface.co for config.json"));
+        assert_eq!(after(voice_offline(), &lines(&[]), true), waiting);
         let no_dns = lines(&["  Caused by: dns error", "  Caused by: failed to lookup address information"]);
-        assert_eq!(after_setup(Stop::Failed(setup::PACKAGES_FAILED.into()), &no_dns, true), waiting);
+        assert_eq!(after(setup::packages_failed(), &no_dns, true), waiting);
         let broken = lines(&["error: Failed to build `x`"]);
-        assert_eq!(
-            after_setup(Stop::Failed(setup::PACKAGES_FAILED.into()), &broken, true),
-            Some(EngineStatus::InstallFailed { error: "Couldn't install the speech engine's packages: error: Failed to build `x`. The log has the rest.".into() })
-        );
-        assert_eq!(
-            after_setup(Stop::Failed("Couldn't save x: is the disk full?".into()), &no_dns, false),
-            Some(EngineStatus::InstallFailed { error: "Couldn't save x: is the disk full?".into() })
-        );
-        assert_eq!(after_setup(Stop::Cancelled, &no_dns, true), None);
+        assert_eq!(after(setup::packages_failed(), &broken, true), Some(EngineStatus::InstallFailed { error: "Couldn't set up the speech engine. Try again.".into() }));
+        let full = Stop::Failed(Failure::new(download::DISK_FULL, "Couldn't save x (curl exit 23: Failure writing output to destination)"));
+        assert_eq!(after(full, &no_dns, false), Some(EngineStatus::InstallFailed { error: "Your Mac's disk is full. Free some space, then try again.".into() }));
+        assert_eq!(after(Stop::Cancelled, &no_dns, true), None);
     }
 
     #[test]

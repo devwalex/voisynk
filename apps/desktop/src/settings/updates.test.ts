@@ -29,10 +29,10 @@ describe("updateSummary", () => {
   });
 
   it("retries what failed: the check, or the install", () => {
-    expect(updateSummary({ state: "failed", error: "Couldn't reach GitHub: offline", version: null })).toEqual({
+    expect(updateSummary({ state: "failed", error: "Couldn't reach the update server. Check your internet connection.", version: null })).toEqual({
       line: "Couldn't check for updates",
       notes: null,
-      problem: "Couldn't reach GitHub: offline",
+      problem: "Couldn't reach the update server. Check your internet connection.",
       action: { label: "Retry", run: "check" },
     });
     expect(updateSummary({ state: "failed", error: "The update couldn't be verified.", version: "0.2.0" })).toMatchObject({

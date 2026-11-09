@@ -48,9 +48,14 @@ impl Paths {
     /// Running from Voisynk.app: the helper and uv beside the app's executable (Contents/MacOS), the engines in
     /// `resources` (Contents/Resources).
     pub fn packaged(executables: &Path, resources: &Path, home: &Path) -> Paths {
+        // What's missing goes to the log (stderr); the windows say it plainly.
         let bundled = |name: &str| {
             let path = executables.join(name);
-            if path.is_file() { Ok(path) } else { Err(format!("Voisynk.app is missing {name}. Install Voisynk again.")) }
+            if path.is_file() {
+                return Ok(path);
+            }
+            eprintln!("Voisynk: Voisynk.app is missing {name}");
+            Err("Part of Voisynk is missing. Install Voisynk again.".to_string())
         };
         Paths {
             engines: resources.join("engines"),
@@ -153,8 +158,8 @@ mod tests {
         let (app, home) = (scratch("app"), scratch("app-home"));
         let (executables, resources) = (app.join("Contents/MacOS"), app.join("Contents/Resources"));
         let missing = Paths::packaged(&executables, &resources, &home);
-        assert_eq!(missing.helper.unwrap_err(), "Voisynk.app is missing voisynk-mac. Install Voisynk again.");
-        assert_eq!(missing.uv.unwrap_err(), "Voisynk.app is missing uv. Install Voisynk again.");
+        assert_eq!(missing.helper.unwrap_err(), "Part of Voisynk is missing. Install Voisynk again.");
+        assert_eq!(missing.uv.unwrap_err(), "Part of Voisynk is missing. Install Voisynk again.");
 
         touch(&executables.join("voisynk-mac"));
         touch(&executables.join("uv"));

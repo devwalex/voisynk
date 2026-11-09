@@ -33,8 +33,8 @@ describe("welcomeLine", () => {
   });
 
   it("shows a problem as it is", () => {
-    expect(welcomeLine({ state: "installFailed", error: "Couldn't reach huggingface.co: check your internet connection." }, keys)).toBe(
-      "Couldn't reach huggingface.co: check your internet connection.",
+    expect(welcomeLine({ state: "installFailed", error: "Couldn't download the voice. Check your internet connection." }, keys)).toBe(
+      "Couldn't download the voice. Check your internet connection.",
     );
     expect(welcomeLine({ state: "failed", error: "The engine quit." }, keys)).toBe("The engine quit.");
     expect(welcomeLine({ state: "stopped" }, keys)).toBe("The speech engine is stopped.");

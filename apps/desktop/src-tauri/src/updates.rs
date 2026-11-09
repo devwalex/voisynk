@@ -188,15 +188,15 @@ pub fn due(last: Option<SystemTime>, now: SystemTime) -> bool {
     last.is_none_or(|last| now.duration_since(last).map_or(true, |since| since >= CHECK_EVERY))
 }
 
-/// What Settings says for an updater error.
-pub fn failure(err: &tauri_plugin_updater::Error) -> String {
+/// What Settings says for an updater error, in plain words (the caller logs the error itself).
+pub fn failure(err: &tauri_plugin_updater::Error) -> &'static str {
     use tauri_plugin_updater::Error;
     match err {
         Error::Minisign(_) | Error::Base64(_) | Error::SignatureUtf8(_) | Error::SignedVersionMismatch { .. } | Error::MissingSignedVersion => {
-            "The update couldn't be verified.".into()
+            "The update couldn't be verified."
         }
-        Error::Reqwest(_) | Error::Network(_) => format!("Couldn't reach GitHub: {err}"),
-        _ => err.to_string(),
+        Error::Reqwest(_) | Error::Network(_) => "Couldn't reach the update server. Check your internet connection.",
+        _ => "Couldn't get the update. Try again later.",
     }
 }
 
@@ -258,7 +258,7 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
         Ok(None) => (Checked::Current, Some(None)),
         Err(err) => {
             eprintln!("Voisynk: updates: couldn't check: {err}");
-            (Checked::Failed(failure(&err)), None)
+            (Checked::Failed(failure(&err).into()), None)
         }
     };
     if updates.change(app, |ledger| ledger.finish_check(checked, by_hand)) {
@@ -289,7 +289,7 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
         Ok(archive) => archive,
         Err(err) => {
             eprintln!("Voisynk: updates: couldn't download {version}: {err}");
-            return updates.change(app, |ledger| ledger.install_failed(&version, failure(&err)));
+            return updates.change(app, |ledger| ledger.install_failed(&version, failure(&err).into()));
         }
     };
     let prepared = {
@@ -325,14 +325,15 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
         }
         Err(err) => {
             eprintln!("Voisynk: updates: couldn't install {version}: {err}");
-            updates.change(app, |ledger| ledger.install_failed(&version, failure(&err)));
+            updates.change(app, |ledger| ledger.install_failed(&version, failure(&err).into()));
         }
     }
 }
 
 /// Prepare the speech engines of the update in `archive` (prepare.rs), showing "Preparing…" once there's something to
-/// set up. Err: what Settings says when the internet was out of reach, or None when it was stopped by quitting. Any
-/// other problem is only logged: the update installs, and the new version sets its engine up itself.
+/// set up. Err: what Settings says when the internet was out of reach (in plain words: the log has the details), or
+/// None when it was stopped by quitting. Any other problem is only logged: the update installs, and the new version
+/// sets its engine up itself.
 fn prepare_engines(app: &AppHandle, archive: &[u8], paths: &Paths, engine: &Engine) -> Result<(), Option<String>> {
     let updates = app.state::<Updates>();
     updates.busy.store(true, Ordering::SeqCst);
@@ -344,12 +345,12 @@ fn prepare_engines(app: &AppHandle, archive: &[u8], paths: &Paths, engine: &Engi
     let Err(stop) = prepare::prepare_update(archive, paths, &host) else { return Ok(()) };
     match host.stopped(stop) {
         Stopped::Quitting => Err(None),
-        Stopped::Offline(error) => {
-            engine.note(&format!("── Couldn't prepare the update: {error} ──"));
-            Err(Some(error))
+        Stopped::Offline(failure) => {
+            engine.note(&format!("── Couldn't prepare the update, offline: {} ──", failure.detail));
+            Err(Some(failure.shown))
         }
-        Stopped::Other(error) => {
-            engine.note(&format!("── Couldn't prepare the update ({error}): the new version sets its engine up when it starts ──"));
+        Stopped::Other(detail) => {
+            engine.note(&format!("── Couldn't prepare the update ({detail}): the new version sets its engine up when it starts ──"));
             Ok(())
         }
     }
@@ -435,8 +436,9 @@ mod tests {
         assert!(ledger.start_check(true));
         assert_eq!(ledger.state, UpdateState::Checking);
         assert!(!ledger.start_check(false), "one check at a time");
-        ledger.finish_check(Checked::Failed("Couldn't reach GitHub: offline".into()), true);
-        assert_eq!(ledger.state, UpdateState::Failed { error: "Couldn't reach GitHub: offline".into(), version: None });
+        let offline = "Couldn't reach the update server. Check your internet connection.";
+        ledger.finish_check(Checked::Failed(offline.into()), true);
+        assert_eq!(ledger.state, UpdateState::Failed { error: offline.into(), version: None });
         assert!(ledger.start_check(true));
         ledger.finish_check(newer("0.2.0"), true);
         assert_eq!(ledger.state, available("0.2.0"));
@@ -487,7 +489,7 @@ mod tests {
         assert_eq!(ledger.state, UpdateState::Preparing { version: "0.2.0".into() });
         assert!(!ledger.start_check(true), "no check while preparing");
         assert!(!ledger.start_install("0.2.0"), "no second install");
-        ledger.install_failed("0.2.0", "Couldn't download the speech engine's Python or packages: check your internet connection.".into());
+        ledger.install_failed("0.2.0", "Couldn't download the speech engine. Check your internet connection.".into());
         assert!(ledger.start_install("0.2.0"), "Retry");
     }
 
@@ -555,7 +557,7 @@ mod tests {
     fn says_what_went_wrong_in_plain_words() {
         use tauri_plugin_updater::Error;
         assert_eq!(failure(&Error::MissingSignedVersion), "The update couldn't be verified.");
-        assert_eq!(failure(&Error::Network("timed out".into())), "Couldn't reach GitHub: `timed out`");
-        assert_eq!(failure(&Error::ReleaseNotFound), "Could not fetch a valid release JSON from the remote");
+        assert_eq!(failure(&Error::Network("timed out".into())), "Couldn't reach the update server. Check your internet connection.");
+        assert_eq!(failure(&Error::ReleaseNotFound), "Couldn't get the update. Try again later.");
     }
 }

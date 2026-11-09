@@ -14,7 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::catalog;
-use crate::download::Stop;
+use crate::download::{Failure, Stop};
 use crate::engine::{self, LAST_LINES};
 use crate::paths::Paths;
 use crate::setup::{self, Host, Install, Step};
@@ -66,9 +66,11 @@ pub fn unpack(engines: &BTreeMap<PathBuf, Vec<u8>>, source: &str, dest: &Path) -
 /// Prepare each engine in the update at `archive` that was set up here (setup::prepare: only what changed), its code
 /// unpacked for uv to read into the engine's update/ folder.
 pub fn prepare_update(archive: &[u8], paths: &Paths, host: &dyn Host) -> Result<(), Stop> {
-    let engines = read_archive(archive).map_err(Stop::Failed)?;
-    let catalog = engines.get(Path::new("catalog.json")).ok_or_else(|| Stop::Failed("The update is incomplete: it has no speech engine catalog.".into()))?;
-    let catalog = catalog::parse(&String::from_utf8_lossy(catalog)).map_err(|err| Stop::Failed(format!("The update is incomplete: {err}")))?;
+    // For the log only (Stopped::Other): the update installs anyway.
+    let incomplete = |detail: String| Stop::Failed(Failure::new(setup::SETUP_FAILED, detail));
+    let engines = read_archive(archive).map_err(incomplete)?;
+    let catalog = engines.get(Path::new("catalog.json")).ok_or_else(|| incomplete("The update is incomplete: it has no speech engine catalog.".into()))?;
+    let catalog = catalog::parse(&String::from_utf8_lossy(catalog)).map_err(|err| incomplete(format!("The update is incomplete: {err}")))?;
     for engine in &catalog.engines {
         let Some(platform) = engine.platform(&catalog::this_platform()) else { continue };
         let mut next = Install::new(paths, engine, platform);
@@ -86,15 +88,15 @@ pub fn prepare_update(archive: &[u8], paths: &Paths, host: &dyn Host) -> Result<
 pub enum Stopped {
     /// The app is quitting.
     Quitting,
-    /// The internet was out of reach: the update waits (a message for Settings), as installing it would leave the new
-    /// version without speech until the Mac is online.
-    Offline(String),
+    /// The internet was out of reach: the update waits (Settings shows the failure's plain words, the log its
+    /// details), as installing it would leave the new version without speech until the Mac is online.
+    Offline(Failure),
     /// Anything else (a message for the log): the update installs, and the new version sets its engine up itself.
     Other(String),
 }
 
-/// Setup's view of preparing an update: uv's output goes to the engine log (its last lines are kept for a failure's
-/// message), any progress means there's work to show, and a quit cancels.
+/// Setup's view of preparing an update: uv's output goes to the engine log (its last lines are kept, to tell whether a
+/// failure was the internet out of reach), any progress means there's work to show, and a quit cancels.
 pub struct Preparing<'a> {
     note: &'a (dyn Fn(&str) + Sync),
     cancelled: &'a (dyn Fn() -> bool + Sync),
@@ -116,14 +118,12 @@ impl<'a> Preparing<'a> {
         }
     }
 
-    /// What stopping with `stop` means for the update, in setup's words (see engine::setup_failure).
+    /// What stopping with `stop` means for the update, as setup reads it (see engine::setup_failure).
     pub fn stopped(&self, stop: Stop) -> Stopped {
-        let last_lines = self.last_lines.lock().unwrap();
-        match stop {
+        match engine::setup_failure(stop, &self.last_lines.lock().unwrap()) {
             Stop::Cancelled => Stopped::Quitting,
-            Stop::Offline(error) => Stopped::Offline(error),
-            Stop::Failed(error) if error == setup::PACKAGES_FAILED && engine::offline(&last_lines) => Stopped::Offline(engine::setup_failure(error, &last_lines)),
-            Stop::Failed(error) => Stopped::Other(engine::setup_failure(error, &last_lines)),
+            Stop::Offline(failure) => Stopped::Offline(failure),
+            Stop::Failed(failure) => Stopped::Other(failure.detail),
         }
     }
 }
@@ -136,7 +136,7 @@ impl Host for Preparing<'_> {
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut child = command.spawn().map_err(|err| Stop::Failed(format!("Couldn't run uv: {err}")))?;
+        let mut child = command.spawn().map_err(|err| Stop::Failed(Failure::new(setup::SETUP_FAILED, format!("Couldn't run uv: {err}"))))?;
         let outputs: [Option<Box<dyn Read + Send>>; 2] =
             [child.stdout.take().map(|out| Box::new(out) as Box<dyn Read + Send>), child.stderr.take().map(|err| Box::new(err) as Box<dyn Read + Send>)];
         thread::scope(|scope| {
@@ -157,7 +157,7 @@ impl Host for Preparing<'_> {
                     Ok(None) => thread::sleep(Duration::from_millis(200)),
                     Err(err) => {
                         engine::terminate(child);
-                        return Err(Stop::Failed(format!("Lost track of uv: {err}")));
+                        return Err(Stop::Failed(Failure::new(setup::SETUP_FAILED, format!("Lost track of uv: {err}"))));
                     }
                 }
             }
@@ -188,6 +188,7 @@ fn kill(mut child: Child) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::download;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// A Voisynk.app.tar.gz holding `files` (path in the archive, contents).
@@ -263,7 +264,8 @@ mod tests {
         let host = Preparing::new(&note, &cancelled, &working);
         let update = archive(&[("Voisynk.app/Contents/Info.plist", b"plist")]);
         let data = std::env::temp_dir().join("voisynk-prepare-test-unused");
-        assert_eq!(prepare_update(&update, &paths(&data, "/nowhere"), &host), Err(Stop::Failed("The update is incomplete: it has no speech engine catalog.".into())));
+        let incomplete = Failure::new(setup::SETUP_FAILED, "The update is incomplete: it has no speech engine catalog.");
+        assert_eq!(prepare_update(&update, &paths(&data, "/nowhere"), &host), Err(Stop::Failed(incomplete)));
     }
 
     #[test]
@@ -318,17 +320,13 @@ mod tests {
         let (note, cancelled, working) = (|_: &str| {}, || false, || {});
         let host = Preparing::new(&note, &cancelled, &working);
         assert_eq!(host.stopped(Stop::Cancelled), Stopped::Quitting);
-        let offline = "Couldn't reach huggingface.co: check your internet connection.";
-        assert_eq!(host.stopped(Stop::Offline(offline.into())), Stopped::Offline(offline.into()));
+        let offline = || Failure::new(download::VOICE_OFFLINE, "Couldn't reach huggingface.co for config.json (curl exit 7: Failed to connect)");
+        assert_eq!(host.stopped(Stop::Offline(offline())), Stopped::Offline(offline()));
         assert_eq!(
-            host.stopped(Stop::Failed("The engine catalog is malformed: unknown variant `conda`".into())),
-            Stopped::Other("The engine catalog is malformed: unknown variant `conda`".into())
+            host.stopped(Stop::Failed(Failure::new(setup::SETUP_FAILED, "The update is incomplete: The engine catalog is malformed: unknown variant `conda`"))),
+            Stopped::Other("The update is incomplete: The engine catalog is malformed: unknown variant `conda`".into())
         );
-        assert_eq!(
-            host.stopped(Stop::Failed(setup::PACKAGES_FAILED.into())),
-            Stopped::Other(setup::PACKAGES_FAILED.into()),
-            "uv failed, not for the internet"
-        );
+        assert_eq!(host.stopped(setup::packages_failed()), Stopped::Other(setup::PACKAGES_FAILED.into()), "uv failed, not for the internet");
     }
 
     #[test]
@@ -338,7 +336,7 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "echo '  × Failed to download `torch==2.8.0`' >&2; echo '  ├─▶ Failed to write to the distribution cache' >&2; echo '  ╰─▶ Failed to download distribution due to network timeout. Try increasing' >&2; echo '      UV_HTTP_TIMEOUT (current value: 30s).' >&2; exit 2"]);
         assert_eq!(host.run(command), Ok(false));
-        assert!(matches!(host.stopped(Stop::Failed(setup::PACKAGES_FAILED.into())), Stopped::Offline(_)));
+        assert!(matches!(host.stopped(setup::packages_failed()), Stopped::Offline(_)));
     }
 
     #[test]
@@ -351,9 +349,13 @@ mod tests {
         command.args(["-c", "echo 'Resolved 80 packages'; echo '  ╰─▶ dns error: failed to lookup address information' >&2; exit 2"]);
         assert_eq!(host.run(command), Ok(false));
         assert_eq!(notes.lock().unwrap().len(), 2);
+        // Settings says it plainly; the log line (updates::prepare_engines) keeps what uv said.
         assert_eq!(
-            host.stopped(Stop::Failed(setup::PACKAGES_FAILED.into())),
-            Stopped::Offline("Couldn't download the speech engine's Python or packages: check your internet connection.".into())
+            host.stopped(setup::packages_failed()),
+            Stopped::Offline(Failure::new(
+                "Couldn't download the speech engine. Check your internet connection.",
+                "uv couldn't install the speech engine's packages: Resolved 80 packages ╰─▶ dns error: failed to lookup address information"
+            ))
         );
     }
 

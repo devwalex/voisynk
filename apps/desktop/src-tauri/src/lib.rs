@@ -32,6 +32,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 use tauri_plugin_store::StoreExt;
 
+use download::Failure;
 use engine::{Engine, EngineStatus};
 use helper::{Capture, HelperError, Permissions, Selection};
 use highlight::{screen_start_line, start_line, Ending, HighlightEvent, HighlightSession, HighlightState, Span};
@@ -110,11 +111,14 @@ fn app_paths(app: &AppHandle) -> Paths {
     Paths::packaged(&executables, &resources, &home)
 }
 
-/// The engine to set up and run: the catalog's first, for this Mac.
-fn engine_install(paths: &Paths) -> Result<Install, String> {
-    let catalog = catalog::load(&paths.catalog()).map_err(|err| format!("{err}. Install Voisynk again."))?;
-    let engine = catalog.default_engine().ok_or("The engine catalog lists no engine.")?;
-    let platform = engine.platform(&catalog::this_platform()).ok_or("Voisynk's voice isn't available on this Mac yet.")?;
+/// The engine to set up and run: the catalog's first, for this Mac. Or why there's none, in plain words, with the
+/// details for the log.
+fn engine_install(paths: &Paths) -> Result<Install, Failure> {
+    let catalog = catalog::load(&paths.catalog()).map_err(|err| Failure::new(setup::MISSING, err))?;
+    let engine = catalog.default_engine().ok_or_else(|| Failure::new(setup::MISSING, "The engine catalog lists no engine."))?;
+    let platform = engine.platform(&catalog::this_platform()).ok_or_else(|| {
+        Failure::new("Voisynk's voice isn't available on this Mac yet.", format!("The engine catalog has nothing for {}", catalog::this_platform()))
+    })?;
     Ok(Install::new(paths, engine, platform))
 }
 

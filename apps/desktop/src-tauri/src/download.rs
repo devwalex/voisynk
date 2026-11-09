@@ -27,15 +27,39 @@ const RETRIES: u32 = 3;
 /// How long to wait before a retry (short under test).
 const RETRY_DELAY: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(2) };
 
-/// Why a download didn't finish.
+/// Why a download (or setup) didn't finish.
 #[derive(Debug, PartialEq)]
 pub enum Stop {
     Cancelled,
-    /// A message for the user.
-    Failed(String),
-    /// The internet couldn't be reached (a message for the user): setup waits for it, and tries again.
-    Offline(String),
+    Failed(Failure),
+    /// The internet couldn't be reached: setup waits for it, and tries again.
+    Offline(Failure),
 }
+
+/// A failure: what the windows say, in plain words, and its details (curl's, uv's, a path, an os error) for the log.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failure {
+    pub shown: String,
+    pub detail: String,
+}
+
+impl Failure {
+    pub fn new(shown: &str, detail: impl Into<String>) -> Failure {
+        Failure { shown: shown.into(), detail: detail.into() }
+    }
+
+    /// For an io error `err`: `shown`, unless the disk is full, which the windows say instead.
+    pub fn io(shown: &str, detail: impl Into<String>, err: &io::Error) -> Failure {
+        Failure::new(if err.kind() == io::ErrorKind::StorageFull { DISK_FULL } else { shown }, detail)
+    }
+}
+
+/// What the windows say when a file couldn't be downloaded for want of the internet.
+pub const VOICE_OFFLINE: &str = "Couldn't download the voice. Check your internet connection.";
+/// … and for any other reason.
+pub const VOICE_FAILED: &str = "Couldn't download the voice. Try again.";
+/// … and when the disk is full (here, or anywhere in setup).
+pub const DISK_FULL: &str = "Your Mac's disk is full. Free some space, then try again.";
 
 /// Whether `path` holds the file whose sha256 is `sha256`.
 pub fn is_present(path: &Path, sha256: &str) -> bool {
@@ -68,7 +92,7 @@ pub fn hex(bytes: &[u8]) -> String {
 /// quitting must cancel and wait for `fetch` to return, or curl outlives the app.
 pub fn fetch(file: &FileEntry, dest: &Path, on_progress: &mut dyn FnMut(u64), cancelled: &dyn Fn() -> bool) -> Result<(), Stop> {
     let part = part_path(dest);
-    let couldnt_save = |err: io::Error| Stop::Failed(format!("Couldn't save {}: {err}", file.path));
+    let couldnt_save = |err: io::Error| Stop::Failed(Failure::io(VOICE_FAILED, format!("Couldn't save {}: {err}", file.path), &err));
     let size = || fs::metadata(&part).map(|meta| meta.len()).unwrap_or(0);
     if let Some(dir) = dest.parent() {
         fs::create_dir_all(dir).map_err(couldnt_save)?;
@@ -102,7 +126,7 @@ pub fn fetch(file: &FileEntry, dest: &Path, on_progress: &mut dyn FnMut(u64), ca
     on_progress(size());
     if !is_present(&part, &file.sha256) {
         let _ = fs::remove_file(&part);
-        return Err(Stop::Failed(format!("The download of {} was damaged (its checksum didn't match). Try again.", file.path)));
+        return Err(Stop::Failed(Failure::new(VOICE_FAILED, format!("The download of {} was damaged (its checksum didn't match)", file.path))));
     }
     fs::rename(&part, dest).map_err(couldnt_save)
 }
@@ -146,33 +170,29 @@ impl Curl {
         }
     }
 
+    /// What the windows say (in plain words) and the log keeps (the host, the file, curl's words).
     fn stop(self, file: &FileEntry) -> Stop {
-        let host = host(&file.url);
-        let offline = match self {
-            Curl::Exit { code: 6, .. } => Some(format!("Couldn't find {host}: check your internet connection.")),
-            Curl::Exit { code: 7 | 28 | 35 | 52 | 55 | 56, .. } => Some(format!("Couldn't reach {host}: check your internet connection.")),
-            Curl::Exit { code: 18, .. } => Some(format!("The download of {} stopped before the end: check your internet connection.", file.path)),
-            _ => None,
-        };
-        if let Some(message) = offline {
-            return Stop::Offline(message);
-        }
-        let message = match self {
-            Curl::Cancelled => return Stop::Cancelled,
-            Curl::NoResume => format!("{host} couldn't continue the download of {}. Try again.", file.path),
-            Curl::Io(err) => format!("Couldn't download {}: {err}", file.path),
-            Curl::Exit { code: 22, status, .. } => format!("{host} answered {status} for {}.", file.path),
-            Curl::Exit { code: 23, .. } => format!("Couldn't save {}: is the disk full?", file.path),
-            Curl::Exit { code, message, .. } => {
-                let message = message.strip_prefix("curl: (").and_then(|rest| rest.split_once(") ")).map_or(message.as_str(), |(_, text)| text);
-                format!("Couldn't download {} (curl exit {code}: {message}).", file.path)
+        let (host, path) = (host(&file.url), &file.path);
+        let said = |message: &str| message.strip_prefix("curl: (").and_then(|rest| rest.split_once(") ")).map_or(message, |(_, text)| text).to_string();
+        let offline = |detail: String| Stop::Offline(Failure::new(VOICE_OFFLINE, detail));
+        let failed = |shown: &str, detail: String| Stop::Failed(Failure::new(shown, detail));
+        match self {
+            Curl::Cancelled => Stop::Cancelled,
+            Curl::Exit { code: 6, .. } => offline(format!("Couldn't find {host} for {path}")),
+            Curl::Exit { code: code @ (7 | 28 | 35 | 52 | 55 | 56), message, .. } => {
+                offline(format!("Couldn't reach {host} for {path} (curl exit {code}: {})", said(&message)))
             }
-        };
-        Stop::Failed(message)
+            Curl::Exit { code: 18, .. } => offline(format!("The download of {path} from {host} stopped before the end")),
+            Curl::NoResume => failed(VOICE_FAILED, format!("{host} couldn't continue the download of {path}")),
+            Curl::Io(err) => Stop::Failed(Failure::io(VOICE_FAILED, format!("Couldn't run curl for {path}: {err}"), &err)),
+            Curl::Exit { code: 22, status, .. } => failed(VOICE_FAILED, format!("{host} answered {status} for {path}")),
+            Curl::Exit { code: 23, message, .. } => failed(DISK_FULL, format!("Couldn't save {path} (curl exit 23: {})", said(&message))),
+            Curl::Exit { code, message, .. } => failed(VOICE_FAILED, format!("Couldn't download {path} (curl exit {code}: {})", said(&message))),
+        }
     }
 }
 
-/// The host in `url`, for messages (and the engine's online check).
+/// The host in `url`, for the log (and the engine's online check).
 pub fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split(['/', ':']).next().unwrap_or(rest)
@@ -368,7 +388,7 @@ mod tests {
         // The first connection ends after 10 000 bytes and later ones send nothing: fetch tries 4 times, then gives up.
         let cut = serve(body.clone(), Mode::CutThenNothing(10_000));
         let stopped = fetch(&entry(&cut.url, &body), &dest, &mut |_| {}, &never).unwrap_err();
-        assert_eq!(stopped, Stop::Offline("The download of voices/af_heart.pt stopped before the end: check your internet connection.".into()));
+        assert_eq!(stopped, Stop::Offline(Failure::new(VOICE_OFFLINE, "The download of voices/af_heart.pt from 127.0.0.1 stopped before the end")));
         assert_eq!(*cut.ranges.lock().unwrap(), ["", "10000-", "10000-", "10000-"]);
         assert_eq!(fs::metadata(part_path(&dest)).unwrap().len(), 10_000);
 
@@ -406,7 +426,7 @@ mod tests {
         let dir = scratch("unavailable");
         let server = serve(Vec::new(), Mode::Unavailable);
         let err = fetch(&entry(&server.url, b"x"), &dir.join("voices/af_heart.pt"), &mut |_| {}, &never).unwrap_err();
-        assert_eq!(err, Stop::Failed("127.0.0.1 answered 503 for voices/af_heart.pt.".into()));
+        assert_eq!(err, Stop::Failed(Failure::new(VOICE_FAILED, "127.0.0.1 answered 503 for voices/af_heart.pt")));
         assert_eq!(server.ranges.lock().unwrap().len(), 4);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -460,7 +480,7 @@ mod tests {
         let mut wrong = entry(&server.url, &body);
         wrong.sha256 = "0".repeat(64);
         let err = fetch(&wrong, &dest, &mut |_| {}, &never).unwrap_err();
-        assert_eq!(err, Stop::Failed("The download of voices/af_heart.pt was damaged (its checksum didn't match). Try again.".into()));
+        assert_eq!(err, Stop::Failed(Failure::new(VOICE_FAILED, "The download of voices/af_heart.pt was damaged (its checksum didn't match)")));
         assert!(!dest.exists() && !part_path(&dest).exists());
         fs::remove_dir_all(dir).unwrap();
     }
@@ -470,7 +490,7 @@ mod tests {
         let dir = scratch("missing");
         let server = serve(Vec::new(), Mode::NotFound);
         let err = fetch(&entry(&server.url, b"x"), &dir.join("voices/af_heart.pt"), &mut |_| {}, &never).unwrap_err();
-        assert_eq!(err, Stop::Failed("127.0.0.1 answered 404 for voices/af_heart.pt.".into()));
+        assert_eq!(err, Stop::Failed(Failure::new(VOICE_FAILED, "127.0.0.1 answered 404 for voices/af_heart.pt")));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -480,7 +500,9 @@ mod tests {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); // closed again at once
         let file = entry(&format!("http://127.0.0.1:{port}/config.json"), b"x");
         let err = fetch(&file, &dir.join("config.json"), &mut |_| {}, &never).unwrap_err();
-        assert_eq!(err, Stop::Offline("Couldn't reach 127.0.0.1: check your internet connection.".into()));
+        let Stop::Offline(failure) = err else { panic!("{err:?}") };
+        assert_eq!(failure.shown, VOICE_OFFLINE);
+        assert!(failure.detail.starts_with("Couldn't reach 127.0.0.1 for voices/af_heart.pt (curl exit 7: "), "{}", failure.detail);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -496,6 +518,23 @@ mod tests {
         assert!(kept > 0 && kept < body.len() as u64, "kept {kept}");
         assert!(!dest.exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn says_in_plain_words_what_went_wrong_and_keeps_curls_words_for_the_log() {
+        let file = entry("https://huggingface.co/hexgrad/Kokoro-82M/resolve/x/voices/af_heart.pt", b"x");
+        let exit = |code, status, message: &str| Curl::Exit { code, status, message: message.into() }.stop(&file);
+        assert_eq!(exit(6, 0, "curl: (6) Could not resolve host: huggingface.co"), Stop::Offline(Failure::new(VOICE_OFFLINE, "Couldn't find huggingface.co for voices/af_heart.pt")));
+        assert_eq!(
+            exit(56, 0, "curl: (56) Recv failure: Connection reset by peer"),
+            Stop::Offline(Failure::new(VOICE_OFFLINE, "Couldn't reach huggingface.co for voices/af_heart.pt (curl exit 56: Recv failure: Connection reset by peer)"))
+        );
+        assert_eq!(exit(23, 0, "curl: (23) Failure writing output to destination"), Stop::Failed(Failure::new(DISK_FULL, "Couldn't save voices/af_heart.pt (curl exit 23: Failure writing output to destination)")));
+        assert_eq!(exit(60, 0, "curl: (60) SSL certificate problem"), Stop::Failed(Failure::new(VOICE_FAILED, "Couldn't download voices/af_heart.pt (curl exit 60: SSL certificate problem)")));
+        assert_eq!(Curl::NoResume.stop(&file), Stop::Failed(Failure::new(VOICE_FAILED, "huggingface.co couldn't continue the download of voices/af_heart.pt")));
+        let full = io::Error::from(io::ErrorKind::StorageFull);
+        assert_eq!(Failure::io(VOICE_FAILED, "x", &full).shown, DISK_FULL);
+        assert_eq!(Failure::io(VOICE_FAILED, "x", &io::Error::from(io::ErrorKind::PermissionDenied)).shown, VOICE_FAILED);
     }
 
     #[test]
