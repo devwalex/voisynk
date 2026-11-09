@@ -119,7 +119,7 @@ export function ReadingView({
 
   const status = statusLine(reading, slow);
   const playing = state.status === "playing" || state.status === "buffering";
-  const engineDown = engine.state === "failed" || engine.state === "stopped" || engine.state === "installFailed";
+  const engineDown = engine.state === "failed" || engine.state === "stopped" || engine.state === "installFailed" || engine.state === "waitingForInternet";
   const problem = engineDown || reading.error !== null || state.error !== null;
   return (
     <div className={`reading${compact ? " compact" : ""}`}>

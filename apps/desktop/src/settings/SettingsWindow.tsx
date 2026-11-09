@@ -2,9 +2,10 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { EngineActions } from "../reading/EngineActions";
 import { engineSummary } from "../reading/setup";
-import { settingsActions } from "../reading/statusLine";
+import { settingsActions, waitingForInternet } from "../reading/statusLine";
 import {
   commands,
+  logDetail,
   message,
   type EngineStatus,
   type HighlightSettings,
@@ -61,7 +62,10 @@ export function SettingsWindow() {
     let live = true;
     // An event heard is at least as new as the first fetch's answer, which then mustn't overwrite it.
     let heard = false;
-    commands.getSettings().then(show, (err) => setProblem(`Couldn't load the settings: ${message(err)}`));
+    commands.getSettings().then(show, (err) => {
+      logDetail(`Couldn't load the settings: ${message(err)}`);
+      setProblem("Couldn't load the settings. Try again.");
+    });
     const stops = [
       listen<Settings>("settings-changed", (event) => show(event.payload)),
       listen<EngineStatus>("engine-status", (event) => {
@@ -269,6 +273,7 @@ export function SettingsWindow() {
         <span>
           Status: {engineSummary(engine)}
           {(engine.state === "failed" || engine.state === "installFailed") && <span className="settings-problem"> · {engine.error}</span>}
+          {engine.state === "waitingForInternet" && <span className="settings-soft"> · {waitingForInternet(engine.update)}</span>}
         </span>
         <span className="engine-actions">
           <EngineActions actions={settingsActions(engine)} />

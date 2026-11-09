@@ -2,7 +2,7 @@
 //! so the app's "a reading is under way" flag can't stick.
 
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -66,7 +66,7 @@ struct FailureJson {
 /// How long the helper may take before it's stopped (reading a selection takes well under a second).
 const TIME_LIMIT: Duration = Duration::from_secs(15);
 
-/// How many of the helper's last stderr lines a failure shows.
+/// How many of the helper's last stderr lines a failure keeps for the log.
 const STDERR_LINES: usize = 5;
 
 /// Turn the helper's exit code (None: stopped by a signal) and output into its result.
@@ -83,10 +83,19 @@ pub fn parse<T: for<'de> Deserialize<'de>>(code: Option<i32>, stdout: &str, stde
     }
 }
 
+/// How much of the helper's stdout a failure keeps for the log.
+const STDOUT_BYTES: usize = 200;
+
 /// What the helper said when it failed without its JSON: its stdout, else the end of its stderr, else how it ended.
+/// An answer it printed before failing (a selection's or a capture's JSON) holds the text the user reads, which stays
+/// out of the log, even when only its start came out: only its size is said. Other stdout is cut to its first 200 bytes.
 fn failure(code: Option<i32>, stdout: &str, stderr: &str) -> String {
+    if stdout.starts_with('{') || serde_json::from_str::<serde_json::Value>(stdout).is_ok() {
+        return format!("The macOS helper failed with an answer of {} bytes", stdout.len());
+    }
     if !stdout.is_empty() {
-        return format!("The macOS helper failed: {stdout}");
+        let kept = crate::truncate(stdout, STDOUT_BYTES);
+        return format!("The macOS helper failed: {kept}{}", if kept.len() < stdout.len() { "…" } else { "" });
     }
     let lines: Vec<&str> = stderr.lines().map(str::trim_end).filter(|line| !line.is_empty()).collect();
     if !lines.is_empty() {
@@ -109,10 +118,34 @@ fn collect(output: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Str
     })
 }
 
-/// Run the helper at `helper` (or say why it's missing: see paths.rs) with `args` and return its result; a helper
-/// still running after 15 s is killed.
-pub fn run<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str]) -> Result<T, HelperError> {
+/// What the windows say when the helper failed reading the selection, reading the screen, or checking permissions.
+pub const SELECTION_FAILED: &str = "Couldn't get the selected text. Try again.";
+pub const SCREEN_FAILED: &str = "Couldn't read the screen. Try again.";
+pub const PERMISSIONS_FAILED: &str = "Couldn't check the permissions. Try again.";
+
+/// Run the helper at `helper` with `args` and return its result; a helper still running after 15 s is killed. A
+/// failure is said in plain words: `shown` (what the user was doing went wrong), with the helper's own words given to
+/// `log` (the engine log). A missing permission is plain already (the helper's words), and so is a helper missing from
+/// the app (paths.rs).
+pub fn run<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str], shown: &str, log: &dyn Fn(&str)) -> Result<T, HelperError> {
     let path = helper.as_ref().map_err(|error| HelperError::Failed { error: error.clone() })?;
+    attempt(path, args).map_err(|error| plainly(error, shown, args, log))
+}
+
+/// A helper failure for the windows: `shown` in place of the helper's words (a missing permission's are kept), which
+/// go to `log`.
+fn plainly(error: HelperError, shown: &str, args: &[&str], log: &dyn Fn(&str)) -> HelperError {
+    match error {
+        HelperError::Failed { error } => {
+            log(&format!("The macOS helper ({}) failed: {error}", args.first().unwrap_or(&"")));
+            HelperError::Failed { error: shown.into() }
+        }
+        permission => permission,
+    }
+}
+
+/// Run the helper at `path` with `args`: its result, or its failure in its own words.
+fn attempt<T: for<'de> Deserialize<'de>>(path: &Path, args: &[&str]) -> Result<T, HelperError> {
     let mut child = Command::new(path)
         .args(args)
         .stdin(Stdio::null())
@@ -207,11 +240,56 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_text_being_read_out_of_a_failure() {
+        // It printed the selection, then crashed: the text the user reads isn't the failure's detail.
+        let answer = r#"{"app":"Mail","bounds":null,"method":"copy","text":"Dear Sam, my account number is 1234"}"#;
+        let Err(HelperError::Failed { error }) = parse::<Selection>(Some(1), answer, "") else { panic!("expected a failure") };
+        assert_eq!(error, format!("The macOS helper failed with an answer of {} bytes", answer.len()));
+        assert!(matches!(parse::<Selection>(None, answer, ""), Err(HelperError::Failed { error }) if !error.contains("Dear Sam")));
+        // Only part of the answer came out before the crash: it isn't JSON, and it's still kept out.
+        let cut = &answer[..70];
+        let Err(HelperError::Failed { error }) = parse::<Selection>(None, cut, "") else { panic!("expected a failure") };
+        assert_eq!(error, "The macOS helper failed with an answer of 70 bytes");
+        // Other stdout is cut, at a character boundary.
+        let Err(HelperError::Failed { error }) = parse::<Selection>(Some(1), &"é".repeat(150), "") else { panic!("expected a failure") };
+        assert_eq!(error, format!("The macOS helper failed: {}…", "é".repeat(100)));
+    }
+
+    #[test]
     fn keeps_only_the_end_of_a_long_stderr() {
         let stderr: String = (1..=20).map(|n| format!("line {n}\n")).collect();
         let Err(HelperError::Failed { error }) = parse::<Selection>(Some(1), "", &stderr) else { panic!("expected a failure") };
         assert!(error.ends_with("line 16\nline 17\nline 18\nline 19\nline 20"), "{error}");
         assert!(!error.contains("line 15"), "{error}");
+    }
+
+    #[test]
+    fn says_a_failure_in_plain_words_but_keeps_a_permissions() {
+        let lines = std::sync::Mutex::new(Vec::<String>::new()); // the log
+        let note = |line: &str| lines.lock().unwrap().push(line.into());
+        let failed = HelperError::Failed { error: "The macOS helper failed: Fatal error: no window server".into() };
+        assert_eq!(plainly(failed, SELECTION_FAILED, &["selection"], &note), HelperError::Failed { error: SELECTION_FAILED.into() });
+        assert_eq!(*lines.lock().unwrap(), ["The macOS helper (selection) failed: The macOS helper failed: Fatal error: no window server"]);
+        let missing = HelperError::Permission { code: "accessibility".into(), error: "Voisynk needs Accessibility permission to read selected text.".into() };
+        assert_eq!(plainly(missing.clone(), SELECTION_FAILED, &["selection"], &note), missing);
+        assert_eq!(lines.lock().unwrap().len(), 1, "nothing to log: it's plain already");
+    }
+
+    #[test]
+    fn runs_the_helper_and_says_plainly_when_it_fails() {
+        let lines = std::sync::Mutex::new(Vec::<String>::new()); // the log
+        let note = |line: &str| lines.lock().unwrap().push(line.into());
+        // A helper that fails without its JSON: its words go to the log, the window gets the plain sentence.
+        let failed = run::<Selection>(&Ok(PathBuf::from("/usr/bin/false")), &["selection"], SELECTION_FAILED, &note);
+        assert_eq!(failed, Err(HelperError::Failed { error: SELECTION_FAILED.into() }));
+        assert_eq!(lines.lock().unwrap().last().unwrap(), "The macOS helper (selection) failed: The macOS helper failed (exit code 1)");
+        let gone = run::<Capture>(&Ok(PathBuf::from("/nowhere/voisynk-mac")), &["capture-text"], SCREEN_FAILED, &note);
+        assert_eq!(gone, Err(HelperError::Failed { error: SCREEN_FAILED.into() }));
+        assert!(lines.lock().unwrap().last().unwrap().starts_with("The macOS helper (capture-text) failed: Could not run the macOS helper: "));
+        // A helper missing from the app says so itself (plainly; a development build says how to build it).
+        let missing = run::<Selection>(&Err("Part of Voisynk is missing. Install Voisynk again.".into()), &["selection"], SELECTION_FAILED, &note);
+        assert_eq!(missing, Err(HelperError::Failed { error: "Part of Voisynk is missing. Install Voisynk again.".into() }));
+        assert_eq!(lines.lock().unwrap().len(), 2);
     }
 
     #[test]

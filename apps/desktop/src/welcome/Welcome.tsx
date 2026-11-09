@@ -6,7 +6,7 @@ import { setupCount, welcomeLine } from "../reading/setup";
 import { engineActions } from "../reading/statusLine";
 import { shortcutLabel } from "../settings/accelerator";
 import { PermissionList } from "../settings/PermissionList";
-import { commands, message, type EngineStatus, type Settings } from "../tauri";
+import { commands, logDetail, message, type EngineStatus, type Settings } from "../tauri";
 
 /** The first launch: the voice being set up, and the two permissions to grant meanwhile. */
 export function Welcome() {
@@ -31,10 +31,16 @@ export function Welcome() {
     void Promise.all(stops)
       .then(() => commands.engineStatus())
       .then((status) => live && !heard && setEngine(status))
-      .catch((err) => live && setStatusProblem(`Couldn't get the voice's status: ${message(err)}`));
+      .catch((err) => {
+        logDetail(`Couldn't get the voice's status: ${message(err)}`);
+        if (live) setStatusProblem("Couldn't get the voice's status. Try again.");
+      });
     commands.getSettings().then(
       (saved) => live && setSettings(saved),
-      (err) => live && setSettingsProblem(`Couldn't load the settings: ${message(err)}`),
+      (err) => {
+        logDetail(`Couldn't load the settings: ${message(err)}`);
+        if (live) setSettingsProblem("Couldn't load the settings. Try again.");
+      },
     );
     return () => {
       live = false;

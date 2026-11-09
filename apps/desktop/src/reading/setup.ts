@@ -1,4 +1,5 @@
 import type { EngineStatus } from "../tauri";
+import { waitingForInternet } from "./statusLine";
 
 type Installing = Extract<EngineStatus, { state: "installing" }>;
 
@@ -30,6 +31,8 @@ export function welcomeLine(engine: EngineStatus, keys: { read: string; pick: st
       return keys ? `Ready: select text anywhere and press ${keys.read}, or press ${keys.pick} to pick text from the screen.` : "Ready.";
     case "stopped":
       return "The speech engine is stopped.";
+    case "waitingForInternet":
+      return waitingForInternet(engine.update);
     case "installFailed":
     case "failed":
       return engine.error;
@@ -44,5 +47,6 @@ export function engineSummary(engine: EngineStatus): string {
     return count === null ? `${doing} the speech engine…` : `${doing} the voice, ${count}`;
   }
   if (engine.state === "installFailed") return "setup failed";
+  if (engine.state === "waitingForInternet") return "waiting for the internet";
   return engine.state;
 }

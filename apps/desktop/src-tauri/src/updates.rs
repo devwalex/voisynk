@@ -1,16 +1,23 @@
 //! Updates: checking the release feed (the updater plugin, with the feed's address and our update key in
 //! tauri.conf.json), what Settings and the menu show, installing, and restarting once no window is reading aloud.
+//! Between the download and the install, the new version's speech engine is prepared (prepare.rs), so it starts
+//! without the internet.
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
+
+use crate::engine::Engine;
+use crate::paths::Paths;
+use crate::prepare::{self, Stopped};
 
 /// How often the app looks for a new version while "Check for updates automatically" is on.
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -18,6 +25,8 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(30);
 /// How often the timer looks at the clock: a sleeping thread doesn't count the time the Mac is asleep, the clock does.
 const TICK: Duration = Duration::from_secs(15 * 60);
+/// How long quitting waits for preparing (which notices within 200 ms, and kills uv or curl at once) or installing to end.
+const PREPARE_STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// What Settings shows about updates ("update-state" events).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -31,6 +40,8 @@ pub enum UpdateState {
     Available { version: String, notes: String },
     /// `percent` once the download's size is known.
     Downloading { version: String, percent: Option<u8> },
+    /// Downloaded: the new version's speech engine is being set up beside the one in use.
+    Preparing { version: String },
     /// Installed: Voisynk restarts when no window is reading aloud.
     WaitingForReading { version: String },
     /// `version`: the update being installed when it failed (Retry installs it again); None for a failed check.
@@ -43,13 +54,14 @@ impl UpdateState {
         match self {
             UpdateState::Available { version, .. }
             | UpdateState::Downloading { version, .. }
+            | UpdateState::Preparing { version }
             | UpdateState::Failed { version: Some(version), .. } => Some(format!("Update to {version}…")),
             _ => None,
         }
     }
 
     fn installing(&self) -> bool {
-        matches!(self, UpdateState::Downloading { .. } | UpdateState::WaitingForReading { .. })
+        matches!(self, UpdateState::Downloading { .. } | UpdateState::Preparing { .. } | UpdateState::WaitingForReading { .. })
     }
 }
 
@@ -116,6 +128,13 @@ impl Ledger {
         }
     }
 
+    /// The download is done and the new version's engine has something to set up.
+    pub fn preparing(&mut self) {
+        if let UpdateState::Downloading { version, .. } = &self.state {
+            self.state = UpdateState::Preparing { version: version.clone() };
+        }
+    }
+
     pub fn install_failed(&mut self, version: &str, error: String) {
         self.state = UpdateState::Failed { error, version: Some(version.into()) };
     }
@@ -169,23 +188,36 @@ pub fn due(last: Option<SystemTime>, now: SystemTime) -> bool {
     last.is_none_or(|last| now.duration_since(last).map_or(true, |since| since >= CHECK_EVERY))
 }
 
-/// What Settings says for an updater error.
-pub fn failure(err: &tauri_plugin_updater::Error) -> String {
+/// What Settings says for an updater error, in plain words (the caller logs the error itself: crate::log_detail).
+pub fn failure(err: &tauri_plugin_updater::Error) -> &'static str {
     use tauri_plugin_updater::Error;
     match err {
         Error::Minisign(_) | Error::Base64(_) | Error::SignatureUtf8(_) | Error::SignedVersionMismatch { .. } | Error::MissingSignedVersion => {
-            "The update couldn't be verified.".into()
+            "The update couldn't be verified."
         }
-        Error::Reqwest(_) | Error::Network(_) => format!("Couldn't reach GitHub: {err}"),
-        _ => err.to_string(),
+        Error::Reqwest(_) | Error::Network(_) => "Couldn't reach the update server. Check your internet connection.",
+        Error::Io(err) if err.kind() == std::io::ErrorKind::StorageFull => crate::download::DISK_FULL,
+        _ => "Couldn't get the update. Try again later.",
     }
 }
 
-/// The ledger, and the update the last check found (the plugin's, to install).
+/// The ledger, the update the last check found (the plugin's, to install), whether an update's engine is being
+/// prepared or the update installed (`busy`: quitting waits for it), and whether the app is quitting (which stops them).
 #[derive(Default)]
 pub struct Updates {
     ledger: Mutex<Ledger>,
     found: Mutex<Option<Update>>,
+    busy: AtomicBool,
+    quitting: AtomicBool,
+}
+
+/// Clears a flag however the work it marks ends, a panic included, so quitting doesn't wait for it.
+struct ClearOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for ClearOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Updates {
@@ -226,8 +258,8 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
         }
         Ok(None) => (Checked::Current, Some(None)),
         Err(err) => {
-            eprintln!("Voisynk: updates: couldn't check: {err}");
-            (Checked::Failed(failure(&err)), None)
+            crate::log_detail(app, &format!("Updates: couldn't check: {err}"));
+            (Checked::Failed(failure(&err).into()), None)
         }
     };
     if updates.change(app, |ledger| ledger.finish_check(checked, by_hand)) {
@@ -237,8 +269,9 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
     }
 }
 
-/// Download and install the update found, then restart once no window is reading aloud.
-pub async fn install(app: &AppHandle, bundle: &Path) {
+/// Download the update found, prepare its speech engine (`paths`: this app's, whose data folder it shares; `engine`:
+/// for the log), install it, then restart once no window is reading aloud. If preparing fails, nothing is installed.
+pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engine) {
     let updates = app.state::<Updates>();
     let Some(update) = updates.found.lock().unwrap().clone() else { return };
     let version = update.version.clone();
@@ -253,7 +286,38 @@ pub async fn install(app: &AppHandle, bundle: &Path) {
         done += chunk as u64;
         updates.change(app, |ledger| ledger.progress(percent(done, total)));
     };
-    match update.download_and_install(progress, || {}).await {
+    let archive = match update.download(progress, || {}).await {
+        Ok(archive) => archive,
+        Err(err) => {
+            crate::log_detail(app, &format!("Updates: couldn't download {version}: {err}"));
+            return updates.change(app, |ledger| ledger.install_failed(&version, failure(&err).into()));
+        }
+    };
+    let prepared = {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let prepared = prepare_engines(&app, &archive, &paths, &engine);
+            (prepared, archive)
+        })
+        .await
+    };
+    let archive = match prepared {
+        Ok((Ok(()), archive)) => archive,
+        Ok((Err(None), _)) => return, // quitting
+        Ok((Err(Some(error)), _)) => return updates.change(app, |ledger| ledger.install_failed(&version, error)),
+        Err(err) => {
+            crate::log_detail(app, &format!("Updates: preparing {version} stopped: {err}"));
+            return updates.change(app, |ledger| ledger.install_failed(&version, "Preparing the speech engine stopped unexpectedly. Try again.".into()));
+        }
+    };
+    // Marked busy before looking at `quitting`, so a quit either stops the install here or waits for it to end: the
+    // app never exits halfway through replacing itself.
+    updates.busy.store(true, Ordering::SeqCst);
+    let _busy = ClearOnDrop(&updates.busy);
+    if updates.quitting.load(Ordering::SeqCst) {
+        return;
+    }
+    match update.install(&archive) {
         Ok(()) => {
             *updates.found.lock().unwrap() = None;
             if updates.change(app, |ledger| ledger.installed(&version)) {
@@ -261,9 +325,51 @@ pub async fn install(app: &AppHandle, bundle: &Path) {
             }
         }
         Err(err) => {
-            eprintln!("Voisynk: updates: couldn't install {version}: {err}");
-            updates.change(app, |ledger| ledger.install_failed(&version, failure(&err)));
+            crate::log_detail(app, &format!("Updates: couldn't install {version}: {err}"));
+            updates.change(app, |ledger| ledger.install_failed(&version, failure(&err).into()));
         }
+    }
+}
+
+/// Prepare the speech engines of the update in `archive` (prepare.rs), showing "Preparing…" once there's something to
+/// set up. Err: what Settings says when the internet was out of reach (in plain words: the log has the details), or
+/// None when it was stopped by quitting. Any other problem is only logged: the update installs, and the new version
+/// sets its engine up itself.
+fn prepare_engines(app: &AppHandle, archive: &[u8], paths: &Paths, engine: &Engine) -> Result<(), Option<String>> {
+    let updates = app.state::<Updates>();
+    updates.busy.store(true, Ordering::SeqCst);
+    let _busy = ClearOnDrop(&updates.busy);
+    let note = |line: &str| engine.note(line);
+    let cancelled = || updates.quitting.load(Ordering::SeqCst);
+    let working = || updates.change(app, Ledger::preparing);
+    let host = prepare::Preparing::new(&note, &cancelled, &working);
+    let Err(stop) = prepare::prepare_update(archive, paths, &host) else { return Ok(()) };
+    match host.stopped(stop) {
+        Stopped::Quitting => Err(None),
+        Stopped::Offline(failure) => {
+            engine.note(&format!("── Couldn't prepare the update, offline: {} ──", failure.detail));
+            Err(Some(failure.shown))
+        }
+        Stopped::Other(detail) => {
+            engine.note(&format!("── Couldn't prepare the update ({detail}): the new version sets its engine up when it starts ──"));
+            Ok(())
+        }
+    }
+}
+
+/// When the app starts quitting: stop preparing an update's engine (its uv or curl is killed within 200 ms).
+pub fn cancel(app: &AppHandle) {
+    app.state::<Updates>().quitting.store(true, Ordering::SeqCst);
+}
+
+/// When the app quits, after `cancel`: wait up to 3 s for preparing or installing to end, so neither uv nor curl
+/// outlives the app, and the app isn't left half replaced.
+pub fn shutdown(app: &AppHandle) {
+    let updates = app.state::<Updates>();
+    updates.quitting.store(true, Ordering::SeqCst);
+    let deadline = Instant::now() + PREPARE_STOP_WAIT;
+    while updates.busy.load(Ordering::SeqCst) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -313,6 +419,7 @@ mod tests {
         assert_eq!(downloading.menu_label().as_deref(), Some("Update to 0.2.0…"));
         let failed = UpdateState::Failed { error: "x".into(), version: Some("0.2.0".into()) };
         assert_eq!(failed.menu_label().as_deref(), Some("Update to 0.2.0…"));
+        assert_eq!(UpdateState::Preparing { version: "0.2.0".into() }.menu_label().as_deref(), Some("Update to 0.2.0…"));
         for none in [
             UpdateState::Unknown,
             UpdateState::Checking,
@@ -330,8 +437,9 @@ mod tests {
         assert!(ledger.start_check(true));
         assert_eq!(ledger.state, UpdateState::Checking);
         assert!(!ledger.start_check(false), "one check at a time");
-        ledger.finish_check(Checked::Failed("Couldn't reach GitHub: offline".into()), true);
-        assert_eq!(ledger.state, UpdateState::Failed { error: "Couldn't reach GitHub: offline".into(), version: None });
+        let offline = "Couldn't reach the update server. Check your internet connection.";
+        ledger.finish_check(Checked::Failed(offline.into()), true);
+        assert_eq!(ledger.state, UpdateState::Failed { error: offline.into(), version: None });
         assert!(ledger.start_check(true));
         ledger.finish_check(newer("0.2.0"), true);
         assert_eq!(ledger.state, available("0.2.0"));
@@ -368,6 +476,21 @@ mod tests {
         assert_eq!(ledger.state, UpdateState::Downloading { version: "0.2.0".into(), percent: Some(40) });
         ledger.install_failed("0.2.0", "The update couldn't be verified.".into());
         assert_eq!(ledger.state, UpdateState::Failed { error: "The update couldn't be verified.".into(), version: Some("0.2.0".into()) });
+        assert!(ledger.start_install("0.2.0"), "Retry");
+    }
+
+    #[test]
+    fn prepares_the_engine_after_the_download_and_keeps_checks_out_meanwhile() {
+        let mut ledger = Ledger::default();
+        ledger.preparing();
+        assert_eq!(ledger.state, UpdateState::Unknown, "only after a download");
+        assert!(ledger.start_install("0.2.0"));
+        ledger.progress(Some(100));
+        ledger.preparing();
+        assert_eq!(ledger.state, UpdateState::Preparing { version: "0.2.0".into() });
+        assert!(!ledger.start_check(true), "no check while preparing");
+        assert!(!ledger.start_install("0.2.0"), "no second install");
+        ledger.install_failed("0.2.0", "Couldn't download the speech engine. Check your internet connection.".into());
         assert!(ledger.start_install("0.2.0"), "Retry");
     }
 
@@ -435,7 +558,9 @@ mod tests {
     fn says_what_went_wrong_in_plain_words() {
         use tauri_plugin_updater::Error;
         assert_eq!(failure(&Error::MissingSignedVersion), "The update couldn't be verified.");
-        assert_eq!(failure(&Error::Network("timed out".into())), "Couldn't reach GitHub: `timed out`");
-        assert_eq!(failure(&Error::ReleaseNotFound), "Could not fetch a valid release JSON from the remote");
+        assert_eq!(failure(&Error::Network("timed out".into())), "Couldn't reach the update server. Check your internet connection.");
+        assert_eq!(failure(&Error::ReleaseNotFound), "Couldn't get the update. Try again later.");
+        assert_eq!(failure(&Error::Io(std::io::ErrorKind::StorageFull.into())), "Your Mac's disk is full. Free some space, then try again.");
+        assert_eq!(failure(&Error::Io(std::io::ErrorKind::PermissionDenied.into())), "Couldn't get the update. Try again later.");
     }
 }

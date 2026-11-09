@@ -8,6 +8,8 @@ export type EngineStatus =
   /** Setting the engine up; for the files, `done` of `total` bytes. `update`: an earlier install existed. */
   | { state: "installing"; step: SetupStep; done: number; total: number; update: boolean }
   | { state: "installFailed"; error: string }
+  /** Setup couldn't reach the internet: it runs again by itself once the Mac is online. */
+  | { state: "waitingForInternet"; update: boolean }
   | { state: "starting" }
   | { state: "ready"; url: string }
   | { state: "stopped" }
@@ -57,6 +59,8 @@ export type UpdateState =
   | { state: "available"; version: string; notes: string }
   /** `percent` once the download's size is known. */
   | { state: "downloading"; version: string; percent: number | null }
+  /** Downloaded: the new version's speech engine is being set up beside the one in use. */
+  | { state: "preparing"; version: string }
   /** Installed: Voisynk restarts when no window is reading aloud. */
   | { state: "waitingForReading"; version: string }
   /** `version`: the update being installed when it failed; null for a failed check. */
@@ -148,6 +152,11 @@ export const commands = {
   /** This window started or stopped reading aloud. */
   setPlaying: (playing: boolean) => invoke<void>("set_playing", { playing }),
 };
+
+/** A failure's own words (the engine's, the audio's), for the engine log: the windows say it plainly. */
+export function logDetail(detail: string): void {
+  void commands.logNote(`── ${detail} ──`).catch(() => {});
+}
 
 /** A readable message for anything thrown, including the helper's and commands' error objects. */
 export function message(err: unknown): string {
