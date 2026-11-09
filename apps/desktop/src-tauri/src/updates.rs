@@ -188,7 +188,7 @@ pub fn due(last: Option<SystemTime>, now: SystemTime) -> bool {
     last.is_none_or(|last| now.duration_since(last).map_or(true, |since| since >= CHECK_EVERY))
 }
 
-/// What Settings says for an updater error, in plain words (the caller logs the error itself).
+/// What Settings says for an updater error, in plain words (the caller logs the error itself: crate::log_detail).
 pub fn failure(err: &tauri_plugin_updater::Error) -> &'static str {
     use tauri_plugin_updater::Error;
     match err {
@@ -196,6 +196,7 @@ pub fn failure(err: &tauri_plugin_updater::Error) -> &'static str {
             "The update couldn't be verified."
         }
         Error::Reqwest(_) | Error::Network(_) => "Couldn't reach the update server. Check your internet connection.",
+        Error::Io(err) if err.kind() == std::io::ErrorKind::StorageFull => crate::download::DISK_FULL,
         _ => "Couldn't get the update. Try again later.",
     }
 }
@@ -257,7 +258,7 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
         }
         Ok(None) => (Checked::Current, Some(None)),
         Err(err) => {
-            eprintln!("Voisynk: updates: couldn't check: {err}");
+            crate::log_detail(app, &format!("Updates: couldn't check: {err}"));
             (Checked::Failed(failure(&err).into()), None)
         }
     };
@@ -288,7 +289,7 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
     let archive = match update.download(progress, || {}).await {
         Ok(archive) => archive,
         Err(err) => {
-            eprintln!("Voisynk: updates: couldn't download {version}: {err}");
+            crate::log_detail(app, &format!("Updates: couldn't download {version}: {err}"));
             return updates.change(app, |ledger| ledger.install_failed(&version, failure(&err).into()));
         }
     };
@@ -305,7 +306,7 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
         Ok((Err(None), _)) => return, // quitting
         Ok((Err(Some(error)), _)) => return updates.change(app, |ledger| ledger.install_failed(&version, error)),
         Err(err) => {
-            eprintln!("Voisynk: updates: preparing {version} stopped: {err}");
+            crate::log_detail(app, &format!("Updates: preparing {version} stopped: {err}"));
             return updates.change(app, |ledger| ledger.install_failed(&version, "Preparing the speech engine stopped unexpectedly. Try again.".into()));
         }
     };
@@ -324,7 +325,7 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
             }
         }
         Err(err) => {
-            eprintln!("Voisynk: updates: couldn't install {version}: {err}");
+            crate::log_detail(app, &format!("Updates: couldn't install {version}: {err}"));
             updates.change(app, |ledger| ledger.install_failed(&version, failure(&err).into()));
         }
     }
@@ -559,5 +560,7 @@ mod tests {
         assert_eq!(failure(&Error::MissingSignedVersion), "The update couldn't be verified.");
         assert_eq!(failure(&Error::Network("timed out".into())), "Couldn't reach the update server. Check your internet connection.");
         assert_eq!(failure(&Error::ReleaseNotFound), "Couldn't get the update. Try again later.");
+        assert_eq!(failure(&Error::Io(std::io::ErrorKind::StorageFull.into())), "Your Mac's disk is full. Free some space, then try again.");
+        assert_eq!(failure(&Error::Io(std::io::ErrorKind::PermissionDenied.into())), "Couldn't get the update. Try again later.");
     }
 }

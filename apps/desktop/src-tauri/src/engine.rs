@@ -465,13 +465,13 @@ impl Engine {
             if inner.generation != generation {
                 return; // stopped or restarted on purpose
             }
-            let exited = match inner.child.as_mut().map(|child| child.try_wait()) {
-                Some(Ok(Some(_))) | Some(Err(_)) | None => true,
-                Some(Ok(None)) => false,
+            // How it ended, for the log: "exit status: 1", "signal: 9 (SIGKILL)", …
+            let ended = match inner.child.as_mut().map(|child| child.try_wait()) {
+                Some(Ok(None)) => continue,
+                Some(Ok(Some(status))) => status.to_string(),
+                Some(Err(err)) => format!("unknown: {err}"),
+                None => "unknown".into(),
             };
-            if !exited {
-                continue;
-            }
             inner.child = None;
             match after_exit(inner.restarts) {
                 AfterExit::Restart => {
@@ -483,7 +483,7 @@ impl Engine {
                     // Its last lines are in the log, just above.
                     let change = inner.set_status(EngineStatus::Failed { error: "The speech engine stopped unexpectedly.".into() });
                     drop(inner);
-                    engine.note("── The speech engine stopped again after a restart ──");
+                    engine.note(&format!("── The speech engine stopped again after a restart ({ended}) ──"));
                     engine.publish(change);
                 }
             }
@@ -670,11 +670,24 @@ const OFFLINE_SIGNS: [&str; 10] = [
     "end of file before message length reached",
 ];
 
-/// Whether uv's last lines say it couldn't reach the internet. They're read as one text, as uv wraps its messages at
-/// 80 columns.
+/// What uv says when the disk is full (macOS's ENOSPC).
+const DISK_FULL_SIGNS: [&str; 2] = ["no space left on device", "os error 28"];
+
+/// uv's last lines as one text, in lowercase: uv wraps its messages at 80 columns.
+fn said(last_lines: &VecDeque<String>) -> String {
+    last_lines.iter().map(|line| line.trim()).collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Whether uv's last lines say it couldn't reach the internet.
 pub fn offline(last_lines: &VecDeque<String>) -> bool {
-    let said = last_lines.iter().map(|line| line.trim()).collect::<Vec<_>>().join(" ").to_lowercase();
+    let said = said(last_lines);
     OFFLINE_SIGNS.iter().any(|sign| said.contains(sign))
+}
+
+/// Whether uv's last lines say the disk is full.
+fn disk_full(last_lines: &VecDeque<String>) -> bool {
+    let said = said(last_lines);
+    DISK_FULL_SIGNS.iter().any(|sign| said.contains(sign))
 }
 
 /// What a setup that stopped with `stop` (as `setup_failure` words it) leaves the windows: waiting for the internet
@@ -706,15 +719,17 @@ pub fn reachable(address: &str, timeout: Duration) -> bool {
 }
 
 /// Setup's stop, once uv's last lines (`last_lines`, kept since setup began) are read: when uv failed, they say
-/// whether it couldn't reach the internet (then it's Offline). The windows say so in plain words; the log keeps uv's
-/// last line or two (the rest is just above them).
+/// whether the disk is full, or it couldn't reach the internet (then it's Offline). The windows say so in plain words;
+/// the log keeps uv's last line or two (the rest is just above them).
 pub fn setup_failure(stop: Stop, last_lines: &VecDeque<String>) -> Stop {
     match stop {
         Stop::Failed(failure) if failure.detail == setup::PACKAGES_FAILED => {
             let said: Vec<&str> = last_lines.iter().map(|line| line.trim()).filter(|line| !line.is_empty()).collect();
             let said = said[said.len().saturating_sub(2)..].join(" ");
             let detail = if said.is_empty() { failure.detail } else { format!("{}: {said}", failure.detail) };
-            if offline(last_lines) {
+            if disk_full(last_lines) {
+                Stop::Failed(Failure::new(download::DISK_FULL, detail))
+            } else if offline(last_lines) {
                 Stop::Offline(Failure::new(setup::ENGINE_OFFLINE, detail))
             } else {
                 Stop::Failed(Failure::new(setup::SETUP_FAILED, detail))
@@ -822,6 +837,18 @@ mod tests {
             Stop::Failed(Failure::new(setup::SETUP_FAILED, "uv couldn't install the speech engine's packages: error: Failed to build `torch` Caused by: no compiler."))
         );
         assert_eq!(setup_failure(setup::packages_failed(), &lines(&["", " "])), Stop::Failed(Failure::new(setup::SETUP_FAILED, setup::PACKAGES_FAILED)));
+        // A full disk, as uv says it (wrapped), even beside words that look like the internet: Failed, not Offline.
+        let full = lines(&[
+            "  × Failed to download `torch==2.8.0`",
+            "  ├─▶ Failed to write to the distribution cache: connection reset",
+            "  ╰─▶ failed to write to file `/Users/x/Library/Caches/Voisynk/uv/archive-v0/x`: No space left",
+            "      on device (os error 28)",
+        ]);
+        let Stop::Failed(failure) = setup_failure(setup::packages_failed(), &full) else { panic!("a full disk isn't the internet") };
+        assert_eq!(failure.shown, "Your Mac's disk is full. Free some space, then try again.");
+        assert!(failure.detail.ends_with("No space left on device (os error 28)"), "{}", failure.detail);
+        let Stop::Failed(failure) = setup_failure(setup::packages_failed(), &lines(&["  ╰─▶ No space left on device (os error 28)"])) else { panic!() };
+        assert_eq!(failure.shown, download::DISK_FULL);
         let other = || Stop::Failed(Failure::new(download::VOICE_FAILED, "127.0.0.1 answered 404 for x"));
         assert_eq!(setup_failure(other(), &uv), other());
         assert_eq!(setup_failure(Stop::Cancelled, &uv), Stop::Cancelled);

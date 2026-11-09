@@ -75,6 +75,15 @@ impl Drop for Reading {
     }
 }
 
+/// A detail the windows leave out (they say what happened in plain words): to the engine log, which a packaged app
+/// keeps (its stderr goes nowhere), and to stderr, which `tauri dev` shows.
+fn log_detail(app: &AppHandle, detail: &str) {
+    eprintln!("Voisynk: {detail}");
+    if let Some(state) = app.try_state::<AppState>() {
+        state.engine.note(&format!("── {detail} ──"));
+    }
+}
+
 /// Start a reading, or None if one is under way already (the press is then ignored).
 fn begin_reading(app: &AppHandle) -> Option<Reading> {
     let state = app.state::<AppState>();
@@ -383,7 +392,7 @@ fn read_selection(app: AppHandle) {
             ending.wait(HIGHLIGHT_END_WAIT);
         }
         let helper = app.state::<AppState>().paths.helper.clone();
-        match helper::run::<Selection>(&helper, &["selection"], helper::SELECTION_FAILED) {
+        match helper::run::<Selection>(&helper, &["selection"], helper::SELECTION_FAILED, &|detail| log_detail(&app, detail)) {
             Ok(selection) => {
                 let text = selection.text.clone();
                 let session = new_highlight(&app, &text);
@@ -674,7 +683,7 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
                 }
             }
             Err(err) => {
-                eprintln!("Voisynk: couldn't register the shortcut {new}: {err}");
+                log_detail(&app, &format!("Couldn't register the shortcut {new}: {err}"));
                 problem = Some(format!("Couldn't use {new} as a shortcut. Another app may already use it."));
                 if slot == 0 { saved.shortcuts.read_selection = old.clone() } else { saved.shortcuts.pick_from_screen = old.clone() }
             }
@@ -684,7 +693,7 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
         let autostart = app.autolaunch();
         let result = if next.launch_at_login { autostart.enable() } else { autostart.disable() };
         if let Err(err) = result {
-            eprintln!("Voisynk: couldn't change launch at login: {err}");
+            log_detail(&app, &format!("Couldn't change launch at login: {err}"));
             problem = Some("Couldn't change launch at login. Try again.".into());
             saved.launch_at_login = previous.launch_at_login;
         }
@@ -731,7 +740,7 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
 #[tauri::command(async)]
 fn permissions(app: AppHandle) -> Result<Permissions, HelperError> {
     let helper = app.state::<AppState>().paths.helper.clone();
-    helper::run::<Permissions>(&helper, &["permissions"], helper::PERMISSIONS_FAILED)
+    helper::run::<Permissions>(&helper, &["permissions"], helper::PERMISSIONS_FAILED, &|detail| log_detail(&app, detail))
 }
 
 /// Open System Settings at the pane for `code` ("accessibility" or "screen-recording").
@@ -767,7 +776,7 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
         thread::sleep(Duration::from_millis(150)); // let the overlay leave the screen before capturing it
         let helper = app.state::<AppState>().paths.helper.clone();
         let arg = format!("{},{},{},{}", area.x, area.y, area.width, area.height);
-        match helper::run::<Capture>(&helper, &["capture-text", "--rect", &arg], helper::SCREEN_FAILED) {
+        match helper::run::<Capture>(&helper, &["capture-text", "--rect", &arg], helper::SCREEN_FAILED, &|detail| log_detail(&app, detail)) {
             Ok(capture) => {
                 end_highlight(&app);
                 // Highlighted on the screen, where text recognition saw the words, when it gave their rectangles.
@@ -801,36 +810,41 @@ fn text_format(path: &Path) -> &'static str {
     if markdown { "markdown" } else { "text" }
 }
 
-/// The name of the file at `path`, for the windows (its folders stay out of them).
+/// The name of the file at `path`, for the windows (its folders stay out of them; the log has them).
 fn file_name(path: &Path) -> String {
-    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+    path.file_name().map_or_else(|| "that file".into(), |name| name.to_string_lossy().into_owned())
 }
 
-/// Why the file named `name` couldn't be read, in plain words; the io error goes to stderr.
-fn couldnt_open(name: &str, err: &std::io::Error) -> String {
-    eprintln!("Voisynk: couldn't read {name}: {err}");
-    match err.kind() {
+/// Why the file at `path` couldn't be read: by its name, in plain words, for the windows; the path and the io error
+/// for the log.
+fn couldnt_open(path: &Path, err: &std::io::Error) -> Failure {
+    let name = file_name(path);
+    let shown = match err.kind() {
         std::io::ErrorKind::PermissionDenied => format!("Voisynk isn't allowed to open {name}."),
         std::io::ErrorKind::NotFound => format!("{name} is no longer there."),
+        std::io::ErrorKind::InvalidData => format!("{name} isn't plain text."),
         _ => format!("Couldn't open {name}."),
-    }
+    };
+    Failure::new(&shown, format!("Couldn't read {}: {err}", path.display()))
 }
 
 /// A text or Markdown file for the reader (an alias is followed first, so its target must be one too), up to 5 MB.
 /// Returns its text and its format, decided by the file it resolves to.
-fn read_text_file(path: &Path) -> Result<(String, &'static str), String> {
+fn read_text_file(path: &Path) -> Result<(String, &'static str), Failure> {
     let shown = file_name(path);
-    let couldnt = |err: std::io::Error| couldnt_open(&shown, &err);
+    let couldnt = |err: std::io::Error| couldnt_open(path, &err);
     let real = std::fs::canonicalize(path).map_err(couldnt)?;
     if !is_text_file(&real) {
         let is_alias = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
         let points = if is_alias { format!(" (it points to {})", file_name(&real)) } else { String::new() };
-        return Err(format!("Voisynk opens .txt, .md and .markdown files, so it can't open {shown}{points}"));
+        let shown = format!("Voisynk opens .txt, .md and .markdown files, so it can't open {shown}{points}.");
+        return Err(Failure::new(&shown, format!("Not a text file: {}", real.display())));
     }
     let file = std::fs::File::open(&real).map_err(couldnt)?;
     let size = file.metadata().map_err(couldnt)?.len();
     if size > TEXT_FILE_LIMIT {
-        return Err(format!("{shown} is too big to open: {:.1} MB, and the limit is 5 MB", size as f64 / 1024.0 / 1024.0));
+        let shown = format!("{shown} is too big to open: {:.1} MB, and the limit is 5 MB.", size as f64 / 1024.0 / 1024.0);
+        return Err(Failure::new(&shown, format!("Too big to open ({size} bytes): {}", real.display())));
     }
     let mut text = String::new();
     file.take(TEXT_FILE_LIMIT).read_to_string(&mut text).map_err(couldnt)?;
@@ -851,13 +865,16 @@ struct OpenedFile {
 fn open_text_file(window: WebviewWindow) -> Result<Option<OpenedFile>, String> {
     let picked = window.dialog().file().set_parent(&window).set_title("Open a text or Markdown file").add_filter("Text", &["txt", "md", "markdown"]).blocking_pick_file();
     let Some(picked) = picked else { return Ok(None) };
+    let app = window.app_handle();
     let path = picked.into_path().map_err(|err| {
-        eprintln!("Voisynk: couldn't open the file picked: {err}");
+        log_detail(app, &format!("Couldn't open the file picked: {err}"));
         "Couldn't open that file.".to_string()
     })?;
-    let (text, format) = read_text_file(&path)?;
-    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(Some(OpenedFile { name, text, format }))
+    let (text, format) = read_text_file(&path).map_err(|failure| {
+        log_detail(app, &failure.detail);
+        failure.shown
+    })?;
+    Ok(Some(OpenedFile { name: file_name(&path), text, format }))
 }
 
 // MARK: - start-up
@@ -1012,6 +1029,12 @@ pub fn run() {
             let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
             let paths = app_paths(&handle);
             let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin(), &paths.log);
+            // What's missing from the app, for the log (the windows say "Part of Voisynk is missing").
+            for (part, found) in [("voisynk-mac (the macOS helper)", &paths.helper), ("uv", &paths.uv)] {
+                if let Err(error) = found {
+                    engine.note(&format!("── Not found: {part}: {error} ──"));
+                }
+            }
             app.manage(AppState {
                 paths,
                 engine: engine.clone(),
@@ -1030,7 +1053,7 @@ pub fn run() {
             for key in [&settings.shortcuts.read_selection, &settings.shortcuts.pick_from_screen] {
                 if let Ok(shortcut) = Shortcut::from_str(key) {
                     if let Err(err) = handle.global_shortcut().register(shortcut) {
-                        eprintln!("Voisynk: couldn't register the shortcut {key}: {err}");
+                        log_detail(&handle, &format!("Couldn't register the shortcut {key}: {err}"));
                     }
                 }
             }
@@ -1089,21 +1112,30 @@ mod tests {
         std::fs::write(dir.join("plain.txt"), "Hi").unwrap();
         assert_eq!(read_text_file(&dir.join("plain.txt")).unwrap(), ("Hi".to_string(), "text"));
         std::fs::write(dir.join("big.txt"), vec![b'a'; TEXT_FILE_LIMIT as usize + 1]).unwrap();
-        assert!(read_text_file(&dir.join("big.txt")).unwrap_err().contains("too big to open"));
+        let shown = |file: &str| read_text_file(&dir.join(file)).unwrap_err().shown;
+        assert!(shown("big.txt").contains("too big to open"));
         std::fs::write(dir.join("secret.key"), "x").unwrap();
-        assert!(read_text_file(&dir.join("secret.key")).unwrap_err().contains("opens .txt, .md and .markdown"));
-        assert!(!read_text_file(&dir.join("secret.key")).unwrap_err().contains("points to"));
+        assert!(shown("secret.key").contains("opens .txt, .md and .markdown"));
+        assert!(!shown("secret.key").contains("points to"));
         // An alias named like a text file is followed to what it points at.
         std::os::unix::fs::symlink(dir.join("secret.key"), dir.join("looks.txt")).unwrap();
-        let refusal = read_text_file(&dir.join("looks.txt")).unwrap_err();
-        assert_eq!(refusal, "Voisynk opens .txt, .md and .markdown files, so it can't open looks.txt (it points to secret.key)");
-        // The file's name, never its folders nor the os error.
-        assert_eq!(read_text_file(&dir.join("big.txt")).unwrap_err(), "big.txt is too big to open: 5.0 MB, and the limit is 5 MB");
-        assert_eq!(read_text_file(&dir.join("gone.txt")).unwrap_err(), "gone.txt is no longer there.");
+        assert_eq!(shown("looks.txt"), "Voisynk opens .txt, .md and .markdown files, so it can't open looks.txt (it points to secret.key).");
+        // The file's name on screen, never its folders nor the os error; the log has both.
+        assert_eq!(shown("big.txt"), "big.txt is too big to open: 5.0 MB, and the limit is 5 MB.");
+        let gone = read_text_file(&dir.join("gone.txt")).unwrap_err();
+        assert_eq!(gone.shown, "gone.txt is no longer there.");
+        assert!(gone.detail.starts_with(&format!("Couldn't read {}: ", dir.join("gone.txt").display())), "{}", gone.detail);
+        std::fs::write(dir.join("latin1.txt"), [b'c', b'a', b'f', 0xe9]).unwrap();
+        assert_eq!(shown("latin1.txt"), "latin1.txt isn't plain text.");
         std::fs::write(dir.join("locked.txt"), "x").unwrap();
         std::fs::set_permissions(dir.join("locked.txt"), std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
-        assert_eq!(read_text_file(&dir.join("locked.txt")).unwrap_err(), "Voisynk isn't allowed to open locked.txt.");
-        assert_eq!(couldnt_open("notes.md", &std::io::Error::other("disk on fire")), "Couldn't open notes.md.");
+        // root reads any file: the check only means something for anyone else (the owner of a file just made is us).
+        let root = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(dir.join("locked.txt")).unwrap()) == 0;
+        if !root {
+            assert_eq!(shown("locked.txt"), "Voisynk isn't allowed to open locked.txt.");
+        }
+        assert_eq!(couldnt_open(&dir.join("notes.md"), &std::io::Error::other("disk on fire")).shown, "Couldn't open notes.md.");
+        assert_eq!(couldnt_open(Path::new("/"), &std::io::Error::other("x")).shown, "Couldn't open that file.", "never the path");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

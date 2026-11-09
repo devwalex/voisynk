@@ -48,14 +48,10 @@ impl Paths {
     /// Running from Voisynk.app: the helper and uv beside the app's executable (Contents/MacOS), the engines in
     /// `resources` (Contents/Resources).
     pub fn packaged(executables: &Path, resources: &Path, home: &Path) -> Paths {
-        // What's missing goes to the log (stderr); the windows say it plainly.
+        // Said plainly for the windows; what's missing goes to the engine log once it's open (the app's start-up).
         let bundled = |name: &str| {
             let path = executables.join(name);
-            if path.is_file() {
-                return Ok(path);
-            }
-            eprintln!("Voisynk: Voisynk.app is missing {name}");
-            Err("Part of Voisynk is missing. Install Voisynk again.".to_string())
+            if path.is_file() { Ok(path) } else { Err("Part of Voisynk is missing. Install Voisynk again.".to_string()) }
         };
         Paths {
             engines: resources.join("engines"),

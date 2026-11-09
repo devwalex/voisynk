@@ -115,20 +115,20 @@ pub const SCREEN_FAILED: &str = "Couldn't read the screen. Try again.";
 pub const PERMISSIONS_FAILED: &str = "Couldn't check the permissions. Try again.";
 
 /// Run the helper at `helper` with `args` and return its result; a helper still running after 15 s is killed. A
-/// failure is said in plain words: `shown` (what the user was doing went wrong), with the helper's own words sent to
-/// stderr for the log. A missing permission is plain already (the helper's words), and so is a helper missing from the
-/// app (paths.rs).
-pub fn run<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str], shown: &str) -> Result<T, HelperError> {
+/// failure is said in plain words: `shown` (what the user was doing went wrong), with the helper's own words given to
+/// `log` (the engine log). A missing permission is plain already (the helper's words), and so is a helper missing from
+/// the app (paths.rs).
+pub fn run<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str], shown: &str, log: &dyn Fn(&str)) -> Result<T, HelperError> {
     let path = helper.as_ref().map_err(|error| HelperError::Failed { error: error.clone() })?;
-    attempt(path, args).map_err(|error| plainly(error, shown, args))
+    attempt(path, args).map_err(|error| plainly(error, shown, args, log))
 }
 
 /// A helper failure for the windows: `shown` in place of the helper's words (a missing permission's are kept), which
-/// go to stderr.
-fn plainly(error: HelperError, shown: &str, args: &[&str]) -> HelperError {
+/// go to `log`.
+fn plainly(error: HelperError, shown: &str, args: &[&str], log: &dyn Fn(&str)) -> HelperError {
     match error {
         HelperError::Failed { error } => {
-            eprintln!("Voisynk: helper {}: {error}", args.first().unwrap_or(&""));
+            log(&format!("The macOS helper ({}) failed: {error}", args.first().unwrap_or(&"")));
             HelperError::Failed { error: shown.into() }
         }
         permission => permission,
@@ -240,25 +240,31 @@ mod tests {
 
     #[test]
     fn says_a_failure_in_plain_words_but_keeps_a_permissions() {
+        let lines = std::sync::Mutex::new(Vec::<String>::new()); // the log
+        let note = |line: &str| lines.lock().unwrap().push(line.into());
         let failed = HelperError::Failed { error: "The macOS helper failed: Fatal error: no window server".into() };
-        assert_eq!(plainly(failed, SELECTION_FAILED, &["selection"]), HelperError::Failed { error: SELECTION_FAILED.into() });
+        assert_eq!(plainly(failed, SELECTION_FAILED, &["selection"], &note), HelperError::Failed { error: SELECTION_FAILED.into() });
+        assert_eq!(*lines.lock().unwrap(), ["The macOS helper (selection) failed: The macOS helper failed: Fatal error: no window server"]);
         let missing = HelperError::Permission { code: "accessibility".into(), error: "Voisynk needs Accessibility permission to read selected text.".into() };
-        assert_eq!(plainly(missing.clone(), SELECTION_FAILED, &["selection"]), missing);
+        assert_eq!(plainly(missing.clone(), SELECTION_FAILED, &["selection"], &note), missing);
+        assert_eq!(lines.lock().unwrap().len(), 1, "nothing to log: it's plain already");
     }
 
     #[test]
     fn runs_the_helper_and_says_plainly_when_it_fails() {
+        let lines = std::sync::Mutex::new(Vec::<String>::new()); // the log
+        let note = |line: &str| lines.lock().unwrap().push(line.into());
         // A helper that fails without its JSON: its words go to the log, the window gets the plain sentence.
-        let failed = run::<Selection>(&Ok(PathBuf::from("/usr/bin/false")), &["selection"], SELECTION_FAILED);
+        let failed = run::<Selection>(&Ok(PathBuf::from("/usr/bin/false")), &["selection"], SELECTION_FAILED, &note);
         assert_eq!(failed, Err(HelperError::Failed { error: SELECTION_FAILED.into() }));
-        let gone = run::<Capture>(&Ok(PathBuf::from("/nowhere/voisynk-mac")), &["capture-text"], SCREEN_FAILED);
+        assert_eq!(lines.lock().unwrap().last().unwrap(), "The macOS helper (selection) failed: The macOS helper failed (exit code 1)");
+        let gone = run::<Capture>(&Ok(PathBuf::from("/nowhere/voisynk-mac")), &["capture-text"], SCREEN_FAILED, &note);
         assert_eq!(gone, Err(HelperError::Failed { error: SCREEN_FAILED.into() }));
+        assert!(lines.lock().unwrap().last().unwrap().starts_with("The macOS helper (capture-text) failed: Could not run the macOS helper: "));
         // A helper missing from the app says so itself (plainly; a development build says how to build it).
-        let missing = run::<Selection>(&Err("Part of Voisynk is missing. Install Voisynk again.".into()), &["selection"], SELECTION_FAILED);
+        let missing = run::<Selection>(&Err("Part of Voisynk is missing. Install Voisynk again.".into()), &["selection"], SELECTION_FAILED, &note);
         assert_eq!(missing, Err(HelperError::Failed { error: "Part of Voisynk is missing. Install Voisynk again.".into() }));
-        // In its own words, for the log.
-        let detail = attempt::<Selection>(Path::new("/usr/bin/false"), &["selection"]);
-        assert_eq!(detail, Err(HelperError::Failed { error: "The macOS helper failed (exit code 1)".into() }));
+        assert_eq!(lines.lock().unwrap().len(), 2);
     }
 
     #[test]
