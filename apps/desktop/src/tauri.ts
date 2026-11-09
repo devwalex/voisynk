@@ -153,6 +153,11 @@ export const commands = {
   setPlaying: (playing: boolean) => invoke<void>("set_playing", { playing }),
 };
 
+/** A failure's own words (the engine's, the audio's), for the engine log: the windows say it plainly. */
+export function logDetail(detail: string): void {
+  void commands.logNote(`── ${detail} ──`).catch(() => {});
+}
+
 /** A readable message for anything thrown, including the helper's and commands' error objects. */
 export function message(err: unknown): string {
   if (err instanceof Error) return err.message;
