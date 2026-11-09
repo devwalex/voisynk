@@ -88,9 +88,9 @@ const STDOUT_BYTES: usize = 200;
 
 /// What the helper said when it failed without its JSON: its stdout, else the end of its stderr, else how it ended.
 /// An answer it printed before failing (a selection's or a capture's JSON) holds the text the user reads, which stays
-/// out of the log: only its size is said. Other stdout is cut to its first 200 bytes.
+/// out of the log, even when only its start came out: only its size is said. Other stdout is cut to its first 200 bytes.
 fn failure(code: Option<i32>, stdout: &str, stderr: &str) -> String {
-    if serde_json::from_str::<serde_json::Value>(stdout).is_ok() {
+    if stdout.starts_with('{') || serde_json::from_str::<serde_json::Value>(stdout).is_ok() {
         return format!("The macOS helper failed with an answer of {} bytes", stdout.len());
     }
     if !stdout.is_empty() {
@@ -246,6 +246,10 @@ mod tests {
         let Err(HelperError::Failed { error }) = parse::<Selection>(Some(1), answer, "") else { panic!("expected a failure") };
         assert_eq!(error, format!("The macOS helper failed with an answer of {} bytes", answer.len()));
         assert!(matches!(parse::<Selection>(None, answer, ""), Err(HelperError::Failed { error }) if !error.contains("Dear Sam")));
+        // Only part of the answer came out before the crash: it isn't JSON, and it's still kept out.
+        let cut = &answer[..70];
+        let Err(HelperError::Failed { error }) = parse::<Selection>(None, cut, "") else { panic!("expected a failure") };
+        assert_eq!(error, "The macOS helper failed with an answer of 70 bytes");
         // Other stdout is cut, at a character boundary.
         let Err(HelperError::Failed { error }) = parse::<Selection>(Some(1), &"é".repeat(150), "") else { panic!("expected a failure") };
         assert_eq!(error, format!("The macOS helper failed: {}…", "é".repeat(100)));
