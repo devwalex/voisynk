@@ -83,10 +83,19 @@ pub fn parse<T: for<'de> Deserialize<'de>>(code: Option<i32>, stdout: &str, stde
     }
 }
 
+/// How much of the helper's stdout a failure keeps for the log.
+const STDOUT_BYTES: usize = 200;
+
 /// What the helper said when it failed without its JSON: its stdout, else the end of its stderr, else how it ended.
+/// An answer it printed before failing (a selection's or a capture's JSON) holds the text the user reads, which stays
+/// out of the log: only its size is said. Other stdout is cut to its first 200 bytes.
 fn failure(code: Option<i32>, stdout: &str, stderr: &str) -> String {
+    if serde_json::from_str::<serde_json::Value>(stdout).is_ok() {
+        return format!("The macOS helper failed with an answer of {} bytes", stdout.len());
+    }
     if !stdout.is_empty() {
-        return format!("The macOS helper failed: {stdout}");
+        let kept = crate::truncate(stdout, STDOUT_BYTES);
+        return format!("The macOS helper failed: {kept}{}", if kept.len() < stdout.len() { "…" } else { "" });
     }
     let lines: Vec<&str> = stderr.lines().map(str::trim_end).filter(|line| !line.is_empty()).collect();
     if !lines.is_empty() {
@@ -228,6 +237,18 @@ mod tests {
         assert_eq!(killed, Err(HelperError::Failed { error: "The macOS helper failed (stopped by a signal)".into() }));
         let answered = parse::<Selection>(None, r#"{"app":"Safari","bounds":null,"method":"copy","text":"Hi"}"#, "");
         assert!(matches!(answered, Err(HelperError::Failed { .. })));
+    }
+
+    #[test]
+    fn keeps_the_text_being_read_out_of_a_failure() {
+        // It printed the selection, then crashed: the text the user reads isn't the failure's detail.
+        let answer = r#"{"app":"Mail","bounds":null,"method":"copy","text":"Dear Sam, my account number is 1234"}"#;
+        let Err(HelperError::Failed { error }) = parse::<Selection>(Some(1), answer, "") else { panic!("expected a failure") };
+        assert_eq!(error, format!("The macOS helper failed with an answer of {} bytes", answer.len()));
+        assert!(matches!(parse::<Selection>(None, answer, ""), Err(HelperError::Failed { error }) if !error.contains("Dear Sam")));
+        // Other stdout is cut, at a character boundary.
+        let Err(HelperError::Failed { error }) = parse::<Selection>(Some(1), &"é".repeat(150), "") else { panic!("expected a failure") };
+        assert_eq!(error, format!("The macOS helper failed: {}…", "é".repeat(100)));
     }
 
     #[test]

@@ -78,10 +78,17 @@ impl Drop for Reading {
 /// A detail the windows leave out (they say what happened in plain words): to the engine log, which a packaged app
 /// keeps (its stderr goes nowhere), and to stderr, which `tauri dev` shows.
 fn log_detail(app: &AppHandle, detail: &str) {
+    let detail = log_detail_text(detail);
     eprintln!("Voisynk: {detail}");
     if let Some(state) = app.try_state::<AppState>() {
         state.engine.note(&format!("── {detail} ──"));
     }
+}
+
+/// A detail as the log takes it: its first 4 KB, should one ever carry much more than an error (what's read, say).
+fn log_detail_text(detail: &str) -> String {
+    let kept = truncate(detail, LOG_NOTE_LIMIT);
+    if kept.len() < detail.len() { format!("{kept}…") } else { kept.to_string() }
 }
 
 /// Start a reading, or None if one is under way already (the press is then ignored).
@@ -1182,6 +1189,7 @@ mod tests {
                 "engine_status",
                 "get_settings",
                 "install_update",
+                "log_note",
                 "open_permission_settings",
                 "permissions",
                 "repair_engine",
@@ -1193,7 +1201,7 @@ mod tests {
         );
         assert_eq!(
             allowed(welcome),
-            ["engine_status", "get_settings", "open_permission_settings", "permissions", "repair_engine", "restart_engine", "show_log"]
+            ["engine_status", "get_settings", "log_note", "open_permission_settings", "permissions", "repair_engine", "restart_engine", "show_log"]
         );
 
         assert_eq!(window_permissions(panel), ["core:window:allow-hide", "core:window:allow-start-dragging"]);
@@ -1267,5 +1275,8 @@ mod tests {
         assert_eq!(truncate("abcdef", 4), "abcd");
         assert_eq!(truncate("añb", 2), "a"); // "ñ" is two bytes: not cut in half
         assert_eq!(truncate(&"x".repeat(5000), LOG_NOTE_LIMIT).len(), 4096);
+        assert_eq!(log_detail_text("Couldn't open x."), "Couldn't open x.");
+        let long = log_detail_text(&"é".repeat(3000)); // 6000 bytes, two to a character
+        assert_eq!(long, format!("{}…", "é".repeat(2048)));
     }
 }

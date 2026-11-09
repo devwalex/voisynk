@@ -477,6 +477,7 @@ impl Engine {
                 AfterExit::Restart => {
                     inner.restarts += 1;
                     drop(inner);
+                    engine.note(&format!("── The speech engine stopped ({ended}); starting it again ──"));
                     engine.respawn(&device, generation);
                 }
                 AfterExit::Fail => {
