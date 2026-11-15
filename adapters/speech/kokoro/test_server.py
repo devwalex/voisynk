@@ -433,15 +433,17 @@ class ServerTest(unittest.TestCase):
             self.speak({"text": "Hi there.", "voice": "af_heart"})
             self.speak({"text": "Hi.", "voice": "zz_nobody"})
         lines = "\n".join(logs.output)
-        self.assertRegex(lines, r'made 9 characters in [\d.]+s · "Hi there\."')
-        self.assertIn('from the cache · 9 characters · "Hi there."', lines)
+        self.assertRegex(lines, r"made 9 characters in [\d.]+s · «Hi there\.»")
+        self.assertIn("from the cache · 9 characters · «Hi there.»", lines)
         self.assertIn("WARNING:voisynk.server:speech request failed: 400 Unknown voice 'zz_nobody'", lines)
 
     def test_logs_a_failed_synthesis_as_an_error(self) -> None:
         self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro gave no word timings.")))
         with self.assertLogs("voisynk.server", level="ERROR") as logs:
             self.speak({"text": "Hi.", "voice": "af_heart"})
-        [line] = logs.output
+        [about, line] = logs.output
+        # What kind of text it was, never the text: a report keeps this line.
+        self.assertEqual(about, "ERROR:voisynk.server:piece that failed: about: 3 characters · Latin · longest word 2 letters")
         self.assertTrue(line.startswith("ERROR:voisynk.server:speech request failed: 500 Kokoro gave no word timings."))
         self.assertIn("Traceback", line)  # a 500 is a bug or a Kokoro failure: keep its cause
 
@@ -638,16 +640,6 @@ class LogFormatTest(unittest.TestCase):
     def test_names_warnings_and_errors(self) -> None:
         self.assertEqual(self.line(logging.WARNING, "slow"), "11:05:02  WARNING  slow")
         self.assertEqual(self.line(logging.ERROR, "broke"), "11:05:02  ERROR  broke")
-
-    def test_quotes_the_start_of_a_text_on_one_line(self) -> None:
-        self.assertEqual(server.quote("Short."), '"Short."')
-        self.assertEqual(server.quote("Two\n  lines\there."), '"Two lines here."')
-        self.assertEqual(server.quote("x" * 60), '"' + "x" * 40 + '…"')
-
-    def test_drops_control_and_direction_characters(self) -> None:
-        quoted = server.quote("a\x1b[31mb\u202ec")
-        self.assertNotIn("\x1b", quoted)
-        self.assertNotIn("\u202e", quoted)
 
 
 class KeepWarmTest(unittest.TestCase):
@@ -887,7 +879,7 @@ class GpuMemoryTest(unittest.TestCase):
             words = kokoro_engine.synthesize("Hello.", "af_heart", Path(tmp) / "out.wav")
             self.assertGreater((Path(tmp) / "out.wav").stat().st_size, 44)
         self.assertEqual(words, [])
-        self.assertIn("no word timestamps", logs.output[0])
+        self.assertIn("no word timestamps for «Hello.» (voice af_heart)", logs.output[0])
 
 
 class QuietPhonemizerTest(unittest.TestCase):

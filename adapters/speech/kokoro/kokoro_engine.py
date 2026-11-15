@@ -14,6 +14,8 @@ from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
 
+from describe import quote
+
 # Let operations the Apple GPU (MPS) lacks run on the CPU instead of failing. Must be set before torch loads.
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
@@ -205,7 +207,7 @@ def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
     if offset == 0:
         raise SynthesisError(f"Kokoro produced no audio for voice {voice}.")
     if not words:
-        log.warning("Kokoro gave audio but no word timestamps for %r (voice %s); it plays without highlighting", text[:60], voice)
+        log.warning("Kokoro gave audio but no word timestamps for %s (voice %s); it plays without highlighting", quote(text), voice)
     took = time.perf_counter() - started
     log.debug(
         "synthesized %.1fs of audio in %.1fs (%.1fx real-time speed) · first chunk %.1fs · %s",

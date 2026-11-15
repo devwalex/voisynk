@@ -37,6 +37,7 @@ from typing import Any
 
 import kokoro_engine
 from cache_secret import load_secret
+from describe import describe, quote
 from speech_cache import SpeechCache
 
 HERE = Path(__file__).resolve().parent
@@ -53,14 +54,6 @@ RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 Synthesize = Callable[[str, str, Path], list[dict]]
 
 log = logging.getLogger("voisynk.server")
-# How much of a text its log line quotes: enough to tell which piece of a reading it is.
-QUOTE_LENGTH = 40
-
-
-def quote(text: str) -> str:
-    """The start of `text` on one line, in quotes, for the log."""
-    flat = " ".join("".join(c if c.isprintable() else " " for c in text).split())
-    return f'"{flat[:QUOTE_LENGTH]}…"' if len(flat) > QUOTE_LENGTH else f'"{flat}"'
 
 
 class LogFormat(logging.Formatter):
@@ -182,6 +175,8 @@ class SpeechService:
                 os.replace(tmp_wav, self.cache_dir / f"{key}.wav")
             except Exception as err:  # SynthesisError, or anything unexpected from the synthesizer
                 tmp_wav.unlink(missing_ok=True)
+                # What kind of text it was, for a report: the failure's own line (just after) may not say.
+                log.error("piece that failed: %s", describe(text))
                 raise RequestError(500, str(err)) from err
             result = {
                 "text": text,
