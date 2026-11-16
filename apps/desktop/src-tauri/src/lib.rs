@@ -204,9 +204,12 @@ fn float_everywhere(window: &WebviewWindow) {
 fn float_everywhere(_window: &WebviewWindow) {}
 
 fn create_windows(app: &AppHandle) -> tauri::Result<()> {
+    // The panel and the reader take the click that activates them as a click on the page too (macOS gives it only
+    // to the window by default), so pause and play work on the first click.
     let panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
         .title("Voisynk")
         .inner_size(420.0, 220.0)
+        .accept_first_mouse(true)
         .decorations(false)
         .always_on_top(true)
         .visible_on_all_workspaces(true)
@@ -219,6 +222,7 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, "reader", WebviewUrl::App("reader.html".into()))
         .title("Voisynk")
         .inner_size(760.0, 640.0)
+        .accept_first_mouse(true)
         .visible(false)
         .build()?;
     let picker = WebviewWindowBuilder::new(app, "picker", WebviewUrl::App("picker.html".into()))
