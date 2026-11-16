@@ -23,7 +23,8 @@ function from(source: string): string {
  * between « and » (a report leaves out what's between them, and this whole line); and what kind of text it is, which
  * a report keeps. Inside the quote, « and » become ‹ and ›, so the text can't end the mark early. */
 export function readingHeader(now: Date, source: string, voice: string, text: string): string {
-  const flat = text.split(/\s+/).filter(Boolean).join(" ").replaceAll("«", "‹").replaceAll("»", "›");
+  // Control characters become spaces, as the engine's quote has them.
+  const flat = text.replace(/\p{Cc}/gu, " ").split(/\s+/).filter(Boolean).join(" ").replaceAll("«", "‹").replaceAll("»", "›");
   // By code points, as the engine counts: a cut through an emoji would leave half of it in the log.
   const points = [...flat];
   const start = points.length > QUOTE_LENGTH ? `${points.slice(0, QUOTE_LENGTH).join("")}…` : flat;

@@ -15,9 +15,10 @@ describe("readingHeader", () => {
 
   it("marks the quote, so a report leaves it out, and the text can't end the mark early", () => {
     expect(readingHeader(at, "Safari", "Heart", "He said «stop» twice.").split("\n")[2]).toBe("   «He said ‹stop› twice.»");
+    expect(readingHeader(at, "Safari", "Heart", "a\u001b[31mb\u0085c").split("\n")[2]).toBe("   «a [31mb c»");
   });
 
-  it("cuts the quote between emoji, never through one, and counts an emoji as one character", () => {
+  it("cuts the quote between code points, never through an emoji's half, and counts an emoji as one character", () => {
     const header = readingHeader(at, "Safari", "Heart", "😀".repeat(80));
     expect(header).toContain("· 80 characters ──");
     expect(header.split("\n")[2]).toBe(`   «${"😀".repeat(70)}…»`);

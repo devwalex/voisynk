@@ -114,6 +114,18 @@
     {
       "text": "Time ⌚ star ★",
       "about": "about: 13 characters · Latin · emoji, symbols · longest word 4 letters"
+    },
+    {
+      "text": "http://\u001c",
+      "about": "about: 8 characters · Latin · a web address · longest word 4 letters"
+    },
+    {
+      "text": "a@b.\ufeffc",
+      "about": "about: 6 characters · Latin · longest word 2 letters"
+    },
+    {
+      "text": "httpſ://a",
+      "about": "about: 9 characters · Latin · longest word 6 letters"
     }
   ]
 }

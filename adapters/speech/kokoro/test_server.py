@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import http.client
+import io
 import json
 import logging
 import os
@@ -654,6 +655,43 @@ class LogFormatTest(unittest.TestCase):
     def test_names_warnings_and_errors(self) -> None:
         self.assertEqual(self.line(logging.WARNING, "slow"), "11:05:02  WARNING  slow")
         self.assertEqual(self.line(logging.ERROR, "broke"), "11:05:02  ERROR  broke")
+
+    def test_marks_a_library_errors_message_in_a_traceback(self) -> None:
+        # Kokoro's and misaki's messages can hold words of the text: marked, a report leaves them out.
+        words = "Quorvel bramishes\nthe tindlewort"  # not on the raising line, which a traceback shows
+        try:
+            try:
+                raise ValueError(words)
+            except ValueError as err:
+                raise kokoro_engine.SynthesisError("Kokoro couldn't make speech in voice af_heart: ValueError") from err
+        except kokoro_engine.SynthesisError:
+            record = logging.LogRecord("voisynk.server", logging.ERROR, __file__, 1, "failed", None, sys.exc_info())
+        text = server.LogFormat().format(record)
+        self.assertIn("ValueError: «Quorvel bramishes the tindlewort»", text)
+        self.assertIn("SynthesisError: Kokoro couldn't make speech in voice af_heart: ValueError", text)
+        for line in text.splitlines():
+            if "«" not in line:
+                self.assertNotIn("Quorvel", line)
+                self.assertNotIn("tindlewort", line)
+
+    def test_keeps_a_file_errors_message(self) -> None:
+        # An OSError says what failed with which file: no text of a reading.
+        try:
+            raise FileNotFoundError(2, "No such file or directory")
+        except OSError:
+            record = logging.LogRecord("voisynk.server", logging.ERROR, __file__, 1, "failed", None, sys.exc_info())
+        self.assertIn("FileNotFoundError: [Errno 2] No such file or directory", server.LogFormat().format(record))
+
+
+class PrintedTest(unittest.TestCase):
+    def test_marks_what_libraries_print(self) -> None:
+        # misaki prints words it can't say ("❌ TODO:NUM 12 $"): the engine's output is the log a report is built from.
+        out = io.StringIO()
+        printed = server.Printed(out)
+        printed.write("❌ TODO:NUM 4471 $\npart")
+        printed.write("ial line\n")
+        printed.flush()
+        self.assertEqual(out.getvalue(), "printed: «❌ TODO:NUM 4471 $»\nprinted: «partial line»\n")
 
 
 class KeepWarmTest(unittest.TestCase):

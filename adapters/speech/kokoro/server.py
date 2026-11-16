@@ -21,6 +21,7 @@ Errors are JSON: {"error": "..."}.
 import argparse
 import hashlib
 import hmac
+import io
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -65,6 +67,49 @@ class LogFormat(logging.Formatter):
         if record.exc_info:
             line += "\n" + self.formatException(record.exc_info)
         return line
+
+    def formatException(self, exc_info) -> str:  # noqa: N802 (logging's name)
+        """The traceback, each error's message marked «…» unless it's the engine's own or a file's: Kokoro's and
+        misaki's messages can hold words of the text, and a report leaves out what's marked."""
+        text = super().formatException(exc_info)
+        seen: set[int] = set()
+        chain = [exc_info[1]]
+        while chain:
+            err = chain.pop()
+            if err is None or id(err) in seen:
+                continue
+            seen.add(id(err))
+            chain += [err.__cause__, err.__context__]
+            if isinstance(err, (kokoro_engine.SynthesisError, RequestError, OSError)) or not str(err):
+                continue
+            said = "".join(traceback.format_exception_only(type(err), err)).rstrip("\n")
+            kind = said.partition(": ")[0]
+            text = text.replace(said, f"{kind}: {quote(str(err))}")
+        return text
+
+
+class Printed(io.TextIOBase):
+    """What libraries print (misaki prints words it can't say), a line at a time and marked «…»: the engine's output is
+    the log a report is built from, and a report leaves out what's marked."""
+
+    def __init__(self, out) -> None:
+        self.out = out
+        self.partial = ""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        *lines, self.partial = (self.partial + text).split("\n")
+        for line in lines:
+            self.out.write(f"printed: {quote(line)}\n")
+        return len(text)
+
+    def flush(self) -> None:
+        if self.partial:
+            self.out.write(f"printed: {quote(self.partial)}\n")
+            self.partial = ""
+        self.out.flush()
 
 
 def default_cache_dir() -> Path:
@@ -603,6 +648,7 @@ def main() -> None:
                         help="the voice the user reads in: its language is warmed up first, and it keeps the engine warm "
                         "(default: the first in voices.txt)")
     args = parser.parse_args()
+    sys.stdout = Printed(sys.__stdout__)
     handler = logging.StreamHandler()
     handler.setFormatter(LogFormat())
     logging.basicConfig(level=args.log_level.upper(), handlers=[handler])

@@ -30,12 +30,14 @@ const RANGES: [string, number, number][] = [
 const ACCENTED = new Set(["Latin", "Greek"]);
 const LETTER = /\p{L}/u;
 const MARK = /\p{Mn}/u;
-/** A space between words: written out, the same set as describe.py's SPACE. */
-const SPACE = /[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+/u;
+/** A space between words: written out, the same set as describe.py's SPACES. */
+const SPACES = "\\t\\n\\v\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff";
+const SPACE = new RegExp(`[${SPACES}]+`, "u");
 const LINE_BREAK = /[\n\r\u2028\u2029]/;
-const WEB_ADDRESS = /https?:\/\/\S|www\.\S/i;
+/** Both with SPACES, not \\s (Python's and JavaScript's differ), and case folded on ASCII only (no u flag), as describe.py. */
+const WEB_ADDRESS = new RegExp(`(?:https?://|www\\.)[^${SPACES}]`, "i");
 /** Without + at either end: one that scans each run without spaces from every start takes seconds on Japanese text. */
-const EMAIL_ADDRESS = /[^\s@]@[^\s@]+\.[^\s@]/;
+const EMAIL_ADDRESS = new RegExp(`[^${SPACES}@]@[^${SPACES}@]+\\.[^${SPACES}@]`);
 
 function script(letter: string): string {
   const code = letter.codePointAt(0)!;
@@ -73,7 +75,9 @@ export function describe(text: string): string {
   const parts = [count(chars.length, "character", "characters")];
   const letters = new Map<string, number>();
   for (const ch of chars) {
-    if (LETTER.test(ch)) letters.set(script(ch), (letters.get(script(ch)) ?? 0) + 1);
+    if (!LETTER.test(ch)) continue;
+    const name = script(ch);
+    letters.set(name, (letters.get(name) ?? 0) + 1);
   }
   const scripts = [...letters.keys()].sort((a, b) => letters.get(b)! - letters.get(a)! || ORDER.indexOf(a) - ORDER.indexOf(b));
   if (scripts.length) parts.push(scripts.join(", "));

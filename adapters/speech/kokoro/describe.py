@@ -38,11 +38,13 @@ RANGES = [
 # Accents are counted on these: other scripts' vowel signs are marks too, and Russian's й and ё are letters of their own.
 ACCENTED = {"Latin", "Greek"}
 # A space between words, as JavaScript's \s has it (Python's str.split also splits at \x1c to \x1f): the same in both.
-SPACE = re.compile("[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+")
+SPACES = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+SPACE = re.compile(f"[{SPACES}]+")
 LINE_BREAKS = "\n\r\u2028\u2029"
-WEB_ADDRESS = re.compile(r"https?://\S|www\.\S", re.IGNORECASE)
+# Both with SPACES, not \\s (Python's and JavaScript's differ), and case folded on ASCII only (Python's would match ſ).
+WEB_ADDRESS = re.compile(f"(?:https?://|www\\.)[^{SPACES}]", re.IGNORECASE | re.ASCII)
 # Without + at either end: one that scans each run without spaces from every start takes seconds on Japanese text.
-EMAIL_ADDRESS = re.compile(r"[^\s@]@[^\s@]+\.[^\s@]")
+EMAIL_ADDRESS = re.compile(f"[^{SPACES}@]@[^{SPACES}@]+\\.[^{SPACES}@]")
 
 
 def quote(text: str) -> str:
@@ -92,7 +94,8 @@ def describe(text: str) -> str:
     letters: dict[str, int] = {}
     for ch in text:
         if ch.isalpha():
-            letters[script(ch)] = letters.get(script(ch), 0) + 1
+            name = script(ch)
+            letters[name] = letters.get(name, 0) + 1
     order = SCRIPTS + ["other"]
     scripts = sorted(letters, key=lambda name: (-letters[name], order.index(name)))
     if scripts:
