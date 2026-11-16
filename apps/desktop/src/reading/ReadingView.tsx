@@ -102,7 +102,7 @@ export function ReadingView({
   function togglePlay() {
     const status = reader.getState().status;
     if (status === "playing" || status === "buffering") reader.pause();
-    else reader.play();
+    else reading.play();
   }
 
   function onTextClick(event: React.MouseEvent) {
