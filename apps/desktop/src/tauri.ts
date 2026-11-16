@@ -74,6 +74,8 @@ export interface Settings {
   highlight: HighlightSettings;
   /** Look for a new version at launch and every 6 hours. */
   checkForUpdates: boolean;
+  /** The shortcuts that couldn't be registered, as another app has their keys: from Rust, never saved. */
+  unavailable?: (keyof Shortcuts)[];
 }
 
 /** What Settings shows about updates (updates.rs UpdateState). */
@@ -173,8 +175,12 @@ export const commands = {
   /** Stores the report with the note for sending, and returns at once; rejects with what to say if it couldn't. */
   sendReport: (problem: number, note: string) => invoke<void>("send_report", { problem, note }),
   getSettings: () => invoke<Settings>("get_settings"),
-  /** Rejects with { error, problem } when a change couldn't be applied; "settings-changed" then carries what was saved. */
+  /** Rejects with { error, problem, settings } when a change couldn't be applied: `settings` is what was saved. */
   updateSettings: (next: Settings) => invoke<Settings>("update_settings", { next }),
+  /** While Settings records a shortcut: both are unregistered, so pressing one is recorded rather than run. */
+  pauseShortcuts: () => invoke<void>("pause_shortcuts"),
+  /** Registers them again (also done by Rust when the Settings window hides). */
+  resumeShortcuts: () => invoke<void>("resume_shortcuts"),
   permissions: () => invoke<Permissions>("permissions"),
   openPermissionSettings: (code: string) => invoke<void>("open_permission_settings", { code }),
   pickerDone: (rect: Rect | null) => invoke<void>("picker_done", { rect }),

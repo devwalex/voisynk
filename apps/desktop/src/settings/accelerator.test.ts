@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recordKey, shortcutLabel } from "./accelerator";
+import { recordKey, shortcutLabel, unavailableNotice } from "./accelerator";
 
 const press = (code: string, key: string, mods: Partial<Record<"altKey" | "shiftKey" | "metaKey" | "ctrlKey", boolean>> = {}) => ({
   code,
@@ -80,5 +80,23 @@ describe("shortcutLabel", () => {
   it("shows modifiers as symbols", () => {
     expect(shortcutLabel("Alt+Shift+Space")).toBe("⌥⇧Space");
     expect(shortcutLabel("Control+Command+R")).toBe("⌃⌘R");
+  });
+});
+
+describe("unavailableNotice", () => {
+  const shortcuts = { readSelection: "Alt+Space", pickFromScreen: "Control+Alt+P" };
+
+  it("says under a shortcut's row that another app uses its keys", () => {
+    const settings = { shortcuts, unavailable: ["readSelection" as const] };
+    expect(unavailableNotice(settings, "readSelection")).toBe("⌥Space is used by another app. Choose another shortcut.");
+    expect(unavailableNotice(settings, "pickFromScreen")).toBeNull();
+    expect(unavailableNotice({ shortcuts, unavailable: ["pickFromScreen"] }, "pickFromScreen")).toBe(
+      "⌃⌥P is used by another app. Choose another shortcut.",
+    );
+  });
+
+  it("says nothing when every shortcut is registered", () => {
+    expect(unavailableNotice({ shortcuts, unavailable: [] }, "readSelection")).toBeNull();
+    expect(unavailableNotice({ shortcuts }, "pickFromScreen")).toBeNull();
   });
 });

@@ -17,6 +17,35 @@ impl Default for Shortcuts {
     }
 }
 
+/// What a global shortcut does: one of the two, named as `Shortcuts` names its keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
+    ReadSelection,
+    PickFromScreen,
+}
+
+impl Action {
+    pub const BOTH: [Action; 2] = [Action::ReadSelection, Action::PickFromScreen];
+}
+
+impl Shortcuts {
+    /// The keys for `action`, e.g. "Alt+Space".
+    pub fn keys(&self, action: Action) -> &str {
+        match action {
+            Action::ReadSelection => &self.read_selection,
+            Action::PickFromScreen => &self.pick_from_screen,
+        }
+    }
+
+    pub fn set(&mut self, action: Action, keys: String) {
+        match action {
+            Action::ReadSelection => self.read_selection = keys,
+            Action::PickFromScreen => self.pick_from_screen = keys,
+        }
+    }
+}
+
 /// How the spoken word is drawn on the app's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +105,15 @@ impl Default for Settings {
             check_for_updates: true,
         }
     }
+}
+
+/// The settings as the windows get them: with the shortcuts that couldn't be registered, as another app has their
+/// keys. Those aren't saved: settings a window sends back are read without them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Shown {
+    #[serde(flatten)]
+    pub settings: Settings,
+    pub unavailable: Vec<Action>,
 }
 
 /// The key in the settings file.
@@ -156,6 +194,29 @@ mod tests {
         assert_eq!(settings.shortcuts.read_selection, "Alt+R");
         assert_eq!(settings.shortcuts.pick_from_screen, "Alt+Shift+Space");
         assert_eq!(settings.speed, 1.0);
+    }
+
+    #[test]
+    fn each_action_has_its_shortcut() {
+        let mut shortcuts = Shortcuts::default();
+        assert_eq!(shortcuts.keys(Action::ReadSelection), "Alt+Space");
+        assert_eq!(shortcuts.keys(Action::PickFromScreen), "Alt+Shift+Space");
+        shortcuts.set(Action::PickFromScreen, "Alt+P".into());
+        assert_eq!(shortcuts.pick_from_screen, "Alt+P");
+        assert_eq!(Action::BOTH, [Action::ReadSelection, Action::PickFromScreen]);
+    }
+
+    #[test]
+    fn the_windows_get_the_settings_with_the_shortcuts_that_are_unavailable() {
+        let shown = Shown { settings: Settings::default(), unavailable: vec![Action::ReadSelection] };
+        let json = serde_json::to_value(&shown).unwrap();
+        assert_eq!(json["unavailable"], json!(["readSelection"]));
+        assert_eq!(json["shortcuts"], json!({ "readSelection": "Alt+Space", "pickFromScreen": "Alt+Shift+Space" }));
+        assert_eq!(json["voice"], "af_heart");
+        // What a window sends back is read as settings: `unavailable` isn't kept.
+        assert_eq!(from_stored(Some(json)), Settings::default());
+        let both = Shown { settings: Settings::default(), unavailable: Action::BOTH.to_vec() };
+        assert_eq!(serde_json::to_value(&both).unwrap()["unavailable"], json!(["readSelection", "pickFromScreen"]));
     }
 
     #[test]

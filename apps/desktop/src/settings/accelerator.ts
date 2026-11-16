@@ -1,3 +1,5 @@
+import type { Settings, Shortcuts } from "../tauri";
+
 /** The parts of a key press a shortcut recorder needs (a subset of KeyboardEvent). */
 export interface KeyPress {
   key: string;
@@ -62,6 +64,12 @@ export function recordKey(press: KeyPress): Recorded {
   if (APPS.includes(keys)) return { kind: "refused", reason: `${shortcutLabel(keys)} is already used by apps.` };
   if (MACOS.includes(keys)) return { kind: "refused", reason: `${shortcutLabel(keys)} is already used by macOS.` };
   return { kind: "save", keys };
+}
+
+/** What Settings says under a shortcut's row when it couldn't be registered, as another app has its keys; else null. */
+export function unavailableNotice(settings: Pick<Settings, "shortcuts" | "unavailable">, key: keyof Shortcuts): string | null {
+  if (!settings.unavailable?.includes(key)) return null;
+  return `${shortcutLabel(settings.shortcuts[key])} is used by another app. Choose another shortcut.`;
 }
 
 /** "Alt+Shift+Space" → "⌥⇧Space", for showing a shortcut. */

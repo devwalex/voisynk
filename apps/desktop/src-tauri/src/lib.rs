@@ -13,6 +13,7 @@ mod prepare;
 mod report;
 mod settings;
 mod setup;
+mod shortcuts;
 mod updates;
 
 use std::cell::Cell;
@@ -41,7 +42,8 @@ use highlight::{screen_start_line, start_line, Ending, HighlightEvent, Highlight
 use paths::Paths;
 use placement::{place, Rect};
 use report::{Kind, Outbox, ProblemId, Reports, Versions};
-use settings::{HighlightSettings, Settings};
+use settings::{Action, HighlightSettings, Settings, Shown};
+use shortcuts::Registry;
 use setup::Install;
 use updates::{UpdateState, Updates};
 
@@ -64,6 +66,8 @@ struct AppState {
     panel_grows_up: AtomicBool,
     /// The bar's height when it last showed: a reading in the app shows as the bar from the start (fit_panel).
     bar_height: Mutex<f64>,
+    /// The global shortcuts registered, and those another app has. Locked after `settings` when both are.
+    shortcuts: Mutex<Registry>,
     /// The menu-bar items that show the two shortcuts.
     read_item: MenuItem<Wry>,
     pick_item: MenuItem<Wry>,
@@ -790,71 +794,136 @@ fn fit_panel(app: AppHandle, height: f64, bar: bool) {
     }
 }
 
-#[tauri::command]
-fn get_settings(state: State<AppState>) -> Settings {
-    state.settings.lock().unwrap().clone()
+/// The global-shortcut plugin, as the shortcut registry takes it.
+struct GlobalKeys<'a>(&'a AppHandle);
+
+impl shortcuts::Keys for GlobalKeys<'_> {
+    fn register(&self, keys: &str) -> Result<(), String> {
+        let shortcut = Shortcut::from_str(keys).map_err(|err| err.to_string())?;
+        self.0.global_shortcut().register(shortcut).map_err(|err| err.to_string())
+    }
+
+    fn unregister(&self, keys: &str) {
+        if let Ok(shortcut) = Shortcut::from_str(keys) {
+            let _ = self.0.global_shortcut().unregister(shortcut);
+        }
+    }
 }
 
-/// Why a change in Settings couldn't be applied: in plain words, and the problem it was logged as, if it can be
-/// reported.
+/// `settings` as the windows get them, with the shortcuts that are unavailable.
+fn shown(state: &AppState, settings: Settings) -> Shown {
+    Shown { settings, unavailable: state.shortcuts.lock().unwrap().unavailable() }
+}
+
+/// The menu-bar items for the two shortcuts: each with its keys, or saying it's unavailable. Posted to the main thread
+/// (run there and then if this is it), with no lock held.
+fn show_shortcuts(app: &AppHandle, shown: &Shown) {
+    let state = app.state::<AppState>();
+    let items = [(state.read_item.clone(), Action::ReadSelection), (state.pick_item.clone(), Action::PickFromScreen)]
+        .map(|(item, action)| (item, shortcuts::menu_item(action, &shown.settings.shortcuts, &shown.unavailable)));
+    let _ = app.run_on_main_thread(move || {
+        for (item, (text, keys)) in items {
+            let _ = item.set_text(text);
+            let _ = item.set_accelerator(keys);
+        }
+    });
+}
+
+/// Register the shortcuts that aren't: at launch, and when Settings stops recording one. One another app has is
+/// unavailable: the log says why, and the menu and Settings say so.
+fn register_shortcuts(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else { return };
+    let (lines, changed, shown) = {
+        let settings = state.settings.lock().unwrap();
+        let mut registry = state.shortcuts.lock().unwrap();
+        let before = registry.unavailable();
+        let lines = registry.register_all(&settings.shortcuts, &GlobalKeys(app));
+        let unavailable = registry.unavailable();
+        (lines, unavailable != before, Shown { settings: settings.clone(), unavailable })
+    };
+    for line in lines {
+        log_detail(app, &line);
+    }
+    if changed {
+        show_shortcuts(app, &shown);
+        let _ = app.emit("settings-changed", shown);
+    }
+}
+
+/// Settings is recording a shortcut: both are unregistered, so pressing one is recorded rather than run. They come
+/// back with resume_shortcuts, or when the Settings window hides.
+#[tauri::command]
+fn pause_shortcuts(app: AppHandle, state: State<AppState>) {
+    state.shortcuts.lock().unwrap().pause(&GlobalKeys(&app));
+}
+
+#[tauri::command]
+fn resume_shortcuts(app: AppHandle) {
+    register_shortcuts(&app);
+}
+
+#[tauri::command]
+fn get_settings(state: State<AppState>) -> Shown {
+    let settings = state.settings.lock().unwrap().clone();
+    shown(&state, settings)
+}
+
+/// Why a change in Settings couldn't be applied: in plain words, the problem it was logged as, if it can be
+/// reported, and the settings kept.
 #[derive(Debug, Serialize)]
 struct Refusal {
     error: String,
     problem: Option<ProblemId>,
+    settings: Box<Shown>,
+}
+
+/// Change the settings under their lock, held for the whole change so that two changes can't interleave and undo each
+/// other: `change` gets the settings as they are, and gives what to keep and what to answer.
+fn change_settings<T>(settings: &Mutex<Settings>, change: impl FnOnce(&Settings) -> (Settings, T)) -> T {
+    let mut held = settings.lock().unwrap();
+    let (kept, answer) = change(&held);
+    *held = kept;
+    answer
 }
 
 /// Save `next`, applying what changed: shortcuts are re-registered (a key that can't be registered keeps the
 /// old one and returns an error), a new device restarts the engine, and launch at login is turned on or off.
 #[tauri::command]
-fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Result<Settings, Refusal> {
-    let previous = state.settings.lock().unwrap().clone();
+fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Result<Shown, Refusal> {
     let next = next.checked();
-    let mut saved = next.clone();
-    let mut problem = None;
-    for (old, new, slot) in [
-        (&previous.shortcuts.read_selection, &next.shortcuts.read_selection, 0),
-        (&previous.shortcuts.pick_from_screen, &next.shortcuts.pick_from_screen, 1),
-    ] {
-        if old == new {
-            continue;
-        }
-        let shortcuts = app.global_shortcut();
-        let registered = Shortcut::from_str(new)
-            .map_err(|err| err.to_string())
-            .and_then(|key| shortcuts.register(key).map_err(|err| err.to_string()));
-        match registered {
-            Ok(()) => {
-                if let Ok(key) = Shortcut::from_str(old) {
-                    let _ = shortcuts.unregister(key);
+    let (previous, saved, problem) = change_settings(&state.settings, |previous| {
+        let mut saved = next.clone();
+        let mut problem = None;
+        {
+            let mut registry = state.shortcuts.lock().unwrap();
+            for action in Action::BOTH {
+                let (old, new) = (previous.shortcuts.keys(action), next.shortcuts.keys(action));
+                if old == new {
+                    continue;
+                }
+                if let Err(err) = registry.change(action, new, &GlobalKeys(&app)) {
+                    log_detail(&app, &format!("Couldn't register the shortcut {new}: {err}"));
+                    problem = Some((format!("Couldn't use {new} as a shortcut. Another app may already use it."), None));
+                    saved.shortcuts.set(action, old.to_string());
                 }
             }
-            Err(err) => {
-                log_detail(&app, &format!("Couldn't register the shortcut {new}: {err}"));
-                problem = Some(Refusal { error: format!("Couldn't use {new} as a shortcut. Another app may already use it."), problem: None });
-                if slot == 0 { saved.shortcuts.read_selection = old.clone() } else { saved.shortcuts.pick_from_screen = old.clone() }
+        }
+        if previous.launch_at_login != next.launch_at_login {
+            let autostart = app.autolaunch();
+            let result = if next.launch_at_login { autostart.enable() } else { autostart.disable() };
+            if let Err(err) = result {
+                let shown = "Couldn't change launch at login. Try again.";
+                let id = note_problem(&app, Kind::LaunchAtLogin, shown, &format!("Couldn't change launch at login: {err}"));
+                problem = Some((shown.to_string(), id));
+                saved.launch_at_login = previous.launch_at_login;
             }
         }
-    }
-    if previous.launch_at_login != next.launch_at_login {
-        let autostart = app.autolaunch();
-        let result = if next.launch_at_login { autostart.enable() } else { autostart.disable() };
-        if let Err(err) = result {
-            let shown = "Couldn't change launch at login. Try again.";
-            let id = note_problem(&app, Kind::LaunchAtLogin, shown, &format!("Couldn't change launch at login: {err}"));
-            problem = Some(Refusal { error: shown.into(), problem: id });
-            saved.launch_at_login = previous.launch_at_login;
-        }
-    }
-    *state.settings.lock().unwrap() = saved.clone();
-    save_settings(&app, &saved);
+        save_settings(&app, &saved);
+        (saved.clone(), (previous.clone(), saved, problem))
+    });
+    let shown = shown(&state, saved.clone());
     if previous.shortcuts != saved.shortcuts {
-        // The menu-bar items show the shortcuts. Posted to the main thread (run there and then if this is it), with
-        // no lock held.
-        let (read_item, pick_item, keys) = (state.read_item.clone(), state.pick_item.clone(), saved.shortcuts.clone());
-        let _ = app.run_on_main_thread(move || {
-            let _ = read_item.set_accelerator(Some(&keys.read_selection));
-            let _ = pick_item.set_accelerator(Some(&keys.pick_from_screen));
-        });
+        show_shortcuts(&app, &shown);
     }
     // Taken at the engine's next start: it only decides what the engine warms up first.
     if previous.voice != saved.voice {
@@ -876,10 +945,10 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
             end_highlight_telling(&app, "turned off in Settings");
         }
     }
-    let _ = app.emit("settings-changed", saved.clone());
+    let _ = app.emit("settings-changed", shown.clone());
     match problem {
-        Some(refusal) => Err(refusal),
-        None => Ok(saved),
+        Some((error, problem)) => Err(Refusal { error, problem, settings: Box::new(shown) }),
+        None => Ok(shown),
     }
 }
 
@@ -1168,6 +1237,8 @@ pub fn run() {
             open_report,
             get_settings,
             update_settings,
+            pause_shortcuts,
+            resume_shortcuts,
             permissions,
             open_permission_settings,
             picker_done,
@@ -1228,6 +1299,7 @@ pub fn run() {
                 highlight_generation: AtomicU64::new(0),
                 panel_grows_up: AtomicBool::new(false),
                 bar_height: Mutex::new(BAR_HEIGHT),
+                shortcuts: Mutex::new(Registry::default()),
                 read_item,
                 pick_item,
                 reports,
@@ -1241,13 +1313,7 @@ pub fn run() {
                 show_report(&handle, crash);
             }
 
-            for key in [&settings.shortcuts.read_selection, &settings.shortcuts.pick_from_screen] {
-                if let Ok(shortcut) = Shortcut::from_str(key) {
-                    if let Err(err) = handle.global_shortcut().register(shortcut) {
-                        log_detail(&handle, &format!("Couldn't register the shortcut {key}: {err}"));
-                    }
-                }
-            }
+            register_shortcuts(&handle);
             // The first launch: setup starts with the engine, and the Welcome window shows it and the permissions.
             if engine.first_run() {
                 show_and_focus(&handle, "welcome");
@@ -1260,6 +1326,10 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // A pause outlives no window: Settings closing while it records a shortcut brings them back.
+            if window.label() == "settings" && matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+                register_shortcuts(window.app_handle());
+            }
             // Closing a window hides it: the app keeps running in the menu bar.
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -1383,9 +1453,11 @@ mod tests {
                 "log_problem",
                 "open_permission_settings",
                 "open_report",
+                "pause_shortcuts",
                 "permissions",
                 "repair_engine",
                 "restart_engine",
+                "resume_shortcuts",
                 "show_log",
                 "update_settings",
                 "update_state"
@@ -1427,7 +1499,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 22, "found: {commands:?}");
+        assert_eq!(commands.len(), 24, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
@@ -1475,8 +1547,38 @@ mod tests {
         let preview = Preview::Shown { problem: 4, message: "Voisynk quit unexpectedly last time.".into(), text: "…".into(), crash: true };
         let json = serde_json::json!({ "state": "shown", "problem": 4, "message": "Voisynk quit unexpectedly last time.", "text": "…", "crash": true });
         assert_eq!(serde_json::to_value(preview).unwrap(), json);
-        let refused = Refusal { error: "Couldn't change launch at login. Try again.".into(), problem: Some(2) };
-        assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::json!({ "error": "Couldn't change launch at login. Try again.", "problem": 2 }));
+        let kept = Shown { settings: Settings::default(), unavailable: vec![] };
+        let refused = Refusal { error: "Couldn't change launch at login. Try again.".into(), problem: Some(2), settings: Box::new(kept.clone()) };
+        let json = serde_json::json!({ "error": "Couldn't change launch at login. Try again.", "problem": 2, "settings": kept });
+        assert_eq!(serde_json::to_value(refused).unwrap(), json);
+    }
+
+    #[test]
+    fn two_changes_to_the_settings_cannot_interleave() {
+        // The first change is slow; the second, made meanwhile, waits for it and builds on what it kept.
+        let settings = Arc::new(Mutex::new(Settings::default()));
+        let slow = {
+            let settings = settings.clone();
+            thread::spawn(move || {
+                change_settings(&settings, |current| {
+                    thread::sleep(Duration::from_millis(100));
+                    (Settings { voice: "bf_emma".into(), ..current.clone() }, ())
+                })
+            })
+        };
+        thread::sleep(Duration::from_millis(20));
+        change_settings(&settings, |current| (Settings { speed: 1.5, ..current.clone() }, ()));
+        slow.join().unwrap();
+        let kept = settings.lock().unwrap().clone();
+        assert_eq!((kept.voice.as_str(), kept.speed), ("bf_emma", 1.5));
+    }
+
+    #[test]
+    fn change_settings_gives_back_what_the_change_answers() {
+        let settings = Mutex::new(Settings::default());
+        let answer = change_settings(&settings, |current| (Settings { autoplay: false, ..current.clone() }, current.autoplay));
+        assert!(answer);
+        assert!(!settings.lock().unwrap().autoplay);
     }
 
     #[test]
