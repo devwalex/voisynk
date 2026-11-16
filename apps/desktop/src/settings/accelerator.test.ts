@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recordKey, shortcutLabel, unavailableNotice } from "./accelerator";
+import { recordKey, shortcutLabel, takenByTheOther, unavailableNotice } from "./accelerator";
 
 const press = (code: string, key: string, mods: Partial<Record<"altKey" | "shiftKey" | "metaKey" | "ctrlKey", boolean>> = {}) => ({
   code,
@@ -98,5 +98,19 @@ describe("unavailableNotice", () => {
   it("says nothing when every shortcut is registered", () => {
     expect(unavailableNotice({ shortcuts, unavailable: [] }, "readSelection")).toBeNull();
     expect(unavailableNotice({ shortcuts }, "pickFromScreen")).toBeNull();
+  });
+});
+
+describe("takenByTheOther", () => {
+  const shortcuts = { readSelection: "Alt+Space", pickFromScreen: "Alt+Shift+Space" };
+
+  it("refuses the other shortcut's keys, saying which one has them", () => {
+    expect(takenByTheOther(shortcuts, "readSelection", "Alt+Shift+Space")).toBe("⌥⇧Space is already the shortcut for Pick from screen.");
+    expect(takenByTheOther(shortcuts, "pickFromScreen", "Alt+Space")).toBe("⌥Space is already the shortcut for Read selection.");
+  });
+
+  it("takes its own keys again, and any others", () => {
+    expect(takenByTheOther(shortcuts, "readSelection", "Alt+Space")).toBeNull();
+    expect(takenByTheOther(shortcuts, "readSelection", "Control+Alt+R")).toBeNull();
   });
 });

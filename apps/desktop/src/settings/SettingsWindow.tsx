@@ -16,7 +16,7 @@ import {
   type Settings,
   type Shortcuts,
 } from "../tauri";
-import { recordKey, shortcutLabel, unavailableNotice } from "./accelerator";
+import { recordKey, shortcutLabel, takenByTheOther, unavailableNotice } from "./accelerator";
 import { CacheRow } from "./CacheRow";
 import { PermissionList } from "./PermissionList";
 import { oneAtATime } from "./saves";
@@ -138,6 +138,8 @@ export function SettingsWindow() {
       if (recorded.kind === "cancel") return stop();
       if (recorded.kind === "refused") return setRefusal(recorded.reason);
       if (recorded.kind === "wait" || !latest.current) return;
+      const taken = takenByTheOther(latest.current.shortcuts, recording, recorded.keys);
+      if (taken) return setRefusal(taken);
       stop();
       save({ shortcuts: { ...latest.current.shortcuts, [recording]: recorded.keys } });
     };

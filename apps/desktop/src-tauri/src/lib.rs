@@ -830,7 +830,8 @@ fn show_shortcuts(app: &AppHandle, shown: &Shown) {
 }
 
 /// Register the shortcuts that aren't: at launch, and when Settings stops recording one. One another app has is
-/// unavailable: the log says why, and the menu and Settings say so.
+/// unavailable: the log says why, and the menu and Settings say so. Main thread only (as `update_settings`): it holds
+/// the settings and shortcuts locks while the shortcut plugin runs on the main thread, which elsewhere would wait on them.
 fn register_shortcuts(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else { return };
     let (lines, changed, shown) = {
@@ -894,10 +895,20 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
     let (previous, saved, problem) = change_settings(&state.settings, |previous| {
         let mut saved = next.clone();
         let mut problem = None;
+        // The other shortcut's keys: Settings refuses them while recording, and this is the backstop (with both
+        // registered, macOS refused the second; while recording they're paused, so it can't).
+        if next.shortcuts.same_keys() && !previous.shortcuts.same_keys() {
+            for action in Action::BOTH {
+                if previous.shortcuts.keys(action) != next.shortcuts.keys(action) {
+                    saved.shortcuts.set(action, previous.shortcuts.keys(action).to_string());
+                }
+            }
+            problem = Some(("Both shortcuts can't be the same. Choose another one.".to_string(), None));
+        }
         {
             let mut registry = state.shortcuts.lock().unwrap();
             for action in Action::BOTH {
-                let (old, new) = (previous.shortcuts.keys(action), next.shortcuts.keys(action));
+                let (old, new) = (previous.shortcuts.keys(action), saved.shortcuts.keys(action));
                 if old == new {
                     continue;
                 }
@@ -971,6 +982,10 @@ fn open_permission_settings(code: String) {
 fn picker_done(app: AppHandle, rect: Option<Rect>) {
     // The reading pick_from_screen began (or a new one, should the picker answer twice); it ends with this work.
     let picked = app.state::<AppState>().picking.lock().unwrap().take();
+    // A late cancel (the picker blurred after its pick ended): nothing is open to cancel.
+    if rect.is_none() && picked.is_none() {
+        return;
+    }
     let reading = picked.or_else(|| begin_reading(&app));
     let Some(picker) = window(&app, "picker") else { return };
     let origin = picker
@@ -1353,14 +1368,18 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building Voisynk")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
+        .run(|app, event| match event {
+            // Opened again from Finder or Spotlight: macOS tells the running copy instead of starting another.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => show_and_focus(app, "settings"),
+            RunEvent::Exit => {
                 app.state::<AppState>().running.end(); // a normal quit: the next launch won't ask about a crash
                 updates::cancel(app); // first: stopping the engine can take seconds
                 end_highlight(app);
                 app.state::<AppState>().engine.shutdown();
                 updates::shutdown(app);
             }
+            _ => {}
         });
 }
 
@@ -1518,6 +1537,23 @@ mod tests {
         let run = &source[source.find("pub fn run() {").expect("run")..];
         let first = &run[run.find(".plugin(").expect("a plugin")..];
         assert!(first.starts_with(".plugin(tauri_plugin_single_instance::init("), "{}", &first[..80]);
+    }
+
+    #[test]
+    fn opening_voisynk_again_opens_settings() {
+        // Opened again from Finder or Spotlight, macOS doesn't start a second copy: it tells the running one (Reopen).
+        let source = include_str!("lib.rs");
+        let run = &source[source.find(".run(|app, event|").expect("the run loop")..];
+        assert!(run.contains("RunEvent::Reopen { .. } => show_and_focus(app, \"settings\")"), "{}", &run[..300]);
+    }
+
+    #[test]
+    fn a_cancel_with_no_pick_open_does_nothing() {
+        // The picker can blur after Rust already ended its pick (the shortcut pressed again): that cancel is late.
+        let source = include_str!("lib.rs");
+        let done = &source[source.find("fn picker_done(").expect("picker_done")..];
+        let body = &done[..done.find("let reading = ").expect("the reading")];
+        assert!(body.contains("if rect.is_none() && picked.is_none()"), "{body}");
     }
 
     #[test]

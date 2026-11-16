@@ -38,6 +38,11 @@ impl Shortcuts {
         }
     }
 
+    /// Both shortcuts have the same keys: one press would answer to both.
+    pub fn same_keys(&self) -> bool {
+        self.read_selection == self.pick_from_screen
+    }
+
     pub fn set(&mut self, action: Action, keys: String) {
         match action {
             Action::ReadSelection => self.read_selection = keys,
@@ -146,6 +151,14 @@ impl Settings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn knows_when_both_shortcuts_have_the_same_keys() {
+        let mut shortcuts = Settings::default().shortcuts;
+        assert!(!shortcuts.same_keys());
+        shortcuts.set(Action::ReadSelection, "Alt+Shift+Space".into());
+        assert!(shortcuts.same_keys());
+    }
 
     #[test]
     fn has_the_documented_defaults() {

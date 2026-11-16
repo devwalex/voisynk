@@ -72,6 +72,16 @@ export function unavailableNotice(settings: Pick<Settings, "shortcuts" | "unavai
   return `${shortcutLabel(settings.shortcuts[key])} is used by another app. Choose another shortcut.`;
 }
 
+/** What each shortcut is called on screen. */
+const NAMES: Record<keyof Shortcuts, string> = { readSelection: "Read selection", pickFromScreen: "Pick from screen" };
+
+/** Why `keys` can't be the shortcut for `action`: the other shortcut has them (both would answer one press). While
+ * recording, both shortcuts are paused, so macOS can't refuse the second one as it did before. */
+export function takenByTheOther(shortcuts: Shortcuts, action: keyof Shortcuts, keys: string): string | null {
+  const other = action === "readSelection" ? "pickFromScreen" : "readSelection";
+  return shortcuts[other] === keys ? `${shortcutLabel(keys)} is already the shortcut for ${NAMES[other]}.` : null;
+}
+
 /** "Alt+Shift+Space" → "⌥⇧Space", for showing a shortcut. */
 export function shortcutLabel(accelerator: string): string {
   const symbols: Record<string, string> = { Control: "⌃", Alt: "⌥", Shift: "⇧", Command: "⌘", CommandOrControl: "⌘" };
