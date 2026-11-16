@@ -5,10 +5,13 @@
 //! A build without the Sentry key (VOISYNK_SENTRY_DSN, read when the app is built) keeps no problems and can't report.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{mpsc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -459,10 +462,194 @@ pub fn rfc3339(time: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
+// MARK: - the waiting list and the sender
+
+/// How long a report waits to be sent at most (Sentry doesn't take events much older), how many wait at most, and how
+/// long a try may take.
+const EXPIRY: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const WAITING_LIMIT: usize = 10;
+const SEND_TIMEOUT: Duration = Duration::from_secs(15);
+/// How often the sender looks whether Sentry's host answers while reports wait, and for how long each time.
+const RETRY_EVERY: Duration = Duration::from_secs(30);
+const ONLINE_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a 429 without a readable Retry-After keeps the sender waiting.
+const RETRY_AFTER_DEFAULT: Duration = Duration::from_secs(60);
+/// How much of Sentry's reason for refusing a report goes to the log.
+const REASON_LIMIT: usize = 200;
+
+/// The reports waiting to be sent: one file per report, `<event id>.json` in `<app data>/reports`, holding the Sentry
+/// event exactly as it will be sent. Clicking Send stores it here; the sender sends it when it can.
+#[derive(Clone, Debug)]
+pub struct Outbox {
+    pub dir: PathBuf,
+}
+
+impl Outbox {
+    pub fn new(dir: PathBuf) -> Outbox {
+        Outbox { dir }
+    }
+
+    /// Store `event`: written to a .part file, then renamed, so a half-written report is never sent.
+    pub fn store(&self, event: &Value) -> io::Result<()> {
+        let id = event["event_id"].as_str().filter(|id| id.chars().all(|c| c.is_ascii_hexdigit()) && !id.is_empty());
+        let id = id.ok_or_else(|| io::Error::other("the event has no id"))?;
+        fs::create_dir_all(&self.dir)?;
+        let part = self.dir.join(format!("{id}.json.part"));
+        fs::write(&part, serde_json::to_vec(event)?)?;
+        fs::rename(&part, self.dir.join(format!("{id}.json")))
+    }
+
+    /// The reports waiting, oldest first.
+    pub fn waiting(&self) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(&self.dir) else { return vec![] };
+        let mut found: Vec<(SystemTime, PathBuf)> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+            .map(|path| (modified(&path), path))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, path)| path).collect()
+    }
+
+    /// Delete the reports that waited 30 days, the oldest beyond 10, and .part files left by a quit mid-write.
+    pub fn tidy(&self, now: SystemTime) {
+        let old = |path: &Path, age: Duration| now.duration_since(modified(path)).is_ok_and(|waited| waited > age);
+        if let Ok(entries) = fs::read_dir(&self.dir) {
+            for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+                if path.extension().is_some_and(|extension| extension == "part") && old(&path, Duration::from_secs(3600)) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+        let waiting: Vec<PathBuf> = self.waiting().into_iter().filter(|path| !old(path, EXPIRY) || fs::remove_file(path).is_err()).collect();
+        for path in waiting.iter().take(waiting.len().saturating_sub(WAITING_LIMIT)) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// When the file at `path` was last written (the epoch if that can't be read).
+fn modified(path: &Path) -> SystemTime {
+    fs::metadata(path).and_then(|meta| meta.modified()).unwrap_or(UNIX_EPOCH)
+}
+
+/// What came of trying to send a report.
+#[derive(Debug, PartialEq)]
+pub enum Sent {
+    /// Sentry has it: it's deleted.
+    Delivered,
+    /// No connection, a timeout, 429 or 5xx: kept for the next try, not before `after` if Sentry asked.
+    Later { after: Option<Duration> },
+    /// Any other answer: Sentry won't take it, so it's deleted; the status and reason go to the log.
+    Refused(String),
+}
+
+/// What Sentry's answer (`status`, its Retry-After and its body) means for the report.
+pub fn outcome(status: u16, retry_after: Option<&str>, body: &[u8]) -> Sent {
+    match status {
+        200..=299 => Sent::Delivered,
+        429 => Sent::Later { after: Some(retry_after.and_then(|after| after.trim().parse().ok()).map_or(RETRY_AFTER_DEFAULT, Duration::from_secs)) },
+        500..=599 => Sent::Later { after: None },
+        _ => {
+            let reason = String::from_utf8_lossy(body);
+            let reason = reason.trim();
+            let mut end = reason.len().min(REASON_LIMIT);
+            while !reason.is_char_boundary(end) {
+                end -= 1;
+            }
+            Sent::Refused(format!("{status}: {}", &reason[..end]))
+        }
+    }
+}
+
+/// Post `event` to Sentry (`dsn`), as this `version` of the app: one try of at most 15 s.
+pub fn send(dsn: &Dsn, version: &str, event: &Value) -> Sent {
+    // Installed once for the whole app, as the updater does before its first request.
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    let body = envelope(event, SystemTime::now());
+    let request = async {
+        let client = reqwest::Client::builder().timeout(SEND_TIMEOUT).user_agent(format!("voisynk/{version}")).build()?;
+        let response = client
+            .post(dsn.url())
+            .header("X-Sentry-Auth", dsn.auth(version))
+            .header("Content-Type", "application/x-sentry-envelope")
+            .body(body)
+            .send()
+            .await?;
+        let status = response.status().as_u16();
+        let retry_after = response.headers().get("retry-after").and_then(|value| value.to_str().ok()).map(String::from);
+        let body = response.bytes().await.unwrap_or_default();
+        Ok::<_, reqwest::Error>(outcome(status, retry_after.as_deref(), &body))
+    };
+    tauri::async_runtime::block_on(request).unwrap_or(Sent::Later { after: None })
+}
+
+/// Try every waiting report, oldest first, until one has to wait (Sentry is out of reach, or asks to wait). Refusals
+/// go to `log`. Returns how long Sentry asked to wait, if it did.
+pub fn send_waiting(outbox: &Outbox, dsn: &Dsn, version: &str, log: &dyn Fn(&str)) -> Option<Duration> {
+    outbox.tidy(SystemTime::now());
+    for path in outbox.waiting() {
+        let Some(event) = fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else {
+            let _ = fs::remove_file(&path); // unreadable: it could never be sent
+            continue;
+        };
+        match send(dsn, version, &event) {
+            Sent::Delivered => {
+                let _ = fs::remove_file(&path);
+            }
+            Sent::Refused(reason) => {
+                let _ = fs::remove_file(&path);
+                log(&format!("Sentry refused a report ({reason})"));
+            }
+            Sent::Later { after } => return after,
+        }
+    }
+    None
+}
+
+/// Wakes the sender when a report is stored.
+#[derive(Clone)]
+pub struct Sender(mpsc::Sender<()>);
+
+impl Sender {
+    pub fn wake(&self) {
+        let _ = self.0.send(());
+    }
+}
+
+/// Start the sender: one thread that sends the waiting reports at launch, when one is stored (`Sender::wake`), and
+/// every 30 s while any wait once Sentry's host answers. Quitting doesn't wait for it: what's left goes at the next
+/// launch.
+pub fn start_sender(outbox: Outbox, dsn: Dsn, version: String, log: impl Fn(&str) + Send + 'static) -> Sender {
+    let (wake, woken) = mpsc::channel();
+    thread::spawn(move || {
+        // Not before: when Sentry asked to wait (a 429's Retry-After).
+        let mut not_before = Instant::now();
+        let mut due = true; // at launch
+        loop {
+            if due && Instant::now() >= not_before {
+                if let Some(after) = send_waiting(&outbox, &dsn, &version, &log) {
+                    not_before = Instant::now() + after;
+                }
+            }
+            // While reports wait, look every 30 s whether Sentry's host answers; else sleep until one is stored.
+            let woke = if outbox.waiting().is_empty() { woken.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected) } else { woken.recv_timeout(RETRY_EVERY) };
+            due = match woke {
+                Ok(()) => true,
+                Err(mpsc::RecvTimeoutError::Timeout) => crate::engine::reachable(&dsn.address(), ONLINE_TIMEOUT),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            };
+        }
+    });
+    Sender(wake)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     const HOME: &str = "/Users/sam";
 
@@ -721,5 +908,177 @@ mod tests {
         assert!(versions.macos.split('.').all(|part| part.parse::<u32>().is_ok()), "{}", versions.macos);
         assert_ne!(versions.model, "unknown");
         assert_ne!(versions.chip, "unknown");
+    }
+
+    // MARK: the waiting list and the sender
+
+    /// A fake Sentry on 127.0.0.1: it answers each request with the next of `answers` (a status and its body; a 429
+    /// says Retry-After: 120), the last one again once they run out, and keeps each request as (head, body).
+    struct FakeSentry {
+        dsn: Dsn,
+        requests: std::sync::Arc<Mutex<Vec<(String, String)>>>,
+    }
+
+    fn fake_sentry(answers: Vec<(u16, String)>) -> FakeSentry {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let kept = requests.clone();
+        thread::spawn(move || {
+            for (n, stream) in listener.incoming().enumerate() {
+                let Ok(mut stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    head.push_str(&line);
+                }
+                let length = head.lines().find_map(|line| line.to_lowercase().strip_prefix("content-length:").map(|n| n.trim().parse::<usize>().unwrap())).unwrap_or(0);
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                kept.lock().unwrap().push((head, String::from_utf8(body).unwrap()));
+                let (status, said) = answers[n.min(answers.len() - 1)].clone();
+                let wait = if status == 429 { "Retry-After: 120\r\n" } else { "" };
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n{wait}Connection: close\r\n\r\n{said}", said.len());
+            }
+        });
+        FakeSentry { dsn: Dsn::parse(&format!("http://k@127.0.0.1:{port}/1")).unwrap(), requests }
+    }
+
+    fn outbox(name: &str) -> Outbox {
+        let dir = std::env::temp_dir().join(format!("voisynk-reports-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        Outbox::new(dir)
+    }
+
+    /// Store an event with a new id, written `age` ago; its id.
+    fn stored(outbox: &Outbox, age: Duration) -> String {
+        let id = new_event_id();
+        outbox.store(&json!({ "event_id": id, "message": "x" })).unwrap();
+        let file = fs::File::options().write(true).open(outbox.dir.join(format!("{id}.json"))).unwrap();
+        file.set_modified(SystemTime::now() - age).unwrap();
+        id
+    }
+
+    fn ids(outbox: &Outbox) -> Vec<String> {
+        outbox.waiting().iter().map(|path| path.file_stem().unwrap().to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn stores_each_report_whole_and_lists_the_oldest_first() {
+        let outbox = outbox("store");
+        let newer = stored(&outbox, Duration::from_secs(10));
+        let older = stored(&outbox, Duration::from_secs(20));
+        assert_eq!(ids(&outbox), [older.clone(), newer]);
+        let event: Value = serde_json::from_slice(&fs::read(outbox.dir.join(format!("{older}.json"))).unwrap()).unwrap();
+        assert_eq!(event, json!({ "event_id": older, "message": "x" }), "the event exactly as it will be sent");
+        assert_eq!(fs::read_dir(&outbox.dir).unwrap().count(), 2, "no .part left behind");
+        assert!(outbox.store(&json!({ "message": "no id" })).is_err());
+        fs::remove_dir_all(&outbox.dir).unwrap();
+    }
+
+    #[test]
+    fn sends_the_waiting_reports_and_deletes_what_sentry_took() {
+        let sentry = fake_sentry(vec![(200, "{}".into())]);
+        let outbox = outbox("delivered");
+        let id = stored(&outbox, Duration::from_secs(5));
+        assert_eq!(send_waiting(&outbox, &sentry.dsn, "0.2.0", &|_| panic!("nothing to log")), None);
+        assert!(outbox.waiting().is_empty());
+        let requests = sentry.requests.lock().unwrap();
+        let (head, body) = &requests[0];
+        assert!(head.starts_with("POST /api/1/envelope/ HTTP/1.1\r\n"), "{head}");
+        assert!(head.to_lowercase().contains("x-sentry-auth: sentry sentry_version=7, sentry_key=k, sentry_client=voisynk/0.2.0\r\n"), "{head}");
+        assert!(head.to_lowercase().contains("content-type: application/x-sentry-envelope\r\n"), "{head}");
+        let lines: Vec<&str> = body.lines().collect();
+        assert_eq!(serde_json::from_str::<Value>(lines[0]).unwrap()["event_id"], id.as_str());
+        assert_eq!(serde_json::from_str::<Value>(lines[2]).unwrap(), json!({ "event_id": id, "message": "x" }));
+        fs::remove_dir_all(&outbox.dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_a_report_sentry_could_not_take_yet_with_the_same_event_id() {
+        let outbox = outbox("later");
+        let id = stored(&outbox, Duration::from_secs(5));
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap(); // closed again at once
+        let offline = Dsn::parse(&format!("http://k@{closed}/1")).unwrap();
+        assert_eq!(send_waiting(&outbox, &offline, "0.2.0", &|_| panic!("nothing to log")), None);
+        assert_eq!(ids(&outbox), std::slice::from_ref(&id), "no connection: kept");
+        let sentry = fake_sentry(vec![(503, "down".into()), (429, "slow down".into()), (200, "{}".into())]);
+        assert_eq!(send_waiting(&outbox, &sentry.dsn, "0.2.0", &|_| panic!("nothing to log")), None);
+        assert_eq!(ids(&outbox), std::slice::from_ref(&id), "503: kept");
+        assert_eq!(send_waiting(&outbox, &sentry.dsn, "0.2.0", &|_| panic!("nothing to log")), Some(Duration::from_secs(120)));
+        assert_eq!(ids(&outbox), std::slice::from_ref(&id), "429: kept, and Sentry's wait is kept");
+        assert_eq!(send_waiting(&outbox, &sentry.dsn, "0.2.0", &|_| panic!("nothing to log")), None);
+        assert!(outbox.waiting().is_empty());
+        // Every try carried the same event, so Sentry counts it once even if an answer was lost.
+        let sent: Vec<Value> = sentry.requests.lock().unwrap().iter().map(|(_, body)| serde_json::from_str(body.lines().nth(2).unwrap()).unwrap()).collect();
+        assert_eq!(sent.len(), 3);
+        assert!(sent.iter().all(|event| event["event_id"] == id.as_str()));
+        fs::remove_dir_all(&outbox.dir).unwrap();
+    }
+
+    #[test]
+    fn deletes_a_report_sentry_refuses_and_logs_why() {
+        let reason = format!("{{\"detail\":\"bad envelope\"}}{}", "é".repeat(200));
+        let sentry = fake_sentry(vec![(400, reason.clone())]);
+        let outbox = outbox("refused");
+        stored(&outbox, Duration::from_secs(5));
+        let logged = Mutex::new(Vec::new());
+        send_waiting(&outbox, &sentry.dsn, "0.2.0", &|line| logged.lock().unwrap().push(line.to_string()));
+        assert!(outbox.waiting().is_empty());
+        let logged = logged.into_inner().unwrap();
+        let kept = &reason[..199]; // 200 bytes would cut an "é" in half
+        assert_eq!(logged, [format!("Sentry refused a report (400: {kept})")]);
+        fs::remove_dir_all(&outbox.dir).unwrap();
+    }
+
+    #[test]
+    fn says_what_each_answer_means() {
+        assert_eq!(outcome(200, None, b""), Sent::Delivered);
+        assert_eq!(outcome(429, Some(" 30 "), b""), Sent::Later { after: Some(Duration::from_secs(30)) });
+        assert_eq!(outcome(429, Some("Wed, 21 Oct 2026 07:28:00 GMT"), b""), Sent::Later { after: Some(Duration::from_secs(60)) });
+        assert_eq!(outcome(502, None, b"bad gateway"), Sent::Later { after: None });
+        assert_eq!(outcome(413, None, b" too big \n"), Sent::Refused("413: too big".into()));
+    }
+
+    #[test]
+    fn drops_reports_older_than_30_days_and_beyond_10_and_never_sends_a_part() {
+        let outbox = outbox("tidy");
+        let expired = stored(&outbox, Duration::from_secs(31 * 24 * 60 * 60));
+        let mut ages: Vec<String> = (1..=11).map(|n| stored(&outbox, Duration::from_secs(1000 - n))).collect(); // oldest first
+        fs::write(outbox.dir.join("0123456789abcdef0123456789abcdef.json.part"), b"{\"event_id\":\"half").unwrap();
+        outbox.tidy(SystemTime::now());
+        ages.remove(0);
+        assert_eq!(ids(&outbox), ages, "the expired one and the oldest beyond 10 are gone");
+        assert!(!ids(&outbox).contains(&expired));
+        let sentry = fake_sentry(vec![(200, "{}".into())]);
+        send_waiting(&outbox, &sentry.dsn, "0.2.0", &|_| {});
+        assert_eq!(sentry.requests.lock().unwrap().len(), 10, "the .part isn't sent");
+        assert!(outbox.dir.join("0123456789abcdef0123456789abcdef.json.part").exists(), "a .part being written is left alone");
+        fs::remove_dir_all(&outbox.dir).unwrap();
+    }
+
+    #[test]
+    fn the_sender_sends_at_launch_and_when_a_report_is_stored() {
+        let sentry = fake_sentry(vec![(200, "{}".into())]);
+        let outbox = outbox("sender");
+        stored(&outbox, Duration::from_secs(5));
+        let sender = start_sender(outbox.clone(), sentry.dsn.clone(), "0.2.0".into(), |_| {});
+        let sent = |count: usize| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline && (sentry.requests.lock().unwrap().len() < count || !outbox.waiting().is_empty()) {
+                thread::sleep(Duration::from_millis(20));
+            }
+            sentry.requests.lock().unwrap().len() == count && outbox.waiting().is_empty()
+        };
+        assert!(sent(1), "at launch");
+        stored(&outbox, Duration::ZERO);
+        sender.wake();
+        assert!(sent(2), "once stored");
+        fs::remove_dir_all(&outbox.dir).unwrap();
     }
 }
