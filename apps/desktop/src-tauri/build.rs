@@ -9,6 +9,7 @@ const COMMANDS: &[&str] = &[
     "log_problem",
     "report_preview",
     "send_report",
+    "open_report",
     "get_settings",
     "update_settings",
     "permissions",

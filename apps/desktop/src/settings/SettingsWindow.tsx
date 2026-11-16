@@ -2,11 +2,13 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { EngineActions } from "../reading/EngineActions";
 import { engineSummary } from "../reading/setup";
+import { ReportButton } from "../report/ReportButton";
 import { settingsActions, waitingForInternet } from "../reading/statusLine";
 import {
   commands,
   logProblem,
   message,
+  problemOf,
   type EngineStatus,
   type HighlightSettings,
   type HighlightStyle,
@@ -52,6 +54,8 @@ export function SettingsWindow() {
   const recordingButton = useRef<HTMLButtonElement | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** The problem behind `problem`, when it can be reported. */
+  const [problemId, setProblemId] = useState<number | null>(null);
 
   function show(next: Settings) {
     latest.current = next;
@@ -64,7 +68,7 @@ export function SettingsWindow() {
     let heard = false;
     commands.getSettings().then(show, (err) => {
       const shown = "Couldn't load the settings. Try again.";
-      void logProblem("settings-load", shown, `Couldn't load the settings: ${message(err)}`);
+      void logProblem("settings-load", shown, `Couldn't load the settings: ${message(err)}`).then(setProblemId);
       setProblem(shown);
     });
     const stops = [
@@ -90,8 +94,12 @@ export function SettingsWindow() {
     const next = { ...latest.current, ...changes };
     show(next);
     setProblem(null);
+    setProblemId(null);
     // On a rejection, "settings-changed" brings back what was saved.
-    commands.updateSettings(next).then(show, (err) => setProblem(message(err)));
+    commands.updateSettings(next).then(show, (err) => {
+      setProblem(message(err));
+      setProblemId(problemOf(err));
+    });
   }
 
   function saveHighlight(changes: Partial<HighlightSettings>) {
@@ -140,7 +148,7 @@ export function SettingsWindow() {
     return problem ? (
       <div className="settings-page">
         <p className="settings-problem" role="alert">
-          {problem}
+          {problem} <ReportButton problem={problemId} />
         </p>
       </div>
     ) : null;
@@ -277,7 +285,10 @@ export function SettingsWindow() {
           {engine.state === "waitingForInternet" && <span className="settings-soft"> · {waitingForInternet(engine.update)}</span>}
         </span>
         <span className="engine-actions">
-          <EngineActions actions={settingsActions(engine)} />
+          <EngineActions
+            actions={settingsActions(engine)}
+            problem={engine.state === "failed" || engine.state === "installFailed" ? engine.problem : null}
+          />
         </span>
       </div>
       <CacheRow engine={engine} />
@@ -294,7 +305,7 @@ export function SettingsWindow() {
       <PermissionList />
       {problem && (
         <p className="settings-problem" role="alert">
-          {problem}
+          {problem} <ReportButton problem={problemId} />
         </p>
       )}
     </div>

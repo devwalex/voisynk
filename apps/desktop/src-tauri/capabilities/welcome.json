@@ -14,6 +14,7 @@
     "allow-show-log",
     "allow-log-note",
     "allow-log-problem",
+    "allow-open-report",
     "allow-get-settings",
     "allow-permissions",
     "allow-open-permission-settings"

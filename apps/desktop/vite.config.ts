@@ -15,6 +15,7 @@ export default defineConfig({
         picker: resolve(import.meta.dirname, "picker.html"),
         settings: resolve(import.meta.dirname, "settings.html"),
         welcome: resolve(import.meta.dirname, "welcome.html"),
+        report: resolve(import.meta.dirname, "report.html"),
       },
     },
   },

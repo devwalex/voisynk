@@ -1,6 +1,8 @@
 import { createHttpCache, type CacheCleared } from "@voisynk/browser";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { plainCache } from "../reading/plain";
+import type { Shown } from "../reading/statusLine";
+import { ReportButton } from "../report/ReportButton";
 import { message, problemLog, type EngineStatus } from "../tauri";
 import { cacheSummary, type CacheState } from "./cache";
 
@@ -10,10 +12,12 @@ const CACHE_UNREACHABLE = "The speech engine isn't answering. Restart it above."
 /** Settings' speech cache row: its size, refreshed whenever Settings comes to the front, and "Clear cache". */
 export function CacheRow({ engine }: { engine: EngineStatus }) {
   const url = engine.state === "ready" ? engine.url : null;
-  const cache = useMemo(
-    () => (url ? plainCache(createHttpCache(`${url}/api`, { unreachable: CACHE_UNREACHABLE }), problemLog(), [CACHE_UNREACHABLE]) : null),
-    [url],
-  );
+  /** The last failure logged as a problem: Report is offered while it's the one shown. */
+  const [logged, setLogged] = useState<Shown | null>(null);
+  const cache = useMemo(() => {
+    const log = problemLog((shown, problem) => setLogged({ shown, problem }));
+    return url ? plainCache(createHttpCache(`${url}/api`, { unreachable: CACHE_UNREACHABLE }), log, [CACHE_UNREACHABLE]) : null;
+  }, [url]);
   const [state, setState] = useState<CacheState>({ state: "unavailable" });
   const [cleared, setCleared] = useState<CacheCleared | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -91,7 +95,7 @@ export function CacheRow({ engine }: { engine: EngineStatus }) {
       </div>
       {summary.problem && (
         <p className="settings-problem settings-refusal" role="alert">
-          {summary.problem}
+          {summary.problem} <ReportButton problem={logged?.shown === summary.problem ? logged.problem : null} />
         </p>
       )}
     </>

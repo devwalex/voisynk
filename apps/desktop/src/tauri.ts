@@ -140,6 +140,13 @@ export interface OpenedFile {
   format: "text" | "markdown";
 }
 
+/** What the report window shows (report_preview): the report as it will be sent, without the note; that the problem is
+ * too old to report; or nothing asked for yet. `crash`: it's about the last run quitting unexpectedly. */
+export type Preview =
+  | { state: "shown"; problem: number; message: string; text: string; crash: boolean }
+  | { state: "tooOld"; message: string }
+  | { state: "nothing" };
+
 /** A box in points. */
 export interface Rect {
   x: number;
@@ -159,6 +166,12 @@ export const commands = {
   logNote: (text: string) => invoke<void>("log_note", { text }),
   /** Logs a failure that shouldn't happen: its id, or null in a build that can't report. */
   logProblem: (kind: ProblemKind, shown: string, detail: string) => invoke<number | null>("log_problem", { kind, shown, detail }),
+  /** Opens the report window for problem `problem`. */
+  openReport: (problem: number) => invoke<void>("open_report", { problem }),
+  /** The report for `problem` (null: the one the window was opened for), as it will be sent. */
+  reportPreview: (problem: number | null) => invoke<Preview>("report_preview", { problem }),
+  /** Stores the report with the note for sending, and returns at once; rejects with what to say if it couldn't. */
+  sendReport: (problem: number, note: string) => invoke<void>("send_report", { problem, note }),
   getSettings: () => invoke<Settings>("get_settings"),
   /** Rejects with { error, problem } when a change couldn't be applied; "settings-changed" then carries what was saved. */
   updateSettings: (next: Settings) => invoke<Settings>("update_settings", { next }),

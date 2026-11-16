@@ -73,6 +73,8 @@ struct AppState {
     outbox: Outbox,
     sender: Option<report::Sender>,
     versions: OnceLock<Versions>,
+    /// The problem the report window shows.
+    report_open: Mutex<Option<ProblemId>>,
 }
 
 /// A reading under way (AppState.reading); dropping it, however the work ends, lets the next one start.
@@ -238,6 +240,12 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, "welcome", WebviewUrl::App("welcome.html".into()))
         .title("Welcome to Voisynk")
         .inner_size(520.0, 560.0)
+        .resizable(false)
+        .visible(false)
+        .build()?;
+    WebviewWindowBuilder::new(app, "report", WebviewUrl::App("report.html".into()))
+        .title("Report this problem")
+        .inner_size(440.0, 420.0)
         .resizable(false)
         .visible(false)
         .build()?;
@@ -677,21 +685,37 @@ fn versions(app: &AppHandle) -> Versions {
 }
 
 /// What the report window shows for a problem: the report as it will be sent (without the note, which the window adds
-/// as it's typed), or that it's too old.
+/// as it's typed; `crash`: it asks about the last run, with Not now), that it's too old, or nothing yet.
 #[derive(Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 enum Preview {
-    Shown { problem: ProblemId, message: String, text: String },
+    Shown { problem: ProblemId, message: String, text: String, crash: bool },
     TooOld { message: String },
+    Nothing,
 }
 
-/// The report for problem `problem`, as the report window shows it.
+/// The report for problem `problem` (None: the one the window was opened for), as the report window shows it.
 #[tauri::command(async)]
-fn report_preview(app: AppHandle, problem: ProblemId) -> Preview {
-    match app.state::<AppState>().reports.report(problem, &versions(&app)) {
-        Some(report) => Preview::Shown { problem, message: report.message.clone(), text: report.preview() },
+fn report_preview(app: AppHandle, problem: Option<ProblemId>) -> Preview {
+    let state = app.state::<AppState>();
+    let Some(problem) = problem.or(*state.report_open.lock().unwrap()) else { return Preview::Nothing };
+    match state.reports.report(problem, &versions(&app)) {
+        Some(report) => Preview::Shown { problem, message: report.message.clone(), text: report.preview(), crash: report.kind == Kind::Crash },
         None => Preview::TooOld { message: report::TOO_OLD.into() },
     }
+}
+
+/// Show the report window for problem `problem`, in place of whatever it showed.
+fn show_report(app: &AppHandle, problem: ProblemId) {
+    *app.state::<AppState>().report_open.lock().unwrap() = Some(problem);
+    let _ = app.emit_to("report", "report-open", problem);
+    show_and_focus(app, "report");
+}
+
+/// A Report button: the report window, for problem `problem`.
+#[tauri::command]
+fn open_report(app: AppHandle, problem: ProblemId) {
+    show_report(&app, problem);
 }
 
 /// Send the report for problem `problem` with the person's `note`: it's stored for the sender, which sends it now or
@@ -704,6 +728,8 @@ fn send_report(app: AppHandle, problem: ProblemId, note: String) -> Result<(), S
             if let Some(sender) = &state.sender {
                 sender.wake();
             }
+            // Its Report buttons go away.
+            let _ = app.emit("report-sent", problem);
             Ok(())
         }
         Err(failure) => {
@@ -1125,6 +1151,7 @@ pub fn run() {
             log_problem,
             report_preview,
             send_report,
+            open_report,
             get_settings,
             update_settings,
             permissions,
@@ -1182,6 +1209,7 @@ pub fn run() {
                 outbox,
                 sender,
                 versions: OnceLock::new(),
+                report_open: Mutex::new(None),
             });
 
             for key in [&settings.shortcuts.read_selection, &settings.shortcuts.pick_from_screen] {
@@ -1297,7 +1325,7 @@ mod tests {
 
     #[test]
     fn each_window_may_call_only_the_commands_it_uses() {
-        let reading = ["engine_status", "get_settings", "log_note", "log_problem", "repair_engine", "restart_engine", "show_log", "update_settings"];
+        let reading = ["engine_status", "get_settings", "log_note", "log_problem", "open_report", "repair_engine", "restart_engine", "show_log", "update_settings"];
         let with = |extra: &[&str]| {
             let mut all: Vec<String> = reading.iter().chain(extra).map(|c| c.to_string()).collect();
             all.sort();
@@ -1308,6 +1336,7 @@ mod tests {
         let picker = include_str!("../capabilities/picker.json");
         let settings = include_str!("../capabilities/settings.json");
         let welcome = include_str!("../capabilities/welcome.json");
+        let report = include_str!("../capabilities/report.json");
         assert_eq!(allowed(panel), with(&["fit_panel", "highlight_end", "highlight_word", "open_permission_settings", "set_playing"]));
         assert_eq!(allowed(reader), with(&["open_text_file", "set_playing"]));
         assert_eq!(allowed(picker), ["picker_done"]);
@@ -1321,6 +1350,7 @@ mod tests {
                 "log_note",
                 "log_problem",
                 "open_permission_settings",
+                "open_report",
                 "permissions",
                 "repair_engine",
                 "restart_engine",
@@ -1331,11 +1361,24 @@ mod tests {
         );
         assert_eq!(
             allowed(welcome),
-            ["engine_status", "get_settings", "log_note", "log_problem", "open_permission_settings", "permissions", "repair_engine", "restart_engine", "show_log"]
+            [
+                "engine_status",
+                "get_settings",
+                "log_note",
+                "log_problem",
+                "open_permission_settings",
+                "open_report",
+                "permissions",
+                "repair_engine",
+                "restart_engine",
+                "show_log"
+            ]
         );
+        assert_eq!(allowed(report), ["report_preview", "send_report"]);
 
         assert_eq!(window_permissions(panel), ["core:window:allow-hide", "core:window:allow-start-dragging"]);
         assert_eq!(window_permissions(welcome), ["core:window:allow-hide"]);
+        assert_eq!(window_permissions(report), ["core:window:allow-hide"]);
         for none in [reader, picker, settings] {
             assert!(window_permissions(none).is_empty());
         }
@@ -1352,7 +1395,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 21, "found: {commands:?}");
+        assert_eq!(commands.len(), 22, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
@@ -1397,6 +1440,9 @@ mod tests {
         let missing = HelperFailure { error: HelperError::Permission { code: "accessibility".into(), error: "Needs Accessibility.".into() }, problem: None };
         let json = serde_json::json!({ "kind": "permission", "code": "accessibility", "error": "Needs Accessibility.", "problem": null });
         assert_eq!(serde_json::to_value(missing).unwrap(), json);
+        let preview = Preview::Shown { problem: 4, message: "Voisynk quit unexpectedly last time.".into(), text: "…".into(), crash: true };
+        let json = serde_json::json!({ "state": "shown", "problem": 4, "message": "Voisynk quit unexpectedly last time.", "text": "…", "crash": true });
+        assert_eq!(serde_json::to_value(preview).unwrap(), json);
         let refused = Refusal { error: "Couldn't change launch at login. Try again.".into(), problem: Some(2) };
         assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::json!({ "error": "Couldn't change launch at login. Try again.", "problem": 2 }));
     }

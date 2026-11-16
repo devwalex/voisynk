@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { highlightNote } from "../reading/logbook";
 import { ReadingView } from "../reading/ReadingView";
 import { useReading } from "../reading/useReading";
+import { ReportButton } from "../report/ReportButton";
 import { commands, type HelperError, type HighlightEvent, type ReadPayload } from "../tauri";
 import { closeAfterEnd, finish, onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
 
@@ -193,6 +194,7 @@ export function Panel() {
               Open Settings
             </button>
           )}
+          <ReportButton problem={problem.problem} />
         </p>
       )}
       {!notice && !problem && <ReadingView reading={reading} compact={bar} maxTextHeight={MAX_HEIGHT - 140} />}

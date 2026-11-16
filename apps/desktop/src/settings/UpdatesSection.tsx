@@ -1,6 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
+import { ReportButton } from "../report/ReportButton";
 import { commands, message, type UpdateState } from "../tauri";
 import { updateSummary } from "./updates";
 
@@ -57,6 +58,7 @@ export function UpdatesSection({ automatic, onAutomatic }: { automatic: boolean;
         <span>
           {summary.line}
           {summary.problem && <span className="settings-problem"> · {summary.problem}</span>}
+          {update.state === "failed" && <ReportButton problem={update.problem} />}
         </span>
         {summary.action && (
           <button type="button" onClick={() => run(summary.action!.run)}>
