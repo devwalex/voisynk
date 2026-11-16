@@ -1,0 +1,725 @@
+//! Report this problem: when something goes wrong that shouldn't, the person can send a report to Sentry, and sees all
+//! of it first. A reportable failure is logged as a problem (`Reports::keep`), which notes where the log ended right
+//! after it; a report is built from the log up to there, cleaned of anything the person read (`clean`), and holds the
+//! plain message, its detail, the lines, the versions and the person's note. Nothing is sent unless they click Send.
+//! A build without the Sentry key (VOISYNK_SENTRY_DSN, read when the app is built) keeps no problems and can't report.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// What a reportable problem is: it groups reports in Sentry (their fingerprint) and labels them. Each reportable
+/// message is given its kind where it's written; a message without one can't be reported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    EngineStopped,
+    EngineStart,
+    EngineSetup,
+    EngineRemoveOld,
+    MissingPart,
+    EngineRead,
+    AudioPlay,
+    CacheRead,
+    CacheClear,
+    Voices,
+    VoiceDownload,
+    UpdateVerify,
+    UpdateGet,
+    HelperSelection,
+    HelperScreen,
+    HelperPermissions,
+    SettingsLoad,
+    VoiceStatus,
+    LaunchAtLogin,
+    Crash,
+}
+
+impl Kind {
+    /// Its name in reports: "engine-stopped", …
+    pub fn name(self) -> String {
+        serde_json::to_value(self).ok().and_then(|name| name.as_str().map(String::from)).unwrap_or_default()
+    }
+}
+
+/// A problem's number, which the windows hold beside its message (no number: no Report button).
+pub type ProblemId = u64;
+
+/// A reportable failure, as it was when it happened: a report clicked ten minutes later is still about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    pub id: ProblemId,
+    pub kind: Kind,
+    /// What the window said, in plain words.
+    pub shown: String,
+    /// Its details, as logged.
+    pub detail: String,
+    pub at: SystemTime,
+    /// The log its lines are in, and where it ended right after the problem was logged.
+    pub log: PathBuf,
+    pub log_end: u64,
+}
+
+/// How many problems are kept: an older one's button says it's too old to report.
+const KEPT: usize = 20;
+
+/// The Sentry project reports go to: where to send them, and the public key that lets them in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dsn {
+    /// "https", or "http" for a test's fake Sentry.
+    pub scheme: String,
+    pub key: String,
+    /// The host, with its port if the DSN has one.
+    pub host: String,
+    pub project: String,
+}
+
+impl Dsn {
+    /// "https://<key>@<host>/<project>", as Sentry shows it; None if it isn't one.
+    pub fn parse(dsn: &str) -> Option<Dsn> {
+        let (scheme, rest) = dsn.trim().split_once("://")?;
+        let (key, place) = rest.split_once('@')?;
+        let key = key.split(':').next()?; // an old DSN's ":secret" isn't needed
+        let (host, path) = place.split_once('/')?;
+        let project = path.trim_end_matches('/').rsplit('/').next()?;
+        let fine = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || "-._:".contains(c));
+        if !["https", "http"].contains(&scheme) || !fine(key) || !fine(host) || !fine(project) {
+            return None;
+        }
+        Some(Dsn { scheme: scheme.into(), key: key.into(), host: host.into(), project: project.into() })
+    }
+
+    /// The Sentry key this copy of the app was built with, if any.
+    pub fn built_in() -> Option<Dsn> {
+        option_env!("VOISYNK_SENTRY_DSN").and_then(Dsn::parse)
+    }
+
+    /// Where an envelope is posted.
+    pub fn url(&self) -> String {
+        format!("{}://{}/api/{}/envelope/", self.scheme, self.host, self.project)
+    }
+
+    /// The X-Sentry-Auth header.
+    pub fn auth(&self, version: &str) -> String {
+        format!("Sentry sentry_version=7, sentry_key={}, sentry_client=voisynk/{version}", self.key)
+    }
+
+    /// What answering means the host is online: its port 443 (or the DSN's own port).
+    pub fn address(&self) -> String {
+        if self.host.contains(':') { self.host.clone() } else { format!("{}:443", self.host) }
+    }
+}
+
+/// The problems logged since launch (the last 20), and the Sentry key, without which none are kept.
+pub struct Reports {
+    pub dsn: Option<Dsn>,
+    problems: Mutex<VecDeque<Problem>>,
+    next: Mutex<ProblemId>,
+}
+
+impl Reports {
+    pub fn new(dsn: Option<Dsn>) -> Reports {
+        Reports { dsn, problems: Mutex::new(VecDeque::new()), next: Mutex::new(1) }
+    }
+
+    /// Keep a problem just logged (`log_end`: where `log` ended right after it); its id, or None in a build that
+    /// can't report.
+    pub fn keep(&self, kind: Kind, shown: &str, detail: &str, log: PathBuf, log_end: u64) -> Option<ProblemId> {
+        self.dsn.as_ref()?;
+        let id = {
+            let mut next = self.next.lock().unwrap();
+            *next += 1;
+            *next - 1
+        };
+        let problem = Problem { id, kind, shown: shown.into(), detail: detail.into(), at: SystemTime::now(), log, log_end };
+        let mut problems = self.problems.lock().unwrap();
+        problems.push_back(problem);
+        if problems.len() > KEPT {
+            problems.pop_front();
+        }
+        Some(id)
+    }
+
+    /// Problem `id`, while it's among the last 20.
+    pub fn problem(&self, id: ProblemId) -> Option<Problem> {
+        self.problems.lock().unwrap().iter().find(|problem| problem.id == id).cloned()
+    }
+}
+
+/// How many log lines before a problem a report holds, and how many bytes of lines at most.
+const LINES: usize = 80;
+const LINES_LIMIT: usize = 16 * 1024;
+
+/// What replaces read text, and what's left out of the lines when the log couldn't be read.
+const TEXT: &str = "[text]";
+const UNREADABLE: &str = "(the log couldn't be read)";
+
+/// The home folder, which a report says as "~".
+fn home() -> String {
+    std::env::var("HOME").unwrap_or_default()
+}
+
+/// A log line (or a detail, or a crash's message) as a report holds it, or None to leave it out: never anything the
+/// person read. `clean_in` with the home folder.
+pub fn clean(line: &str) -> Option<String> {
+    clean_in(line, &home())
+}
+
+/// `clean`, with `home` as the home folder:
+/// 1. everything between « and » becomes [text] (what the app and the engine read, marked where it's written), and a
+///    line that opens « but never closes it is cut at the «;
+/// 2. a reading header's quote line (three spaces, then «) is left out;
+/// 3. in what's left, anything in "…" or '…' becomes [text]: lines we didn't write (Python's errors, libraries'
+///    warnings) might hold a piece of the text. A traceback's frame lines keep their file;
+/// 4. an error's message becomes [text], after its kind (`ValueError: [text]`), except the engine's own;
+/// 5. the home folder becomes ~.
+pub fn clean_in(line: &str, home: &str) -> Option<String> {
+    if line.starts_with("   «") {
+        return None;
+    }
+    let mut kept = String::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('«') {
+        kept.push_str(&unquoted(&rest[..open]));
+        match rest[open..].find('»') {
+            Some(close) => {
+                kept.push_str(TEXT);
+                rest = &rest[open + close + '»'.len_utf8()..];
+            }
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    kept.push_str(&unquoted(rest));
+    Some(without_home(&error_kind_only(&kept), home))
+}
+
+/// The words of an error's kinds: `ValueError: …`, `misaki.en.TokenError: …`, `UserWarning: …`.
+const ERROR_KINDS: [&str; 5] = ["Error", "Exception", "Warning", "Exit", "Interrupt"];
+/// The engine's own error, whose message says only the voice and the kind of failure (kokoro_engine.py).
+const OUR_ERROR: &str = "SynthesisError";
+
+/// `line` with an error's message as [text], after its kind: Kokoro's and misaki's own messages can hold words of the
+/// text without quotes, so only where it failed (the traceback) and what kind of error it was stay.
+fn error_kind_only(line: &str) -> String {
+    let mut from = 0;
+    while let Some(at) = line[from..].find(": ").map(|at| from + at) {
+        let kind_start = line[..at].rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).map_or(0, |i| i + 1);
+        let kind = &line[kind_start..at];
+        let name = kind.rsplit('.').next().unwrap_or(kind);
+        let starts_as_a_name = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+        if starts_as_a_name && ERROR_KINDS.iter().any(|ending| name.ends_with(ending)) {
+            if name == OUR_ERROR {
+                return line.to_string();
+            }
+            return format!("{}: {TEXT}", &line[..at]);
+        }
+        from = at + 2;
+    }
+    line.to_string()
+}
+
+/// `part` with anything in "…" or '…' as [text], unless it's a traceback's frame line (`  File "…", line 3, in x`),
+/// whose quotes hold a file. A quote opens where a word doesn't go on before it (so "couldn't" isn't one) and closes
+/// where a word doesn't go on after it.
+fn unquoted(part: &str) -> String {
+    if part.trim_start().starts_with("File \"") && part.contains("\", line ") {
+        return part.to_string();
+    }
+    let chars: Vec<char> = part.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let opens = (c == '"' || c == '\'') && (i == 0 || !chars[i - 1].is_alphanumeric());
+        let close = opens.then(|| (i + 1..chars.len()).find(|&j| chars[j] == c && chars.get(j + 1).is_none_or(|next| !next.is_alphanumeric()))).flatten();
+        match close {
+            Some(close) => {
+                out.push_str(TEXT);
+                i = close + 1;
+            }
+            None => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// `text` with the home folder, and any other /Users/<name>, as ~.
+fn without_home(text: &str, home: &str) -> String {
+    let mut text = if home.len() > 1 { text.replace(home, "~") } else { text.to_string() };
+    while let Some(start) = text.find("/Users/") {
+        let name = &text[start + "/Users/".len()..];
+        let end = name.find(|c: char| c == '/' || c.is_whitespace() || "\"':,;)]".contains(c)).unwrap_or(name.len());
+        text.replace_range(start..start + "/Users/".len() + end, "~");
+    }
+    text
+}
+
+/// The lines a report holds: up to 80 cleaned lines that end where the problem was logged, the engine's last start
+/// line before them (if it isn't among them), and the device that start used. `lines` is None when the log couldn't
+/// be read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lines {
+    pub start: Option<String>,
+    pub lines: Option<Vec<String>>,
+    pub device: Option<String>,
+}
+
+/// The lines for a problem whose log ended at `end`, from the log's bytes (`log`), at most 16 KB of them (cut from
+/// the top of the 80).
+pub fn choose_lines(log: std::io::Result<Vec<u8>>, end: u64) -> Lines {
+    let Ok(bytes) = log else { return Lines { start: None, lines: None, device: None } };
+    let end = (end as usize).min(bytes.len());
+    let text = String::from_utf8_lossy(&bytes[..end]);
+    let all: Vec<&str> = text.lines().collect();
+    let first = all.len().saturating_sub(LINES);
+    let last_start = all.iter().rposition(|line| crate::engine::engine_url(line).is_some());
+    let device = last_start.and_then(|i| device_of(all[i]));
+    let start = last_start.filter(|&i| i < first).and_then(|i| clean(all[i]));
+    let mut lines: Vec<String> = all[first..].iter().filter_map(|line| clean(line)).collect();
+    let size = |lines: &[String]| start.as_ref().map_or(0, |start| start.len() + 1) + lines.iter().map(|line| line.len() + 1).sum::<usize>();
+    while !lines.is_empty() && size(&lines) > LINES_LIMIT {
+        lines.remove(0);
+    }
+    Lines { start, lines: Some(lines), device }
+}
+
+/// The device ("mps", "cpu", "auto") in the engine's start line ("engine on http://… · device mps · cache …").
+fn device_of(line: &str) -> Option<String> {
+    let rest = &line[line.find(" · device ")? + " · device ".len()..];
+    Some(rest.split(" · ").next()?.trim().to_string())
+}
+
+/// What a report says about the app and the Mac.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Versions {
+    pub voisynk: String,
+    pub macos: String,
+    pub model: String,
+    pub chip: String,
+}
+
+impl Versions {
+    /// This Mac's, from sysctl ("unknown" for anything it doesn't say).
+    pub fn of_this_mac(voisynk: &str) -> Versions {
+        let sysctl = |name: &str| {
+            Command::new("/usr/sbin/sysctl")
+                .args(["-n", name])
+                .output()
+                .ok()
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+                .filter(|said| !said.is_empty())
+                .unwrap_or_else(|| "unknown".into())
+        };
+        Versions {
+            voisynk: voisynk.into(),
+            macos: sysctl("kern.osproductversion"),
+            model: sysctl("hw.model"),
+            chip: sysctl("machdep.cpu.brand_string"),
+        }
+    }
+}
+
+/// The most of a note a report takes, in characters.
+pub const NOTE_LIMIT: usize = 1000;
+
+/// A report, as the person sees it and as it's sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Report {
+    pub kind: Kind,
+    pub at: SystemTime,
+    pub message: String,
+    pub detail: String,
+    pub lines: Lines,
+    pub versions: Versions,
+    pub note: String,
+}
+
+impl Report {
+    /// The report for `problem`, from the bytes of its log, without a note.
+    pub fn build(problem: &Problem, log: std::io::Result<Vec<u8>>, versions: &Versions) -> Report {
+        Report {
+            kind: problem.kind,
+            at: problem.at,
+            message: problem.shown.clone(),
+            detail: clean(&problem.detail).unwrap_or_default(),
+            lines: choose_lines(log, problem.log_end),
+            versions: versions.clone(),
+            note: String::new(),
+        }
+    }
+
+    /// With the person's note (its first 1,000 characters, without the spaces around it).
+    pub fn with_note(mut self, note: &str) -> Report {
+        self.note = note.trim().chars().take(NOTE_LIMIT).collect::<String>().trim_end().to_string();
+        self
+    }
+
+    /// The lines as one text: the engine's last start, then the log before the problem.
+    pub fn lines_text(&self) -> String {
+        let mut text = String::new();
+        if let Some(start) = &self.lines.start {
+            text.push_str(&format!("── The engine's last start ──\n{start}\n\n"));
+        }
+        match &self.lines.lines {
+            Some(lines) => text.push_str(&format!("── The log before it ({} lines) ──\n{}", lines.len(), lines.join("\n"))),
+            None => text.push_str(&format!("── The log before it ──\n{UNREADABLE}")),
+        }
+        text
+    }
+
+    /// The report as the window shows it, without the note: what's sent is exactly this, and the note.
+    pub fn preview(&self) -> String {
+        let v = &self.versions;
+        let detail = if self.detail.is_empty() { String::new() } else { format!("\nDetail: {}", self.detail) };
+        format!(
+            "{}{detail}\n\nVoisynk {} · macOS {} · {} ({})\n\n{}",
+            self.message,
+            v.voisynk,
+            v.macos,
+            v.model,
+            v.chip,
+            self.lines_text()
+        )
+    }
+
+    /// The whole report as text: the preview, then the note, if there is one (the window adds it as it's typed, the
+    /// same way: reportText in report.ts).
+    pub fn text(&self) -> String {
+        if self.note.is_empty() { self.preview() } else { format!("{}\n\n── Your note ──\n{}", self.preview(), self.note) }
+    }
+
+    /// The Sentry event for this report, with id `event_id`; `development`: a dev build. Nothing about the person or
+    /// the Mac beyond the versions: no user, server name, contexts or request.
+    pub fn event(&self, event_id: &str, development: bool) -> Value {
+        let v = &self.versions;
+        json!({
+            "event_id": event_id,
+            "timestamp": rfc3339(self.at),
+            "level": if self.kind == Kind::Crash { "fatal" } else { "error" },
+            "platform": "other",
+            "release": format!("voisynk@{}", v.voisynk),
+            "environment": if development { "development" } else { "production" },
+            "message": self.message,
+            "fingerprint": [self.kind.name()],
+            "tags": {
+                "kind": self.kind.name(),
+                "macos": v.macos,
+                "mac_model": v.model,
+                "chip": v.chip,
+                "device": self.lines.device.clone().unwrap_or_else(|| "unknown".into()),
+            },
+            "extra": { "detail": self.detail, "lines": self.lines_text(), "note": self.note },
+        })
+    }
+}
+
+/// The envelope that carries `event` to Sentry, sent at `sent_at`: its header, the item's header, the event.
+pub fn envelope(event: &Value, sent_at: SystemTime) -> Vec<u8> {
+    let header = json!({ "event_id": event["event_id"], "sent_at": rfc3339(sent_at) });
+    format!("{header}\n{}\n{event}\n", json!({ "type": "event" })).into_bytes()
+}
+
+/// A new event id: 32 random hex characters.
+pub fn new_event_id() -> String {
+    let mut bytes = [0u8; 16];
+    let read = std::fs::File::open("/dev/urandom").and_then(|mut random| std::io::Read::read_exact(&mut random, &mut bytes));
+    if read.is_err() {
+        // Not expected on a Mac; the time and the process still make a different id for each report.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+        bytes = (now ^ ((std::process::id() as u128) << 64)).to_le_bytes();
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// `time` as RFC 3339 in UTC, to the second: "2026-11-14T18:43:36Z".
+pub fn rfc3339(time: SystemTime) -> String {
+    let secs = time.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    let (days, rest) = (secs / 86_400, secs % 86_400);
+    // Days since 1970-01-01 to a date (Howard Hinnant's civil_from_days).
+    let z = days as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const HOME: &str = "/Users/sam";
+
+    fn cleaned(line: &str) -> Option<String> {
+        clean_in(line, HOME)
+    }
+
+    #[test]
+    fn leaves_out_everything_the_person_read() {
+        // Marked where it's written: the engine's lines and the reading header.
+        assert_eq!(cleaned("18:43:36  made 82 characters in 0.7s · «Quorvel bramishes the tindl…»").unwrap(), "18:43:36  made 82 characters in 0.7s · [text]");
+        assert_eq!(cleaned("from the cache · 3 characters · «Hi.» and «again»").unwrap(), "from the cache · 3 characters · [text] and [text]");
+        assert_eq!(cleaned("cut short · «Quorvel bramishes").unwrap(), "cut short · ");
+        assert_eq!(cleaned("   «Quorvel bramishes the tindlewort at Plaxmouth»"), None, "the header's quote line");
+        // Lines we didn't write: anything quoted.
+        assert_eq!(cleaned("WARNING  unknown word 'Quorvel' in \"bramishes it\"").unwrap(), "WARNING  unknown word [text] in [text]");
+        // An error's own message can hold words of the text without quotes (Kokoro's, misaki's): only its kind stays.
+        assert_eq!(cleaned("ValueError: can't read 'Plaxmouth's tindlewort' at all").unwrap(), "ValueError: [text]");
+        assert_eq!(cleaned("misaki.en.TokenError: Quorvel bramishes").unwrap(), "misaki.en.TokenError: [text]");
+        assert_eq!(cleaned("RuntimeError").unwrap(), "RuntimeError");
+        assert_eq!(
+            cleaned("/Users/sam/lib/misaki/en.py:440: UserWarning: Quorvel bramishes").unwrap(),
+            "~/lib/misaki/en.py:440: UserWarning: [text]"
+        );
+        assert_eq!(cleaned("18:43:36  could not keep the voice ready: KeyError: tindlewort").unwrap(), "18:43:36  could not keep the voice ready: KeyError: [text]");
+        // The engine's own error says only the voice and the kind of failure: it stays whole.
+        let ours = "kokoro_engine.SynthesisError: Kokoro couldn't make speech in voice af_heart: RuntimeError";
+        assert_eq!(cleaned(ours).unwrap(), ours);
+        // A traceback keeps its files; the home folder is ~.
+        assert_eq!(
+            cleaned("  File \"/Users/sam/Voisynk/kokoro_engine.py\", line 190, in synthesize").unwrap(),
+            "  File \"~/Voisynk/kokoro_engine.py\", line 190, in synthesize"
+        );
+        assert_eq!(cleaned("cache /Users/sam/Library/Caches/Voisynk/speech").unwrap(), "cache ~/Library/Caches/Voisynk/speech");
+        assert_eq!(cleaned("Couldn't read /Users/alex/notes.txt: denied").unwrap(), "Couldn't read ~/notes.txt: denied");
+        // Nothing else changes.
+        for line in [
+            "── 18:43:36 · New reading from Safari · Heart · 1,204 characters ──",
+            "   about: 1,204 characters · Latin · numbers, a web address · longest word 14 letters",
+            "── The speech engine stopped (signal: 9 (SIGKILL)); starting it again ──",
+            "Couldn't load the settings: it's gone, isn't it",
+            "",
+        ] {
+            assert_eq!(cleaned(line).unwrap(), line);
+        }
+    }
+
+    /// A log of `count` numbered lines, with the engine's start line as line `start` (counting from 1), if any.
+    fn log(count: usize, start: Option<usize>) -> Vec<u8> {
+        let line = |n: usize| {
+            if Some(n) == start {
+                "18:41:02  engine on http://127.0.0.1:53211 · device mps · cache /Users/sam/Library/Caches/Voisynk/speech".to_string()
+            } else {
+                format!("line {n}")
+            }
+        };
+        (1..=count).map(|n| line(n) + "\n").collect::<String>().into_bytes()
+    }
+
+    /// Where line `n` of `log` ends.
+    fn end_of(log: &[u8], n: usize) -> u64 {
+        log.iter().enumerate().filter(|(_, byte)| **byte == b'\n').nth(n - 1).unwrap().0 as u64 + 1
+    }
+
+    #[test]
+    fn takes_the_80_lines_that_end_at_the_problem_and_the_engines_last_start_once() {
+        let bytes = log(200, Some(5));
+        let chosen = choose_lines(Ok(bytes.clone()), end_of(&bytes, 150));
+        let lines = chosen.lines.unwrap();
+        assert_eq!((lines.len(), lines[0].as_str(), lines[79].as_str()), (80, "line 71", "line 150"));
+        assert_eq!(chosen.start.unwrap(), "18:41:02  engine on http://127.0.0.1:53211 · device mps · cache ~/Library/Caches/Voisynk/speech");
+        assert_eq!(chosen.device.unwrap(), "mps");
+        // Among the 80 already: not added again.
+        let chosen = choose_lines(Ok(bytes.clone()), end_of(&bytes, 50));
+        assert_eq!((chosen.start, chosen.lines.unwrap().len()), (None, 50), "a log shorter than 80 lines gives them all");
+        // No start line at all.
+        let bytes = log(10, None);
+        assert_eq!(choose_lines(Ok(bytes.clone()), bytes.len() as u64), Lines { start: None, lines: Some((1..=10).map(|n| format!("line {n}")).collect()), device: None });
+    }
+
+    #[test]
+    fn cuts_the_lines_from_the_top_to_16_kb() {
+        let long = |n: usize| format!("{n:03} {}\n", "x".repeat(496)); // 501 bytes with its newline
+        let bytes: Vec<u8> = (1..=80).map(long).collect::<String>().into_bytes();
+        let lines = choose_lines(Ok(bytes.clone()), bytes.len() as u64).lines.unwrap();
+        assert_eq!(lines.len(), 32); // 32 × 501 bytes = 16,032 ≤ 16,384
+        assert!(lines[0].starts_with("049 ") && lines[31].starts_with("080 "));
+    }
+
+    #[test]
+    fn says_so_when_the_log_could_not_be_read() {
+        let chosen = choose_lines(Err(std::io::Error::other("gone")), 100);
+        assert_eq!(chosen, Lines { start: None, lines: None, device: None });
+        let report = Report::build(&problem(Kind::EngineStopped, ""), Err(std::io::Error::other("gone")), &versions());
+        assert!(report.preview().ends_with("── The log before it ──\n(the log couldn't be read)"));
+    }
+
+    fn versions() -> Versions {
+        Versions { voisynk: "0.2.0".into(), macos: "15.6.1".into(), model: "Mac15,3".into(), chip: "Apple M3".into() }
+    }
+
+    fn problem(kind: Kind, detail: &str) -> Problem {
+        Problem {
+            id: 1,
+            kind,
+            shown: "The speech engine stopped unexpectedly.".into(),
+            detail: detail.into(),
+            at: UNIX_EPOCH + Duration::from_secs(1_763_145_816),
+            log: PathBuf::from("/nowhere/engine.log"),
+            log_end: 0,
+        }
+    }
+
+    fn sample() -> Report {
+        let text = [
+            "18:41:02  engine on http://127.0.0.1:53211 · device mps · cache /Users/sam/Library/Caches/Voisynk/speech",
+            "18:41:09  warm-up done in 6.1s",
+            "",
+            "── 18:43:36 · New reading from Safari · Heart · 1,204 characters ──",
+            "   «Quorvel bramishes the tindlewort at Plaxmouth»",
+            "   about: 1,204 characters · Latin · longest word 10 letters",
+            "18:43:36  made 82 characters in 0.7s · «Quorvel bramishes»",
+            "── The speech engine stopped again after a restart (signal: 9 (SIGKILL)) ──",
+            "",
+        ]
+        .join("\n");
+        let mut problem = problem(Kind::EngineStopped, "The engine exited with status 9");
+        problem.log_end = text.len() as u64;
+        Report::build(&problem, Ok(text.into_bytes()), &versions())
+    }
+
+    #[test]
+    fn shows_the_report_exactly_as_it_will_be_sent() {
+        let report = sample();
+        assert_eq!(
+            report.preview(),
+            "The speech engine stopped unexpectedly.\n\
+             Detail: The engine exited with status 9\n\
+             \n\
+             Voisynk 0.2.0 · macOS 15.6.1 · Mac15,3 (Apple M3)\n\
+             \n\
+             ── The log before it (7 lines) ──\n\
+             18:41:02  engine on http://127.0.0.1:53211 · device mps · cache ~/Library/Caches/Voisynk/speech\n\
+             18:41:09  warm-up done in 6.1s\n\
+             \n\
+             ── 18:43:36 · New reading from Safari · Heart · 1,204 characters ──\n\
+             \u{20}  about: 1,204 characters · Latin · longest word 10 letters\n\
+             18:43:36  made 82 characters in 0.7s · [text]\n\
+             ── The speech engine stopped again after a restart (signal: 9 (SIGKILL)) ──"
+        );
+        assert_eq!(report.text(), report.preview(), "no note");
+        let noted = report.with_note("  It stopped after I switched voices.\n");
+        assert_eq!(noted.text(), format!("{}\n\n── Your note ──\nIt stopped after I switched voices.", noted.preview()));
+        assert_eq!(sample().with_note(&"é".repeat(1500)).note.chars().count(), NOTE_LIMIT);
+    }
+
+    #[test]
+    fn the_event_holds_the_report_and_nothing_about_the_person() {
+        let report = sample().with_note("After switching voices.");
+        let event = report.event("0123456789abcdef0123456789abcdef", false);
+        let fields: Vec<&str> = event.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(fields, ["environment", "event_id", "extra", "fingerprint", "level", "message", "platform", "release", "tags", "timestamp"]);
+        assert_eq!(event["event_id"], "0123456789abcdef0123456789abcdef");
+        assert_eq!(event["timestamp"], "2025-11-14T18:43:36Z", "when it happened, not when it's sent");
+        assert_eq!(event["level"], "error");
+        assert_eq!(event["platform"], "other");
+        assert_eq!(event["release"], "voisynk@0.2.0");
+        assert_eq!(event["environment"], "production");
+        assert_eq!(event["message"], "The speech engine stopped unexpectedly.");
+        assert_eq!(event["fingerprint"], json!(["engine-stopped"]));
+        assert_eq!(event["tags"], json!({ "kind": "engine-stopped", "macos": "15.6.1", "mac_model": "Mac15,3", "chip": "Apple M3", "device": "mps" }));
+        assert_eq!(event["extra"], json!({ "detail": "The engine exited with status 9", "lines": report.lines_text(), "note": "After switching voices." }));
+        for absent in ["user", "server_name", "contexts", "request"] {
+            assert!(event.get(absent).is_none(), "{absent}");
+        }
+        assert!(!event.to_string().contains("Quorvel"));
+        let crash = Report { kind: Kind::Crash, ..sample() }.event("x", true);
+        assert_eq!((crash["level"].as_str(), crash["environment"].as_str()), (Some("fatal"), Some("development")));
+    }
+
+    #[test]
+    fn wraps_the_event_in_an_envelope() {
+        let event = json!({ "event_id": "0123456789abcdef0123456789abcdef", "message": "x" });
+        let sent = UNIX_EPOCH + Duration::from_secs(1_763_150_000);
+        let envelope = String::from_utf8(envelope(&event, sent)).unwrap();
+        let lines: Vec<&str> = envelope.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(serde_json::from_str::<Value>(lines[0]).unwrap(), json!({ "event_id": "0123456789abcdef0123456789abcdef", "sent_at": "2025-11-14T19:53:20Z" }));
+        assert_eq!(serde_json::from_str::<Value>(lines[1]).unwrap(), json!({ "type": "event" }));
+        assert_eq!(serde_json::from_str::<Value>(lines[2]).unwrap(), event);
+        assert!(envelope.ends_with('\n'));
+    }
+
+    #[test]
+    fn reads_the_sentry_key() {
+        let dsn = Dsn::parse("https://abc123@o45.ingest.us.sentry.io/678").unwrap();
+        assert_eq!(dsn, Dsn { scheme: "https".into(), key: "abc123".into(), host: "o45.ingest.us.sentry.io".into(), project: "678".into() });
+        assert_eq!(dsn.url(), "https://o45.ingest.us.sentry.io/api/678/envelope/");
+        assert_eq!(dsn.auth("0.2.0"), "Sentry sentry_version=7, sentry_key=abc123, sentry_client=voisynk/0.2.0");
+        assert_eq!(dsn.address(), "o45.ingest.us.sentry.io:443");
+        let local = Dsn::parse("http://k:secret@127.0.0.1:9000/1").unwrap();
+        assert_eq!((local.key.as_str(), local.url(), local.address()), ("k", "http://127.0.0.1:9000/api/1/envelope/".into(), "127.0.0.1:9000".into()));
+        for wrong in ["", "abc", "https://o45.ingest.sentry.io/678", "ftp://k@host/1", "https://k@host/", "https://k@ho st/1"] {
+            assert_eq!(Dsn::parse(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn keeps_the_last_20_problems_and_none_without_the_sentry_key() {
+        let reports = Reports::new(Dsn::parse("https://k@sentry.example/1"));
+        let ids: Vec<ProblemId> = (0..25).map(|n| reports.keep(Kind::EngineRead, "x", &format!("detail {n}"), PathBuf::from("/l"), n).unwrap()).collect();
+        assert_eq!(reports.problem(ids[4]), None, "too old");
+        let kept = reports.problem(ids[5]).unwrap();
+        assert_eq!((kept.kind, kept.detail.as_str(), kept.log_end), (Kind::EngineRead, "detail 5", 5));
+        assert!(reports.problem(ids[24]).is_some());
+        let unkeyed = Reports::new(None);
+        assert_eq!(unkeyed.keep(Kind::EngineRead, "x", "y", PathBuf::from("/l"), 0), None);
+        assert_eq!(unkeyed.problem(1), None);
+    }
+
+    #[test]
+    fn names_each_kind_as_reports_group_them() {
+        let all = [
+            Kind::EngineStopped, Kind::EngineStart, Kind::EngineSetup, Kind::EngineRemoveOld, Kind::MissingPart, Kind::EngineRead,
+            Kind::AudioPlay, Kind::CacheRead, Kind::CacheClear, Kind::Voices, Kind::VoiceDownload, Kind::UpdateVerify, Kind::UpdateGet,
+            Kind::HelperSelection, Kind::HelperScreen, Kind::HelperPermissions, Kind::SettingsLoad, Kind::VoiceStatus,
+            Kind::LaunchAtLogin, Kind::Crash,
+        ];
+        let names: Vec<String> = all.iter().map(|kind| kind.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "engine-stopped", "engine-start", "engine-setup", "engine-remove-old", "missing-part", "engine-read", "audio-play",
+                "cache-read", "cache-clear", "voices", "voice-download", "update-verify", "update-get", "helper-selection",
+                "helper-screen", "helper-permissions", "settings-load", "voice-status", "launch-at-login", "crash"
+            ]
+        );
+        assert_eq!(serde_json::from_str::<Kind>("\"engine-read\"").unwrap(), Kind::EngineRead);
+        assert!(serde_json::from_str::<Kind>("\"anything\"").is_err(), "a window can't make up a kind");
+    }
+
+    #[test]
+    fn writes_times_and_makes_event_ids_as_sentry_takes_them() {
+        assert_eq!(rfc3339(UNIX_EPOCH), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_secs(951_782_400)), "2000-02-29T00:00:00Z");
+        assert_eq!(rfc3339(UNIX_EPOCH + Duration::from_secs(1_798_761_599)), "2026-12-31T23:59:59Z");
+        let (a, b) = (new_event_id(), new_event_id());
+        assert!(a.len() == 32 && a.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{a}");
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn reads_the_versions_of_this_mac() {
+        let versions = Versions::of_this_mac("0.2.0");
+        assert_eq!(versions.voisynk, "0.2.0");
+        assert!(versions.macos.split('.').all(|part| part.parse::<u32>().is_ok()), "{}", versions.macos);
+        assert_ne!(versions.model, "unknown");
+        assert_ne!(versions.chip, "unknown");
+    }
+}

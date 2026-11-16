@@ -10,6 +10,8 @@ mod highlight;
 mod paths;
 mod placement;
 mod prepare;
+#[allow(dead_code)] // used by the app from Task 5 of the plan on; until then only its tests do
+mod report;
 mod settings;
 mod setup;
 mod updates;
