@@ -201,7 +201,9 @@ def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
                 if first_chunk is None:
                     first_chunk = time.perf_counter() - started
     except Exception as err:  # Kokoro raises when a voice can't be loaded or synthesis fails
-        raise SynthesisError(f"Kokoro could not synthesize with voice {voice}: {err}") from err
+        # Its kind only: Kokoro's or misaki's own message can quote words of the text. The cause keeps it, for this
+        # Mac's log.
+        raise SynthesisError(f"Kokoro couldn't make speech in voice {voice}: {type(err).__name__}") from err
     finally:
         _release_gpu_memory()
     if offset == 0:

@@ -175,9 +175,16 @@ class SpeechService:
                 os.replace(tmp_wav, self.cache_dir / f"{key}.wav")
             except Exception as err:  # SynthesisError, or anything unexpected from the synthesizer
                 tmp_wav.unlink(missing_ok=True)
-                # What kind of text it was, for a report: the failure's own line (just after) may not say.
-                log.error("piece that failed: %s", describe(text))
-                raise RequestError(500, str(err)) from err
+                # What kind of text it was, for a report: the failure's own line (just after) may not say. Describing it
+                # must never take the place of the failure itself.
+                try:
+                    log.error("piece that failed: %s", describe(text))
+                except Exception:
+                    log.exception("couldn't describe the piece that failed")
+                # Our own errors say what happened; anything else is named by its kind only, as its message could hold
+                # words of the text (its traceback, in this Mac's log, keeps the rest).
+                said = str(err) if isinstance(err, kokoro_engine.SynthesisError) else f"The speech engine failed: {type(err).__name__}"
+                raise RequestError(500, said) from err
             result = {
                 "text": text,
                 "voice": voice,

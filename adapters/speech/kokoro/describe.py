@@ -14,24 +14,35 @@ QUOTE_LENGTH = 40
 
 # The writing systems a description names, in the order that breaks a tie; letters of any other are "other".
 SCRIPTS = ["Latin", "Cyrillic", "Greek", "Arabic", "Hebrew", "Devanagari", "Chinese/Japanese", "Korean", "Thai"]
-# The first word of a letter's Unicode name, for each (Python has no script property; the names start with it).
-NAMES = {
-    "LATIN": "Latin",
-    "CYRILLIC": "Cyrillic",
-    "GREEK": "Greek",
-    "ARABIC": "Arabic",
-    "HEBREW": "Hebrew",
-    "DEVANAGARI": "Devanagari",
-    "CJK": "Chinese/Japanese",
-    "HIRAGANA": "Chinese/Japanese",
-    "KATAKANA": "Chinese/Japanese",
-    "HANGUL": "Korean",
-    "THAI": "Thai",
-}
-# Accents are counted on these: other scripts' vowel signs are marks too, and aren't accents.
-ACCENTED = {"Latin", "Cyrillic", "Greek"}
+# Each one's letters, as ranges of code points: Python has no script property, and a letter's name misleads (々 and ー
+# are Chinese/Japanese, ＡＢＣ is Latin, ª is Latin). reading/describe.ts holds the same table, so both say the same.
+RANGES = [
+    ("Latin", 0x41, 0x5A), ("Latin", 0x61, 0x7A), ("Latin", 0xAA, 0xAA), ("Latin", 0xBA, 0xBA),
+    ("Latin", 0xC0, 0x24F), ("Latin", 0x250, 0x2AF), ("Latin", 0x1E00, 0x1EFF), ("Latin", 0x2C60, 0x2C7F),
+    ("Latin", 0xA720, 0xA7FF), ("Latin", 0xAB30, 0xAB6F), ("Latin", 0xFB00, 0xFB06),
+    ("Latin", 0xFF21, 0xFF3A), ("Latin", 0xFF41, 0xFF5A),
+    ("Cyrillic", 0x400, 0x52F), ("Cyrillic", 0x1C80, 0x1C8F), ("Cyrillic", 0x2DE0, 0x2DFF), ("Cyrillic", 0xA640, 0xA69F),
+    ("Greek", 0x370, 0x3FF), ("Greek", 0x1F00, 0x1FFF),
+    ("Arabic", 0x600, 0x6FF), ("Arabic", 0x750, 0x77F), ("Arabic", 0x8A0, 0x8FF), ("Arabic", 0xFB50, 0xFDFF),
+    ("Arabic", 0xFE70, 0xFEFF),
+    ("Hebrew", 0x590, 0x5FF), ("Hebrew", 0xFB1D, 0xFB4F),
+    ("Devanagari", 0x900, 0x97F), ("Devanagari", 0xA8E0, 0xA8FF),
+    ("Chinese/Japanese", 0x3005, 0x3007), ("Chinese/Japanese", 0x3021, 0x3029), ("Chinese/Japanese", 0x3031, 0x3035),
+    ("Chinese/Japanese", 0x303B, 0x303C), ("Chinese/Japanese", 0x3040, 0x30FF), ("Chinese/Japanese", 0x31F0, 0x31FF),
+    ("Chinese/Japanese", 0x3400, 0x4DBF), ("Chinese/Japanese", 0x4E00, 0x9FFF), ("Chinese/Japanese", 0xF900, 0xFAFF),
+    ("Chinese/Japanese", 0xFF66, 0xFF9F), ("Chinese/Japanese", 0x20000, 0x3134F),
+    ("Korean", 0x1100, 0x11FF), ("Korean", 0x3130, 0x318F), ("Korean", 0xA960, 0xA97F), ("Korean", 0xAC00, 0xD7FF),
+    ("Korean", 0xFFA0, 0xFFDC),
+    ("Thai", 0xE00, 0xE7F),
+]
+# Accents are counted on these: other scripts' vowel signs are marks too, and Russian's й and ё are letters of their own.
+ACCENTED = {"Latin", "Greek"}
+# A space between words, as JavaScript's \s has it (Python's str.split also splits at \x1c to \x1f): the same in both.
+SPACE = re.compile("[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+")
+LINE_BREAKS = "\n\r\u2028\u2029"
 WEB_ADDRESS = re.compile(r"https?://\S|www\.\S", re.IGNORECASE)
-EMAIL_ADDRESS = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+# Without + at either end: one that scans each run without spaces from every start takes seconds on Japanese text.
+EMAIL_ADDRESS = re.compile(r"[^\s@]@[^\s@]+\.[^\s@]")
 
 
 def quote(text: str) -> str:
@@ -44,7 +55,8 @@ def quote(text: str) -> str:
 
 def script(letter: str) -> str:
     """The writing system of `letter`."""
-    return NAMES.get(unicodedata.name(letter, "").split(" ")[0], "other")
+    code = ord(letter)
+    return next((name for name, first, last in RANGES if first <= code <= last), "other")
 
 
 def emoji(ch: str) -> bool:
@@ -53,7 +65,7 @@ def emoji(ch: str) -> bool:
 
 
 def accented(text: str) -> bool:
-    """Whether a Latin, Cyrillic or Greek letter of `text` carries an accent (a combining mark, once decomposed)."""
+    """Whether a Latin or Greek letter of `text` carries an accent (a combining mark, once decomposed)."""
     base = None
     for ch in unicodedata.normalize("NFD", text):
         if unicodedata.category(ch) == "Mn":
@@ -69,7 +81,13 @@ def count(n: int, one: str, many: str) -> str:
 
 
 def describe(text: str) -> str:
-    """'about: 96 characters · Latin, Cyrillic · numbers, a web address, emoji · longest word 31 letters'."""
+    """'about: 96 characters · Latin, Cyrillic · numbers, a web address, emoji · longest word 31 letters'.
+
+    Approximate by design, and the same in reading/describe.ts: letters are what Unicode calls letters (\\p{L}), their
+    writing system comes from RANGES; numbers are decimal digits (\\p{Nd}); emoji are by block (Miscellaneous Symbols,
+    Dingbats, and U+1F000 to U+1FAFF), so ⌚ counts as a symbol; symbols are the rest of \\p{S}; line breaks are
+    \\n, \\r, U+2028 and U+2029; words are split at SPACE. Unicode versions differ a little between the two.
+    """
     parts = [count(len(text), "character", "characters")]
     letters: dict[str, int] = {}
     for ch in text:
@@ -86,12 +104,12 @@ def describe(text: str) -> str:
         ("emoji", any(emoji(ch) for ch in text)),
         ("symbols", any(unicodedata.category(ch).startswith("S") and not emoji(ch) for ch in text)),
         ("accented letters", accented(text)),
-        ("line breaks", "\n" in text or "\r" in text),
+        ("line breaks", any(ch in LINE_BREAKS for ch in text)),
     ]
     contains = [name for name, present in found if present]
     if contains:
         parts.append(", ".join(contains))
-    longest = max((sum(ch.isalpha() for ch in word) for word in text.split()), default=0)
+    longest = max((sum(ch.isalpha() for ch in word) for word in SPACE.split(text)), default=0)
     if longest:
         parts.append(f"longest word {count(longest, 'letter', 'letters')}")
     return "about: " + " · ".join(parts)

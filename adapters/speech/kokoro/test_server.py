@@ -447,6 +447,20 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(line.startswith("ERROR:voisynk.server:speech request failed: 500 Kokoro gave no word timings."))
         self.assertIn("Traceback", line)  # a 500 is a bug or a Kokoro failure: keep its cause
 
+    def test_a_piece_that_cant_be_described_still_fails_with_its_own_error(self) -> None:
+        self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro gave no word timings.")))
+        with mock.patch("server.describe", side_effect=ValueError("no")), self.assertLogs("voisynk.server", level="ERROR") as logs:
+            self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertTrue(any("speech request failed: 500 Kokoro gave no word timings." in line for line in logs.output))
+
+    def test_an_unexpected_failure_answers_with_its_kind_only(self) -> None:
+        # Its message could hold words of the text; the request's answer and its first log line don't.
+        self.start(FakeSynth(fail=ValueError("words of the text")))
+        with self.assertLogs("voisynk.server", level="ERROR") as logs:
+            status, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual((status, body), (500, {"error": "The speech engine failed: ValueError"}))
+        self.assertNotIn("words of the text", logs.output[1].splitlines()[0])
+
     def test_logs_plain_request_lines_only_at_debug(self) -> None:
         self.start()
         with self.assertLogs("voisynk.server", level="DEBUG") as logs:
@@ -863,8 +877,11 @@ class GpuMemoryTest(unittest.TestCase):
         with mock.patch.object(kokoro_engine, "_device", "mps"), mock.patch.object(
             kokoro_engine, "_pipeline_for", return_value=self.failing
         ), mock.patch("torch.mps.empty_cache", side_effect=RuntimeError("no gpu")), tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(kokoro_engine.SynthesisError, "boom"):
+            with self.assertRaises(kokoro_engine.SynthesisError) as caught:
                 kokoro_engine.synthesize("Hello.", "af_heart", Path(tmp) / "out.wav")
+        # Kokoro's own message could hold words of the text: the error names its kind; the cause keeps the rest.
+        self.assertEqual(str(caught.exception), "Kokoro couldn't make speech in voice af_heart: RuntimeError")
+        self.assertEqual(str(caught.exception.__cause__), "boom")
 
     @staticmethod
     def speaking_without_timestamps(*_args, **_kwargs):

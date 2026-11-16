@@ -1,4 +1,5 @@
 import json
+import time
 import unittest
 from pathlib import Path
 
@@ -13,6 +14,13 @@ class DescribeTest(unittest.TestCase):
             text = example["text"] * example.get("repeat", 1)
             with self.subTest(text=text[:40]):
                 self.assertEqual(describe(text), example["about"])
+
+    def test_describes_a_long_text_without_spaces_quickly(self) -> None:
+        # Chinese, Japanese and Thai have no spaces between words; the engine describes a failed piece under its lock.
+        started = time.perf_counter()
+        describe("日本語" * 34_000)
+        describe("a" * 50_000 + "@" + "b" * 50_000)
+        self.assertLess(time.perf_counter() - started, 0.5)
 
     def test_never_holds_a_word_of_the_text(self) -> None:
         about = describe("Quorvel bramishes the tindlewort at Plaxmouth")
