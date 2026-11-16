@@ -8,8 +8,19 @@ describe("readingHeader", () => {
     const text = "The three steps of perception are\nsensation, organisation and interpretation, in that order.";
     expect(readingHeader(at, "Safari", "Heart", text)).toBe(
       "\n── 11:05:02 · New reading from Safari · Heart · 92 characters ──\n" +
-        '   "The three steps of perception are sensation, organisation and interpre…"',
+        "   «The three steps of perception are sensation, organisation and interpre…»\n" +
+        "   about: 92 characters · Latin · line breaks · longest word 14 letters",
     );
+  });
+
+  it("marks the quote, so a report leaves it out, and the text can't end the mark early", () => {
+    expect(readingHeader(at, "Safari", "Heart", "He said «stop» twice.").split("\n")[2]).toBe("   «He said ‹stop› twice.»");
+  });
+
+  it("cuts the quote between emoji, never through one, and counts an emoji as one character", () => {
+    const header = readingHeader(at, "Safari", "Heart", "😀".repeat(80));
+    expect(header).toContain("· 80 characters ──");
+    expect(header.split("\n")[2]).toBe(`   «${"😀".repeat(70)}…»`);
   });
 
   it("names the clipboard and the screen as places, and counts with separators", () => {
