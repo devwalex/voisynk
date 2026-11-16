@@ -54,7 +54,7 @@ npx tauri dev                                    # the menu-bar app: ⌥Space re
 
 One Rust test runs the real engine (a report built from its log holds nothing it read): it needs the engine's `.venv` (`cd adapters/speech/kokoro && uv sync`) and Kokoro's model in the Hugging Face cache, which the engine downloads when it starts with `uv run server.py`.
 
-"Report this problem" sends to a Sentry project whose key (its DSN) is read when the app is built: `VOISYNK_SENTRY_DSN="https://…" npx tauri dev`, and the same for `npm run package` and `npm run release`. A build without it shows no Report buttons and sends nothing. In that Sentry project, turn on "Prevent Storing of IP Addresses" once (Settings → Security & Privacy).
+"Report this problem" sends to a Sentry project whose key (its DSN) is read when the app is built: `VOISYNK_SENTRY_DSN="https://…" npx tauri dev`, and the same for `npm run package` and `npm run release`. A build without it shows no Report buttons and sends nothing. In that Sentry project, once (Settings → Security & Privacy): turn on "Prevent Storing of IP Addresses", and add `lines` and `detail` to "Safe Fields". Voisynk cleans those itself; without them, Sentry's password rule blanks the whole log whenever a line holds a word such as "token" (a package called `tokenizers`) or "secret".
 
 Launch at login only works with a built app (below); turn it off before going back to `tauri dev`, as a dev build's login item opens blank windows.
 
