@@ -663,8 +663,12 @@ fn log_note(state: State<AppState>, text: String) {
 /// a build that can't report. A kind the app doesn't know is refused.
 #[tauri::command]
 fn log_problem(app: AppHandle, kind: Kind, shown: String, detail: String) -> Option<ProblemId> {
-    note_problem(&app, kind, &shown, &detail)
+    // What a window says is a sentence; a longer one is cut, as a detail is.
+    note_problem(&app, kind, truncate(&shown, SHOWN_LIMIT), &detail)
 }
+
+/// The most of a window's message a problem keeps, in bytes.
+const SHOWN_LIMIT: usize = 500;
 
 /// The versions a report names: this Voisynk's, and the Mac's (read once).
 fn versions(app: &AppHandle) -> Versions {
@@ -930,7 +934,16 @@ fn couldnt_open(path: &Path, err: &std::io::Error) -> Failure {
         std::io::ErrorKind::InvalidData => format!("{name} isn't plain text."),
         _ => format!("Couldn't open {name}."),
     };
-    Failure::new(&shown, format!("Couldn't read {}: {err}", path.display()))
+    Failure::new(&shown, format!("Couldn't read {}: {err}", marked_path(path)))
+}
+
+/// `path` for the log, its file's name marked «…»: a name can say what was read, and a report leaves out what's marked.
+fn marked_path(path: &Path) -> String {
+    let name = path.file_name().map(|name| name.to_string_lossy().replace('«', "‹").replace('»', "›"));
+    match (path.parent(), name) {
+        (Some(folder), Some(name)) => format!("{}/«{name}»", folder.display()).replace("//«", "/«"),
+        _ => path.display().to_string(),
+    }
 }
 
 /// A text or Markdown file for the reader (an alias is followed first, so its target must be one too), up to 5 MB.
@@ -943,13 +956,13 @@ fn read_text_file(path: &Path) -> Result<(String, &'static str), Failure> {
         let is_alias = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
         let points = if is_alias { format!(" (it points to {})", file_name(&real)) } else { String::new() };
         let shown = format!("Voisynk opens .txt, .md and .markdown files, so it can't open {shown}{points}.");
-        return Err(Failure::new(&shown, format!("Not a text file: {}", real.display())));
+        return Err(Failure::new(&shown, format!("Not a text file: {}", marked_path(&real))));
     }
     let file = std::fs::File::open(&real).map_err(couldnt)?;
     let size = file.metadata().map_err(couldnt)?.len();
     if size > TEXT_FILE_LIMIT {
         let shown = format!("{shown} is too big to open: {:.1} MB, and the limit is 5 MB.", size as f64 / 1024.0 / 1024.0);
-        return Err(Failure::new(&shown, format!("Too big to open ({size} bytes): {}", real.display())));
+        return Err(Failure::new(&shown, format!("Too big to open ({size} bytes): {}", marked_path(&real))));
     }
     let mut text = String::new();
     file.take(TEXT_FILE_LIMIT).read_to_string(&mut text).map_err(couldnt)?;
@@ -1245,7 +1258,9 @@ mod tests {
         assert_eq!(shown("big.txt"), "big.txt is too big to open: 5.0 MB, and the limit is 5 MB.");
         let gone = read_text_file(&dir.join("gone.txt")).unwrap_err();
         assert_eq!(gone.shown, "gone.txt is no longer there.");
-        assert!(gone.detail.starts_with(&format!("Couldn't read {}: ", dir.join("gone.txt").display())), "{}", gone.detail);
+        // A file's name can say what was read: marked, as the text is, so a report leaves it out.
+        assert!(gone.detail.starts_with(&format!("Couldn't read {}/«gone.txt»: ", dir.display())), "{}", gone.detail);
+        assert_eq!(report::clean_in(&gone.detail, "/nowhere").unwrap(), format!("Couldn't read {}/[text]: No such file or directory (os error 2)", dir.display()));
         std::fs::write(dir.join("latin1.txt"), [b'c', b'a', b'f', 0xe9]).unwrap();
         assert_eq!(shown("latin1.txt"), "latin1.txt isn't plain text.");
         std::fs::write(dir.join("locked.txt"), "x").unwrap();

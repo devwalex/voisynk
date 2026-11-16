@@ -74,17 +74,20 @@ class LogFormat(logging.Formatter):
         text = super().formatException(exc_info)
         seen: set[int] = set()
         chain = [exc_info[1]]
+        found: list[tuple[str, str]] = []
         while chain:
             err = chain.pop()
             if err is None or id(err) in seen:
                 continue
             seen.add(id(err))
-            chain += [err.__cause__, err.__context__]
+            chain += [err.__cause__, err.__context__, *getattr(err, "exceptions", ())]
             if isinstance(err, (kokoro_engine.SynthesisError, RequestError, OSError)) or not str(err):
                 continue
             said = "".join(traceback.format_exception_only(type(err), err)).rstrip("\n")
-            kind = said.partition(": ")[0]
-            text = text.replace(said, f"{kind}: {quote(str(err))}")
+            found.append((said, f"{said.partition(': ')[0]}: {quote(str(err))}"))
+        # The longest first: a message that starts another one would otherwise mark only its start.
+        for said, marked in sorted(found, key=lambda pair: -len(pair[0])):
+            text = text.replace(said, marked)
         return text
 
 
@@ -95,21 +98,26 @@ class Printed(io.TextIOBase):
     def __init__(self, out) -> None:
         self.out = out
         self.partial = ""
+        self.lock = threading.Lock()  # the engine's threads may print at once
 
     def writable(self) -> bool:
         return True
 
     def write(self, text: str) -> int:
-        *lines, self.partial = (self.partial + text).split("\n")
-        for line in lines:
-            self.out.write(f"printed: {quote(line)}\n")
+        with self.lock:
+            *lines, self.partial = (self.partial + text).split("\n")
+            for line in lines:
+                self.out.write(f"printed: {quote(line)}\n")
         return len(text)
 
     def flush(self) -> None:
-        if self.partial:
-            self.out.write(f"printed: {quote(self.partial)}\n")
-            self.partial = ""
-        self.out.flush()
+        with self.lock:
+            if self.out.closed:
+                return
+            if self.partial:
+                self.out.write(f"printed: {quote(self.partial)}\n")
+                self.partial = ""
+            self.out.flush()
 
 
 def default_cache_dir() -> Path:
@@ -415,7 +423,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
             except Exception as err:  # never leave the client without an answer
                 log.exception("%s request failed", what)
-                self.send_json(500, {"error": f"Speech {'engine' if what == 'speech' else 'cache'} error: {err}"})
+                # Its kind only: an unexpected error's message could hold words of the text (its traceback just above,
+                # marked, keeps the rest).
+                self.send_json(500, {"error": f"Speech {'engine' if what == 'speech' else 'cache'} error: {type(err).__name__}"})
 
     def clear_cache(self, body: object) -> dict:
         if body != {}:

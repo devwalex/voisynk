@@ -28,6 +28,8 @@ describe("readingHeader", () => {
     expect(readingHeader(at, "the file Letter «to» my lawyer.txt", "Heart", "Hi.")).toContain(
       "New reading from the file «Letter ‹to› my lawyer.txt» · Heart",
     );
+    // On one line: a name with a line break can't put its second half outside the mark.
+    expect(readingHeader(at, "the file Letter\nto me.txt", "Heart", "Hi.").split("\n")[1]).toContain("from the file «Letter to me.txt» ·");
   });
 
   it("names the clipboard and the screen as places, and counts with separators", () => {

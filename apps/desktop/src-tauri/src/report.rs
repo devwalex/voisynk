@@ -196,6 +196,8 @@ impl Reports {
 /// How many log lines before a problem a report holds, and how many bytes of lines at most.
 const LINES: usize = 80;
 const LINES_LIMIT: usize = 16 * 1024;
+/// How far before the 80 lines a report looks for an error whose message runs into them.
+const MESSAGE_LOOKBACK: usize = 1000;
 
 /// What replaces read text, and what's left out of the lines when the log couldn't be read.
 const TEXT: &str = "[text]";
@@ -260,7 +262,13 @@ const OUR_ERROR: &str = "SynthesisError";
 fn error_kind_only(line: &str) -> (String, bool) {
     let mut from = 0;
     while let Some(at) = line[from..].find(": ").map(|at| from + at) {
-        let kind_start = line[..at].rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).map_or(0, |i| i + 1);
+        // Where the name before ": " starts: just after the last character that can't be in one (which may take
+        // more than one byte: é, 日).
+        let kind_start = line[..at]
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+            .map_or(0, |(i, c)| i + c.len_utf8());
         let kind = &line[kind_start..at];
         let name = kind.rsplit('.').next().unwrap_or(kind);
         let starts_as_a_name = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
@@ -312,14 +320,16 @@ fn unquoted(part: &str) -> String {
         let prefix = (1..=2)
             .find(|&n| i >= n && chars[i - n..i].iter().all(|p| STRING_PREFIXES.contains(*p)) && (i == n || !word(i - n - 1)))
             .filter(|_| c == '"' || c == '\'');
-        let opens = prefix.is_some() || i == 0 || !word(i - 1);
-        if !opens {
+        let escaped = |j: usize| chars[..j].iter().rev().take_while(|p| **p == '\\').count() % 2 == 1;
+        let close = (i + 1..chars.len()).find(|&j| chars[j] == closer && !escaped(j) && !word(j + 1));
+        // A prefix counts only for a string that closes: "B's grade" is a word and an apostrophe.
+        let prefix = prefix.filter(|_| close.is_some());
+        if prefix.is_none() && i > 0 && word(i - 1) {
             out.push(c);
             i += 1;
             continue;
         }
-        let escaped = |j: usize| chars[..j].iter().rev().take_while(|p| **p == '\\').count() % 2 == 1;
-        match (i + 1..chars.len()).find(|&j| chars[j] == closer && !escaped(j) && !word(j + 1)) {
+        match close {
             Some(close) => {
                 out.truncate(out.len() - prefix.unwrap_or(0));
                 out.extend(TEXT.chars());
@@ -383,15 +393,18 @@ pub fn choose_lines(log: std::io::Result<Vec<u8>>, end: u64) -> Lines {
     let start_line = last_start.and_then(|i| clean_in(all[i], &home));
     let device = start_line.as_deref().and_then(device_of);
     // Each line cleaned; after an error's message, the lines that go on with it are left out too.
+    // Read from a little before the 80, so a message that began before them is known as one.
     let mut lines: Vec<(usize, String)> = Vec::new();
     let mut in_message = false;
-    for (i, line) in all.iter().enumerate().skip(first) {
+    for (i, line) in all.iter().enumerate().skip(first.saturating_sub(MESSAGE_LOOKBACK)) {
         if in_message && !starts_a_part(line) {
             continue;
         }
         in_message = false;
         if let Some((cleaned, blanked)) = clean_marked(line, &home) {
-            lines.push((i, cleaned));
+            if i >= first {
+                lines.push((i, cleaned));
+            }
             in_message = blanked;
         }
     }
@@ -821,6 +834,11 @@ mod tests {
         assert_eq!(cleaned("cache /Users/sam/Library/Caches/Voisynk/speech").unwrap(), "cache ~/Library/Caches/Voisynk/speech");
         assert_eq!(cleaned("Couldn't read /Users/alex/notes.txt: denied").unwrap(), "Couldn't read ~/notes.txt: denied");
         assert_eq!(cleaned("Couldn't read /Users/samantha/notes.txt").unwrap(), "Couldn't read ~/notes.txt", "not ~antha");
+        // A letter of more than one byte just before ": " is no error's kind, and no reason to stop.
+        assert_eq!(cleaned("── Couldn't open ~/Documents/café: denied ──").unwrap(), "── Couldn't open ~/Documents/café: denied ──");
+        assert_eq!(cleaned("日本: x").unwrap(), "日本: x");
+        // A one-letter word before an apostrophe isn't a Python string's prefix.
+        assert_eq!(cleaned("B's grade went up").unwrap(), "B's grade went up");
         assert_eq!(clean_in("cache /home/sam/x and /home/samantha/y", "/home/sam").unwrap(), "cache ~/x and /home/samantha/y");
         // Nothing else changes.
         for line in [
@@ -883,6 +901,16 @@ mod tests {
                 "18:43:37  next line",
             ]
         );
+    }
+
+    #[test]
+    fn leaves_out_the_rest_of_an_errors_message_that_began_before_the_80_lines() {
+        let mut text = String::from("ValueError: Quorvel\n");
+        text.push_str(&"bramishes\n".repeat(85));
+        text.push_str("18:43:37  next line\n");
+        let bytes = text.into_bytes();
+        let lines = choose_lines(Ok(bytes.clone()), bytes.len() as u64).lines.unwrap();
+        assert_eq!(lines, ["18:43:37  next line"]);
     }
 
     #[test]

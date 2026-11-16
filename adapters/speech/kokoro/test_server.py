@@ -334,7 +334,8 @@ class ServerTest(unittest.TestCase):
             with self.assertLogs("voisynk", "ERROR") as logs:
                 status, _, data = self.request("POST", "/api/cache/clear", b"{}")
         self.assertEqual(status, 500)
-        self.assertEqual(json.loads(data), {"error": "Speech cache error: boom"})
+        # Its kind only: an unexpected error's message could hold words of the text.
+        self.assertEqual(json.loads(data), {"error": "Speech cache error: RuntimeError"})
         self.assertIn("cache request failed", logs.output[0])
 
     def test_synthesizes_identical_concurrent_requests_once(self) -> None:
@@ -673,6 +674,20 @@ class LogFormatTest(unittest.TestCase):
             if "«" not in line:
                 self.assertNotIn("Quorvel", line)
                 self.assertNotIn("tindlewort", line)
+
+    def test_marks_a_message_whole_when_another_in_the_chain_starts_the_same(self) -> None:
+        short, long = "Quorvel", "Quorvel bramishes"  # not on the raising lines, which a traceback shows
+        try:
+            try:
+                raise ValueError(long)
+            except ValueError:
+                raise ValueError(short)
+        except ValueError:
+            record = logging.LogRecord("voisynk.server", logging.ERROR, __file__, 1, "failed", None, sys.exc_info())
+        text = server.LogFormat().format(record)
+        self.assertIn("ValueError: «Quorvel bramishes»", text)
+        self.assertIn("ValueError: «Quorvel»", text)
+        self.assertNotIn("» bramishes", text)
 
     def test_keeps_a_file_errors_message(self) -> None:
         # An OSError says what failed with which file: no text of a reading.

@@ -11,6 +11,11 @@ function clock(now: Date): string {
   return [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
+/** `text` on one line: control characters become spaces (as the engine's quote has them), and runs of spaces one. */
+function flat(text: string): string {
+  return text.replace(/\p{Cc}/gu, " ").split(/\s+/).filter(Boolean).join(" ");
+}
+
 /** `text` as it goes between « and »: its own « and » become ‹ and ›, so it can't end the mark early. */
 function marked(text: string): string {
   return text.replaceAll("«", "‹").replaceAll("»", "›");
@@ -22,7 +27,7 @@ function from(source: string): string {
   if (source === "Screen") return "from the screen";
   if (!source.trim()) return "from an app";
   // A file's name can say what was read: marked, as the text is, so a report leaves it out.
-  if (source.startsWith("the file ")) return `from the file «${marked(source.slice("the file ".length))}»`;
+  if (source.startsWith("the file ")) return `from the file «${marked(flat(source.slice("the file ".length)))}»`;
   return `from ${source}`;
 }
 
@@ -31,10 +36,10 @@ function from(source: string): string {
  * a report keeps. Inside the quote, « and » become ‹ and ›, so the text can't end the mark early. */
 export function readingHeader(now: Date, source: string, voice: string, text: string): string {
   // Control characters become spaces, as the engine's quote has them.
-  const flat = marked(text.replace(/\p{Cc}/gu, " ").split(/\s+/).filter(Boolean).join(" "));
+  const quoted = marked(flat(text));
   // By code points, as the engine counts: a cut through an emoji would leave half of it in the log.
-  const points = [...flat];
-  const start = points.length > QUOTE_LENGTH ? `${points.slice(0, QUOTE_LENGTH).join("")}…` : flat;
+  const points = [...quoted];
+  const start = points.length > QUOTE_LENGTH ? `${points.slice(0, QUOTE_LENGTH).join("")}…` : quoted;
   const length = [...text].length.toLocaleString("en-US");
   return `\n── ${clock(now)} · New reading ${from(source)} · ${voice} · ${length} characters ──\n   «${start}»\n   ${describe(text)}`;
 }

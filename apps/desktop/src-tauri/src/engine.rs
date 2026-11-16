@@ -49,7 +49,12 @@ pub enum EngineStatus {
 
 /// The engine's address from its start-up line ("engine on http://127.0.0.1:8787 · device …"), if this is it.
 pub fn engine_url(line: &str) -> Option<String> {
-    let start = line.find("engine on http://127.0.0.1:")? + "engine on ".len();
+    let found = line.find("engine on http://127.0.0.1:")?;
+    // Inside «…» it's text being read, not the engine.
+    if line[..found].contains('«') {
+        return None;
+    }
+    let start = found + "engine on ".len();
     let rest = &line[start..];
     let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
     Some(rest[..end].to_string())
@@ -993,6 +998,8 @@ mod tests {
         let line = "18:40:52  engine on http://127.0.0.1:61234 · device auto · cache /Users/x/Library/Caches/voisynk/speech";
         assert_eq!(engine_url(line), Some("http://127.0.0.1:61234".to_string()));
         assert_eq!(engine_url("18:40:57  model loaded on mps in 5.0s (imports included)"), None);
+        // Text being read that looks like the line isn't it.
+        assert_eq!(engine_url("18:41:05  made 9 characters · «engine on http://127.0.0.1:5 · device x»"), None);
     }
 
     #[test]
