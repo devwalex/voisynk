@@ -1518,4 +1518,128 @@ mod tests {
         assert!(now - note["time"].as_u64().unwrap() < 60);
         fs::remove_dir_all(data).unwrap();
     }
+
+    // MARK: the test that proves it
+
+    /// A made-up sentence: none of its words can turn up in a report by chance.
+    const SENTENCE: &str = "Quorvel bramishes the tindlewort at Plaxmouth.";
+
+    /// The engine, stopped however the test ends.
+    struct EngineRun(std::process::Child);
+
+    impl Drop for EngineRun {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Kokoro's model as the engine loads it (`--models-dir`), from the Hugging Face cache, with `broken` voice's file
+    /// replaced by one that can't be read: a piece in that voice fails inside Kokoro, as a real failure does. The other
+    /// voices the engine lists are taken from the cache when it has them; one it lacks is never loaded (no warm-up), so
+    /// a stand-in will do.
+    fn models_with_a_broken_voice(engine_dir: &Path, into: &Path, broken: &str) -> PathBuf {
+        let hub = std::env::var_os("HF_HOME").map_or_else(|| PathBuf::from(home()).join(".cache/huggingface"), PathBuf::from).join("hub");
+        let snapshots = hub.join("models--hexgrad--Kokoro-82M/snapshots");
+        let snapshot = fs::read_dir(&snapshots)
+            .ok()
+            .and_then(|entries| {
+                entries.filter_map(Result::ok).map(|entry| entry.path()).find(|path| path.join("kokoro-v1_0.pth").is_file() && path.join("voices/af_heart.pt").is_file())
+            })
+            .unwrap_or_else(|| panic!("Kokoro's model isn't in {}: run the engine once and read something (cd adapters/speech/kokoro && uv run server.py)", snapshots.display()));
+        let models = into.join("models");
+        fs::create_dir_all(models.join("voices")).unwrap();
+        for file in ["config.json", "kokoro-v1_0.pth"] {
+            std::os::unix::fs::symlink(snapshot.join(file), models.join(file)).unwrap();
+        }
+        let voices = fs::read_to_string(engine_dir.join("voices.txt")).unwrap();
+        for voice in voices.lines().filter_map(|line| line.split('#').next()).map(str::trim).filter(|voice| !voice.is_empty()) {
+            let (file, cached) = (models.join("voices").join(format!("{voice}.pt")), snapshot.join("voices").join(format!("{voice}.pt")));
+            if voice == broken || !cached.is_file() {
+                fs::write(file, "not a voice").unwrap();
+            } else {
+                std::os::unix::fs::symlink(cached, file).unwrap();
+            }
+        }
+        models
+    }
+
+    /// POST `body` to the engine at `address` ("127.0.0.1:port"): its status and its body.
+    fn post(address: &str, path: &str, body: &str) -> (u16, String) {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(180))).unwrap();
+        write!(stream, "POST {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let status = answer.split(' ').nth(1).and_then(|code| code.parse().ok()).unwrap_or(0);
+        (status, answer.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).unwrap_or_default())
+    }
+
+    /// The test that proves it: the real engine reads a made-up sentence, once well and once with a failure, beside the
+    /// app's header for that reading, and the report built from that log holds no word of the sentence.
+    #[test]
+    fn a_report_from_the_real_engine_holds_no_word_of_what_was_read() {
+        let engine_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../adapters/speech/kokoro");
+        let python = engine_dir.join(".venv/bin/python");
+        assert!(python.is_file(), "the engine's .venv isn't there: link it (the plan's Task 0)");
+        let dir = std::env::temp_dir().join(format!("voisynk-proof-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let models = models_with_a_broken_voice(&engine_dir, &dir, "af_bella");
+        let log_path = dir.join("engine.log");
+        // The reading's header, as the app writes it (logbook.ts readingHeader), then the engine's lines after it.
+        let header = format!(
+            "\n── 18:43:36 · New reading from Safari · Heart · 46 characters ──\n   «{SENTENCE}»\n   about: 46 characters · Latin · longest word 10 letters\n"
+        );
+        fs::write(&log_path, header).unwrap();
+        let log = fs::OpenOptions::new().append(true).open(&log_path).unwrap();
+        let mut command = Command::new(&python);
+        command
+            .current_dir(&engine_dir)
+            .args(["server.py", "--port", "0", "--no-warm-up", "--device", "cpu", "--exit-with", &std::process::id().to_string()])
+            .arg("--models-dir")
+            .arg(&models)
+            .arg("--cache-dir")
+            .arg(dir.join("cache"))
+            .stdout(log.try_clone().unwrap())
+            .stderr(log);
+        let _engine = EngineRun(command.spawn().unwrap());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let address = loop {
+            let text = fs::read_to_string(&log_path).unwrap();
+            if let Some(url) = text.lines().find_map(crate::engine::engine_url) {
+                break url.trim_start_matches("http://").to_string();
+            }
+            assert!(Instant::now() < deadline, "the engine didn't start:\n{text}");
+            thread::sleep(Duration::from_millis(100));
+        };
+        let read = |voice: &str| post(&address, "/api/speech", &json!({ "text": SENTENCE, "voice": voice }).to_string());
+        assert_eq!(read("af_heart").0, 200);
+        let (status, failed) = read("af_bella");
+        assert_eq!(status, 500, "{failed}");
+        // The failure, as the reading window logs it (plain.ts, through log_problem).
+        let error = serde_json::from_str::<Value>(&failed).unwrap()["error"].as_str().unwrap().to_string();
+        let detail = format!("The speech engine couldn't read a piece of text: {error}");
+        let mut file = fs::OpenOptions::new().append(true).open(&log_path).unwrap();
+        std::io::Write::write_all(&mut file, format!("── {detail} ──\n").as_bytes()).unwrap();
+        let end = fs::metadata(&log_path).unwrap().len();
+
+        let reports = Reports::new(Dsn::parse("https://k@sentry.example/1"));
+        let id = reports.keep(Kind::EngineRead, "The speech engine couldn't read this. Try again.", &detail, log_path.clone(), end).unwrap();
+        let report = reports.report(id, &Versions::of_this_mac("0.2.0")).unwrap().with_note("It stopped on the second voice.");
+        let sent = format!("{}\n{}", report.text(), report.event(&new_event_id(), false));
+        let log = fs::read_to_string(&log_path).unwrap();
+        assert!(log.contains("made 46 characters") && log.contains("piece that failed"), "the engine read it, and failed once:\n{log}");
+        assert!(log.contains("Quorvel"), "the log on the Mac keeps how each reading starts");
+        for word in SENTENCE.trim_end_matches('.').split(' ').filter(|word| word.len() > 3) {
+            assert!(!sent.to_lowercase().contains(&word.to_lowercase()), "{word} is in the report:\n{sent}");
+        }
+        // What stands in for the text is there.
+        assert!(sent.contains("made 46 characters in") && sent.contains("· [text]"), "{sent}");
+        assert!(sent.contains("piece that failed: about: 46 characters · Latin · longest word 10 letters"), "{sent}");
+        assert!(sent.contains("   about: 46 characters · Latin · longest word 10 letters"), "{sent}");
+        drop(_engine);
+        fs::remove_dir_all(dir).unwrap();
+    }
 }
