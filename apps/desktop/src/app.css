@@ -97,3 +97,12 @@ body.picker { background: transparent; }
 .engine-actions { display: flex; gap: 8px; }
 .welcome-done { display: flex; justify-content: flex-end; margin-top: 18px; }
 button:disabled, button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+
+/* Report this problem */
+.report-page { display: flex; flex-direction: column; gap: 8px; height: 100vh; }
+.report-page .report-message { margin: 0; font-weight: 600; }
+.report-page textarea { width: 100%; min-height: 64px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; resize: none; }
+.report-page details { min-height: 0; display: flex; flex-direction: column; }
+.report-page .report-text { margin: 6px 0 0; max-height: 150px; overflow: auto; white-space: pre-wrap; font-size: 11px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.report-page p { margin: 0; }
+.report-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; }

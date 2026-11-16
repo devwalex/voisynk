@@ -14,6 +14,8 @@ from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
 
+from describe import quote
+
 # Let operations the Apple GPU (MPS) lacks run on the CPU instead of failing. Must be set before torch loads.
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
@@ -199,13 +201,15 @@ def synthesize(text: str, voice: str, wav_path: Path) -> list[dict]:
                 if first_chunk is None:
                     first_chunk = time.perf_counter() - started
     except Exception as err:  # Kokoro raises when a voice can't be loaded or synthesis fails
-        raise SynthesisError(f"Kokoro could not synthesize with voice {voice}: {err}") from err
+        # Its kind only: Kokoro's or misaki's own message can quote words of the text. The cause keeps it, for this
+        # Mac's log.
+        raise SynthesisError(f"Kokoro couldn't make speech in voice {voice}: {type(err).__name__}") from err
     finally:
         _release_gpu_memory()
     if offset == 0:
         raise SynthesisError(f"Kokoro produced no audio for voice {voice}.")
     if not words:
-        log.warning("Kokoro gave audio but no word timestamps for %r (voice %s); it plays without highlighting", text[:60], voice)
+        log.warning("Kokoro gave audio but no word timestamps for %s (voice %s); it plays without highlighting", quote(text), voice)
     took = time.perf_counter() - started
     log.debug(
         "synthesized %.1fs of audio in %.1fs (%.1fx real-time speed) · first chunk %.1fs · %s",

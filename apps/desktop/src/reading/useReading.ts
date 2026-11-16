@@ -12,10 +12,10 @@ import {
   type SpeechEngine,
 } from "@voisynk/core";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { commands, logDetail, message, type EngineStatus, type Settings } from "../tauri";
+import { commands, message, problemLog, type EngineStatus, type Settings } from "../tauri";
 import { engineRestarted, readingHeader, voiceChange } from "./logbook";
 import { plainAudio, plainEngine } from "./plain";
-import { UNREACHABLE } from "./statusLine";
+import { UNREACHABLE, type Shown } from "./statusLine";
 
 /** Text to read, how to read it, and where it came from (an app's name, "Clipboard", "Screen", …). */
 interface Choice {
@@ -41,6 +41,9 @@ export interface Reading {
   voices: string[];
   /** A problem with the text itself (e.g. "Nothing to read."), shown in the status line. */
   error: string | null;
+  /** The last failure of the engine, its audio or its voices that was logged as a problem: Report is offered while the
+   * status line shows it. */
+  problem: Shown | null;
   /** Text opened while the engine starts: shown at once, read as soon as the engine is ready. */
   pending: string | null;
   /** Read `text` (from `source`, for the log) from the start: now if the engine is ready, else as soon as it is. */
@@ -56,7 +59,10 @@ export interface Reading {
  * settings. Starting to play here pauses every other window (one reading at a time).
  */
 export function useReading(): Reading {
-  const reader = useMemo(() => createReader(plainAudio(createHtmlAudio(new Audio()), logDetail)), []);
+  const [problem, setProblem] = useState<Shown | null>(null);
+  // Each failure is logged as a problem; the status line offers Report while it shows that failure.
+  const log = useMemo(() => problemLog((shown, id) => setProblem({ shown, problem: id })), []);
+  const reader = useMemo(() => createReader(plainAudio(createHtmlAudio(new Audio()), log)), [log]);
   const [state, setState] = useState(reader.getState());
   const [engine, setEngine] = useState<EngineStatus>({ state: "starting" });
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -77,8 +83,8 @@ export function useReading(): Reading {
   // A client per engine run: the engine picks a new port each time it starts, so a restart means a new URL.
   const url = engine.state === "ready" ? engine.url : null;
   const client: SpeechEngine | null = useMemo(
-    () => (url ? plainEngine(createHttpEngine(`${url}/api`, { unreachable: UNREACHABLE }), logDetail, [UNREACHABLE]) : null),
-    [url],
+    () => (url ? plainEngine(createHttpEngine(`${url}/api`, { unreachable: UNREACHABLE }), log, [UNREACHABLE]) : null),
+    [url, log],
   );
 
   // Announce the reading when it starts to play (not when it loads), so the other windows pause; and tell the app
@@ -222,6 +228,7 @@ export function useReading(): Reading {
     settings,
     voices,
     error,
+    problem,
     pending,
     open(text, format, source) {
       const choice = { text, format, source };

@@ -21,6 +21,7 @@ Errors are JSON: {"error": "..."}.
 import argparse
 import hashlib
 import hmac
+import io
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,6 +39,7 @@ from typing import Any
 
 import kokoro_engine
 from cache_secret import load_secret
+from describe import describe, quote
 from speech_cache import SpeechCache
 
 HERE = Path(__file__).resolve().parent
@@ -53,14 +56,6 @@ RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 Synthesize = Callable[[str, str, Path], list[dict]]
 
 log = logging.getLogger("voisynk.server")
-# How much of a text its log line quotes: enough to tell which piece of a reading it is.
-QUOTE_LENGTH = 40
-
-
-def quote(text: str) -> str:
-    """The start of `text` on one line, in quotes, for the log."""
-    flat = " ".join("".join(c if c.isprintable() else " " for c in text).split())
-    return f'"{flat[:QUOTE_LENGTH]}…"' if len(flat) > QUOTE_LENGTH else f'"{flat}"'
 
 
 class LogFormat(logging.Formatter):
@@ -72,6 +67,67 @@ class LogFormat(logging.Formatter):
         if record.exc_info:
             line += "\n" + self.formatException(record.exc_info)
         return line
+
+    def formatException(self, exc_info) -> str:  # noqa: N802 (logging's name)
+        """The traceback, each error's message marked «…» unless it's the engine's own or a file's: Kokoro's and
+        misaki's messages can hold words of the text, and a report leaves out what's marked."""
+        text = super().formatException(exc_info)
+        seen: set[int] = set()
+        chain = [exc_info[1]]
+        found: list[tuple[str, str]] = []
+        while chain:
+            err = chain.pop()
+            if err is None or id(err) in seen:
+                continue
+            seen.add(id(err))
+            chain += [err.__cause__, err.__context__, *getattr(err, "exceptions", ())]
+            if isinstance(err, (kokoro_engine.SynthesisError, RequestError, OSError)) or not str(err):
+                continue
+            said = "".join(traceback.format_exception_only(type(err), err)).rstrip("\n")
+            found.append((said, f"{said.partition(': ')[0]}: {quote(str(err))}"))
+        # The longest first: a message that starts another one would otherwise mark only its start.
+        for said, marked in sorted(found, key=lambda pair: -len(pair[0])):
+            text = text.replace(said, marked)
+        return text
+
+
+def log_uncaught(kind, value, trace) -> None:
+    """An error nothing caught (in a thread, or at the top), through the log: its message is then marked «…» as any
+    traceback's is, where Python would print it unmarked."""
+    log.error("uncaught error", exc_info=(kind, value, trace))
+
+
+class Printed(io.TextIOBase):
+    """What libraries print (misaki prints words it can't say), a line at a time and marked «…»: the engine's output is
+    the log a report is built from, and a report leaves out what's marked."""
+
+    # As a text stream says them: libraries read these from sys.stdout.
+    encoding = "utf-8"
+    errors = "replace"
+
+    def __init__(self, out) -> None:
+        self.out = out
+        self.partial = ""
+        self.lock = threading.Lock()  # the engine's threads may print at once
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        with self.lock:
+            *lines, self.partial = (self.partial + text).split("\n")
+            for line in lines:
+                self.out.write(f"printed: {quote(line)}\n")
+        return len(text)
+
+    def flush(self) -> None:
+        with self.lock:
+            if self.out.closed:
+                return
+            if self.partial:
+                self.out.write(f"printed: {quote(self.partial)}\n")
+                self.partial = ""
+            self.out.flush()
 
 
 def default_cache_dir() -> Path:
@@ -182,7 +238,16 @@ class SpeechService:
                 os.replace(tmp_wav, self.cache_dir / f"{key}.wav")
             except Exception as err:  # SynthesisError, or anything unexpected from the synthesizer
                 tmp_wav.unlink(missing_ok=True)
-                raise RequestError(500, str(err)) from err
+                # What kind of text it was, for a report: the failure's own line (just after) may not say. Describing it
+                # must never take the place of the failure itself.
+                try:
+                    log.error("piece that failed: %s", describe(text))
+                except Exception:
+                    log.exception("couldn't describe the piece that failed")
+                # Our own errors say what happened; anything else is named by its kind only, as its message could hold
+                # words of the text (its traceback, in this Mac's log, keeps the rest).
+                said = str(err) if isinstance(err, kokoro_engine.SynthesisError) else f"The speech engine failed: {type(err).__name__}"
+                raise RequestError(500, said) from err
             result = {
                 "text": text,
                 "voice": voice,
@@ -368,7 +433,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
             except Exception as err:  # never leave the client without an answer
                 log.exception("%s request failed", what)
-                self.send_json(500, {"error": f"Speech {'engine' if what == 'speech' else 'cache'} error: {err}"})
+                # Its kind only: an unexpected error's message could hold words of the text (its traceback just above,
+                # marked, keeps the rest).
+                self.send_json(500, {"error": f"Speech {'engine' if what == 'speech' else 'cache'} error: {type(err).__name__}"})
 
     def clear_cache(self, body: object) -> dict:
         if body != {}:
@@ -424,6 +491,10 @@ class EngineServer(ThreadingHTTPServer):
     """The HTTP server, plus an optional exit after `idle_exit_seconds` with no requests."""
 
     daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        # Through the log, not printed: the traceback's messages are then marked «…».
+        log.exception("a request from %s failed", client_address[0] if client_address else "?")
 
     def __init__(
         self,
@@ -601,6 +672,9 @@ def main() -> None:
                         help="the voice the user reads in: its language is warmed up first, and it keeps the engine warm "
                         "(default: the first in voices.txt)")
     args = parser.parse_args()
+    sys.stdout = Printed(sys.__stdout__)
+    sys.excepthook = log_uncaught
+    threading.excepthook = lambda args: log_uncaught(args.exc_type, args.exc_value, args.exc_traceback)
     handler = logging.StreamHandler()
     handler.setFormatter(LogFormat())
     logging.basicConfig(level=args.log_level.upper(), handlers=[handler])

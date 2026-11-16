@@ -10,15 +10,17 @@ mod highlight;
 mod paths;
 mod placement;
 mod prepare;
+mod report;
 mod settings;
 mod setup;
 mod updates;
 
+use std::cell::Cell;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -38,6 +40,7 @@ use helper::{Capture, HelperError, Permissions, Selection};
 use highlight::{screen_start_line, start_line, Ending, HighlightEvent, HighlightSession, HighlightState, Span};
 use paths::Paths;
 use placement::{place, Rect};
+use report::{Kind, Outbox, ProblemId, Reports, Versions};
 use settings::{HighlightSettings, Settings};
 use setup::Install;
 use updates::{UpdateState, Updates};
@@ -64,6 +67,16 @@ struct AppState {
     /// The menu-bar items that show the two shortcuts.
     read_item: MenuItem<Wry>,
     pick_item: MenuItem<Wry>,
+    /// The problems that can be reported, the reports waiting to be sent, and the sender (None without the Sentry
+    /// key). The versions a report names, read from the Mac the first time one is built.
+    reports: Arc<Reports>,
+    outbox: Outbox,
+    sender: Option<report::Sender>,
+    versions: OnceLock<Versions>,
+    /// The problem the report window shows.
+    report_open: Mutex<Option<ProblemId>>,
+    /// This run's note in the data folder, removed by a normal quit (report::Running).
+    running: report::Running,
 }
 
 /// A reading under way (AppState.reading); dropping it, however the work ends, lets the next one start.
@@ -83,6 +96,15 @@ fn log_detail(app: &AppHandle, detail: &str) {
     if let Some(state) = app.try_state::<AppState>() {
         state.engine.note(&format!("── {detail} ──"));
     }
+}
+
+/// A failure that shouldn't happen, which the windows show as `shown` and may offer to report: its detail goes to the log
+/// as `log_detail`'s does, and it's kept as a problem of `kind`. Its id, or None in a build without the Sentry key.
+/// (The windows' command for this is `log_problem`.)
+fn note_problem(app: &AppHandle, kind: Kind, shown: &str, detail: &str) -> Option<ProblemId> {
+    let detail = log_detail_text(detail);
+    eprintln!("Voisynk: {detail}");
+    app.try_state::<AppState>()?.engine.problem(kind, shown, &detail)
 }
 
 /// A detail as the log takes it: its first 4 KB, should one ever carry much more than an error (what's read, say).
@@ -223,6 +245,12 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
         .resizable(false)
         .visible(false)
         .build()?;
+    WebviewWindowBuilder::new(app, "report", WebviewUrl::App("report.html".into()))
+        .title("Report this problem")
+        .inner_size(440.0, 420.0)
+        .resizable(false)
+        .visible(false)
+        .build()?;
     Ok(())
 }
 
@@ -317,8 +345,30 @@ fn read_in_panel(app: &AppHandle, text: String, source: String, anchor: Option<R
     }
 }
 
+/// A helper failure as the windows get it: the helper's error, and the problem it was logged as (when it can be
+/// reported: not a missing permission).
+#[derive(Clone, Debug, Serialize)]
+struct HelperFailure {
+    #[serde(flatten)]
+    error: HelperError,
+    problem: Option<ProblemId>,
+}
+
+/// Run the helper with `args` (helper::run): its failure said as `shown`, and logged as a problem of `kind`, or of
+/// missing-part when the helper isn't in the app.
+fn run_helper<T: for<'de> serde::Deserialize<'de>>(app: &AppHandle, args: &[&str], shown: &str, kind: Kind) -> Result<T, HelperFailure> {
+    let helper = app.state::<AppState>().paths.helper.clone();
+    if let Err(missing) = &helper {
+        let problem = note_problem(app, Kind::MissingPart, missing, &format!("The macOS helper is missing: {missing}"));
+        return Err(HelperFailure { error: HelperError::Failed { error: missing.clone() }, problem });
+    }
+    let problem = Cell::new(None);
+    let result = helper::run::<T>(&helper, args, shown, &|detail| problem.set(note_problem(app, kind, shown, detail)));
+    result.map_err(|error| HelperFailure { error, problem: problem.get() })
+}
+
 /// A helper failure, shown in the panel: a missing permission offers to open System Settings.
-fn report(app: &AppHandle, error: HelperError) {
+fn report(app: &AppHandle, error: HelperFailure) {
     show_panel(app, None, false);
     let _ = app.emit_to("panel", "helper-error", error);
 }
@@ -398,8 +448,7 @@ fn read_selection(app: AppHandle) {
         if let Some(ending) = end_highlight(&app) {
             ending.wait(HIGHLIGHT_END_WAIT);
         }
-        let helper = app.state::<AppState>().paths.helper.clone();
-        match helper::run::<Selection>(&helper, &["selection"], helper::SELECTION_FAILED, &|detail| log_detail(&app, detail)) {
+        match run_helper::<Selection>(&app, &["selection"], helper::SELECTION_FAILED, Kind::HelperSelection) {
             Ok(selection) => {
                 let text = selection.text.clone();
                 let session = new_highlight(&app, &text);
@@ -620,6 +669,84 @@ fn log_note(state: State<AppState>, text: String) {
     state.engine.note(truncate(&text, LOG_NOTE_LIMIT));
 }
 
+/// A window's failure that shouldn't happen (`note_problem`): its detail to the log, and the problem's id, or None in
+/// a build that can't report. A kind the app doesn't know is refused.
+#[tauri::command]
+fn log_problem(app: AppHandle, kind: Kind, shown: String, detail: String) -> Option<ProblemId> {
+    // Only the launch says the last run quit unexpectedly.
+    if kind == Kind::Crash {
+        return None;
+    }
+    // What a window says is a sentence; a longer one is cut, as a detail is.
+    note_problem(&app, kind, truncate(&shown, SHOWN_LIMIT), &detail)
+}
+
+/// The most of a window's message a problem keeps, in bytes.
+const SHOWN_LIMIT: usize = 500;
+
+/// The versions a report names: this Voisynk's, and the Mac's (read once).
+fn versions(app: &AppHandle) -> Versions {
+    let state = app.state::<AppState>();
+    state.versions.get_or_init(|| Versions::of_this_mac(&app.package_info().version.to_string())).clone()
+}
+
+/// What the report window shows for a problem: the report as it will be sent (without the note, which the window adds
+/// as it's typed; `crash`: it asks about the last run, with Not now), that it's too old, or nothing yet.
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+enum Preview {
+    Shown { problem: ProblemId, message: String, text: String, crash: bool },
+    TooOld { message: String },
+    Nothing,
+}
+
+/// The report for problem `problem` (None: the one the window was opened for), as the report window shows it.
+#[tauri::command(async)]
+fn report_preview(app: AppHandle, problem: Option<ProblemId>) -> Preview {
+    let state = app.state::<AppState>();
+    let Some(problem) = problem.or(*state.report_open.lock().unwrap()) else { return Preview::Nothing };
+    match state.reports.report(problem, &versions(&app)) {
+        Some(report) => Preview::Shown { problem, message: report.message.clone(), text: report.preview(), crash: report.kind == Kind::Crash },
+        None => Preview::TooOld { message: report::TOO_OLD.into() },
+    }
+}
+
+/// Show the report window for problem `problem`, in place of whatever it showed.
+fn show_report(app: &AppHandle, problem: ProblemId) {
+    *app.state::<AppState>().report_open.lock().unwrap() = Some(problem);
+    let _ = app.emit_to("report", "report-open", problem);
+    show_and_focus(app, "report");
+}
+
+/// A Report button: the report window, for problem `problem`.
+#[tauri::command]
+fn open_report(app: AppHandle, problem: ProblemId) {
+    show_report(&app, problem);
+}
+
+/// Send the report for problem `problem` with the person's `note`: it's stored for the sender, which sends it now or
+/// once the Mac is online, and this returns at once. Err: what the window says (the reason goes to the log).
+#[tauri::command(async)]
+fn send_report(app: AppHandle, problem: ProblemId, note: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    match state.reports.store(problem, &note, &versions(&app), &state.outbox, tauri::is_dev()) {
+        Ok(_) => {
+            if let Some(sender) = &state.sender {
+                sender.wake();
+            }
+            // Its Report buttons go away.
+            let _ = app.emit("report-sent", problem);
+            Ok(())
+        }
+        Err(failure) => {
+            if !failure.detail.is_empty() {
+                log_detail(&app, &failure.detail);
+            }
+            Err(failure.shown)
+        }
+    }
+}
+
 /// The spoken word and its sentence, from the panel, for highlight session `session`: words from another reading's
 /// panel, still on their way, are dropped.
 #[tauri::command]
@@ -664,10 +791,18 @@ fn get_settings(state: State<AppState>) -> Settings {
     state.settings.lock().unwrap().clone()
 }
 
+/// Why a change in Settings couldn't be applied: in plain words, and the problem it was logged as, if it can be
+/// reported.
+#[derive(Debug, Serialize)]
+struct Refusal {
+    error: String,
+    problem: Option<ProblemId>,
+}
+
 /// Save `next`, applying what changed: shortcuts are re-registered (a key that can't be registered keeps the
 /// old one and returns an error), a new device restarts the engine, and launch at login is turned on or off.
 #[tauri::command]
-fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Result<Settings, String> {
+fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Result<Settings, Refusal> {
     let previous = state.settings.lock().unwrap().clone();
     let next = next.checked();
     let mut saved = next.clone();
@@ -691,7 +826,7 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
             }
             Err(err) => {
                 log_detail(&app, &format!("Couldn't register the shortcut {new}: {err}"));
-                problem = Some(format!("Couldn't use {new} as a shortcut. Another app may already use it."));
+                problem = Some(Refusal { error: format!("Couldn't use {new} as a shortcut. Another app may already use it."), problem: None });
                 if slot == 0 { saved.shortcuts.read_selection = old.clone() } else { saved.shortcuts.pick_from_screen = old.clone() }
             }
         }
@@ -700,8 +835,9 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
         let autostart = app.autolaunch();
         let result = if next.launch_at_login { autostart.enable() } else { autostart.disable() };
         if let Err(err) = result {
-            log_detail(&app, &format!("Couldn't change launch at login: {err}"));
-            problem = Some("Couldn't change launch at login. Try again.".into());
+            let shown = "Couldn't change launch at login. Try again.";
+            let id = note_problem(&app, Kind::LaunchAtLogin, shown, &format!("Couldn't change launch at login: {err}"));
+            problem = Some(Refusal { error: shown.into(), problem: id });
             saved.launch_at_login = previous.launch_at_login;
         }
     }
@@ -738,16 +874,15 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
     }
     let _ = app.emit("settings-changed", saved.clone());
     match problem {
-        Some(message) => Err(message),
+        Some(refusal) => Err(refusal),
         None => Ok(saved),
     }
 }
 
 /// Which permissions the helper has (async: it runs the helper, off the main thread).
 #[tauri::command(async)]
-fn permissions(app: AppHandle) -> Result<Permissions, HelperError> {
-    let helper = app.state::<AppState>().paths.helper.clone();
-    helper::run::<Permissions>(&helper, &["permissions"], helper::PERMISSIONS_FAILED, &|detail| log_detail(&app, detail))
+fn permissions(app: AppHandle) -> Result<Permissions, HelperFailure> {
+    run_helper::<Permissions>(&app, &["permissions"], helper::PERMISSIONS_FAILED, Kind::HelperPermissions)
 }
 
 /// Open System Settings at the pane for `code` ("accessibility" or "screen-recording").
@@ -781,9 +916,8 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
     thread::spawn(move || {
         let _reading = reading;
         thread::sleep(Duration::from_millis(150)); // let the overlay leave the screen before capturing it
-        let helper = app.state::<AppState>().paths.helper.clone();
         let arg = format!("{},{},{},{}", area.x, area.y, area.width, area.height);
-        match helper::run::<Capture>(&helper, &["capture-text", "--rect", &arg], helper::SCREEN_FAILED, &|detail| log_detail(&app, detail)) {
+        match run_helper::<Capture>(&app, &["capture-text", "--rect", &arg], helper::SCREEN_FAILED, Kind::HelperScreen) {
             Ok(capture) => {
                 end_highlight(&app);
                 // Highlighted on the screen, where text recognition saw the words, when it gave their rectangles.
@@ -832,7 +966,15 @@ fn couldnt_open(path: &Path, err: &std::io::Error) -> Failure {
         std::io::ErrorKind::InvalidData => format!("{name} isn't plain text."),
         _ => format!("Couldn't open {name}."),
     };
-    Failure::new(&shown, format!("Couldn't read {}: {err}", path.display()))
+    Failure::new(&shown, format!("Couldn't read {}: {err}", marked_path(path)))
+}
+
+/// `path` for the log, marked «…»: a file's name, and its folders' names, can say what was read, and a report leaves
+/// out what's marked. On one line (a name can hold a line break, whose second half would be outside the mark), its own
+/// « and » swapped.
+fn marked_path(path: &Path) -> String {
+    let flat: String = path.to_string_lossy().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    format!("«{}»", flat.split_whitespace().collect::<Vec<_>>().join(" ").replace('«', "‹").replace('»', "›"))
 }
 
 /// A text or Markdown file for the reader (an alias is followed first, so its target must be one too), up to 5 MB.
@@ -845,13 +987,13 @@ fn read_text_file(path: &Path) -> Result<(String, &'static str), Failure> {
         let is_alias = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
         let points = if is_alias { format!(" (it points to {})", file_name(&real)) } else { String::new() };
         let shown = format!("Voisynk opens .txt, .md and .markdown files, so it can't open {shown}{points}.");
-        return Err(Failure::new(&shown, format!("Not a text file: {}", real.display())));
+        return Err(Failure::new(&shown, format!("Not a text file: {}", marked_path(&real))));
     }
     let file = std::fs::File::open(&real).map_err(couldnt)?;
     let size = file.metadata().map_err(couldnt)?.len();
     if size > TEXT_FILE_LIMIT {
         let shown = format!("{shown} is too big to open: {:.1} MB, and the limit is 5 MB.", size as f64 / 1024.0 / 1024.0);
-        return Err(Failure::new(&shown, format!("Too big to open ({size} bytes): {}", real.display())));
+        return Err(Failure::new(&shown, format!("Too big to open ({size} bytes): {}", marked_path(&real))));
     }
     let mut text = String::new();
     file.take(TEXT_FILE_LIMIT).read_to_string(&mut text).map_err(couldnt)?;
@@ -940,6 +1082,9 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
     let quit = MenuItem::with_id(app, "quit", "Quit Voisynk", true, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(app, &[&read, &pick, &clipboard, &separator()?, &open, &settings, &separator()?, &status, &quit])?;
+    // Only in a test build (VOISYNK_TEST_CRASH set when it's built: build.rs): a way to check the crash report.
+    #[cfg(voisynk_test_crash)]
+    menu.append(&MenuItem::with_id(app, "test-crash", "Crash Voisynk (test build)", true, None::<&str>)?)?;
     // Shown above Settings… only while there's an update to install.
     let update = MenuItem::with_id(app, "update", "", true, None::<&str>)?;
     let (shown_menu, handle) = (menu.clone(), app.clone());
@@ -991,6 +1136,8 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
                 let _ = app.emit_to("settings", "show-updates", ());
             }
             "quit" => app.exit(0),
+            #[cfg(voisynk_test_crash)]
+            "test-crash" => panic!("A test crash, asked for from the menu"),
             _ => {}
         })
         .build(app)?;
@@ -1011,6 +1158,10 @@ pub fn run() {
             repair_engine,
             show_log,
             log_note,
+            log_problem,
+            report_preview,
+            send_report,
+            open_report,
             get_settings,
             update_settings,
             permissions,
@@ -1030,18 +1181,38 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory); // menu bar only: no Dock icon
 
             let handle = app.handle().clone();
+            // First, before anything writes to the log: did the last run quit normally, and where did its log end?
+            let paths = app_paths(&handle);
+            report::catch_panics(paths.data.clone());
+            let running = report::Running::begin(&paths.data);
+            let last_log = engine::log_before_open(&paths.log, engine::LOG_LIMIT);
+            let last_log_meta = std::fs::metadata(&last_log).ok();
+            let last_log_end = last_log_meta.as_ref().map_or(0, |meta| meta.len());
+            let last_log_written = last_log_meta.and_then(|meta| meta.modified().ok());
             app.manage(Updates::default());
             let settings = load_settings(&handle);
             create_windows(&handle)?;
             let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
-            let paths = app_paths(&handle);
-            let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin(), &paths.log);
+            let reports = Arc::new(Reports::new(report::Dsn::built_in()));
+            let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin(), &paths.log, reports.clone());
             // What's missing from the app, for the log (the windows say "Part of Voisynk is missing").
             for (part, found) in [("voisynk-mac (the macOS helper)", &paths.helper), ("uv", &paths.uv)] {
                 if let Err(error) = found {
                     engine.note(&format!("── Not found: {part}: {error} ──"));
                 }
             }
+            // Reports clicked Send on earlier and not sent yet go now, or once the Mac is online.
+            let outbox = Outbox::new(paths.data.join("reports"));
+            // Even in a build that can't send: reports an earlier build kept still expire after 30 days.
+            outbox.tidy(std::time::SystemTime::now());
+            let sender = reports.dsn.clone().map(|dsn| {
+                let log = handle.clone();
+                report::start_sender(outbox.clone(), dsn, handle.package_info().version.to_string(), move |line| log_detail(&log, line))
+            });
+            // It ended some other way: ask whether to report it (only a build with the Sentry key keeps the problem).
+            // `tauri dev` ends without a normal quit at every Ctrl+C and rebuild: there, only a panic is asked about.
+            let crashed = running.crashed.filter(|_| !tauri::is_dev() || paths.data.join("crash.json").exists());
+            let crash = crashed.and_then(|started| report::keep_crash(&reports, &paths.data, started, last_log, last_log_end, last_log_written));
             app.manage(AppState {
                 paths,
                 engine: engine.clone(),
@@ -1055,7 +1226,16 @@ pub fn run() {
                 bar_height: Mutex::new(BAR_HEIGHT),
                 read_item,
                 pick_item,
+                reports,
+                outbox,
+                sender,
+                versions: OnceLock::new(),
+                report_open: Mutex::new(None),
+                running,
             });
+            if let Some(crash) = crash {
+                show_report(&handle, crash);
+            }
 
             for key in [&settings.shortcuts.read_selection, &settings.shortcuts.pick_from_screen] {
                 if let Ok(shortcut) = Shortcut::from_str(key) {
@@ -1097,6 +1277,7 @@ pub fn run() {
         .expect("error while building Voisynk")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                app.state::<AppState>().running.end(); // a normal quit: the next launch won't ask about a crash
                 updates::cancel(app); // first: stopping the engine can take seconds
                 end_highlight(app);
                 app.state::<AppState>().engine.shutdown();
@@ -1131,7 +1312,11 @@ mod tests {
         assert_eq!(shown("big.txt"), "big.txt is too big to open: 5.0 MB, and the limit is 5 MB.");
         let gone = read_text_file(&dir.join("gone.txt")).unwrap_err();
         assert_eq!(gone.shown, "gone.txt is no longer there.");
-        assert!(gone.detail.starts_with(&format!("Couldn't read {}: ", dir.join("gone.txt").display())), "{}", gone.detail);
+        // A file's name can say what was read: marked, as the text is, so a report leaves it out.
+        // A file's name, and its folders' (~/Documents/Divorce 2026), can say what was read: the whole path is marked.
+        assert!(gone.detail.starts_with(&format!("Couldn't read «{}/gone.txt»: ", dir.display())), "{}", gone.detail);
+        assert_eq!(marked_path(Path::new("/x/a\nb «c».txt")), "«/x/a b ‹c›.txt»", "on one line, its own « » swapped");
+        assert_eq!(report::clean_in(&gone.detail, "/nowhere").unwrap(), "Couldn't read [text]: No such file or directory (os error 2)");
         std::fs::write(dir.join("latin1.txt"), [b'c', b'a', b'f', 0xe9]).unwrap();
         assert_eq!(shown("latin1.txt"), "latin1.txt isn't plain text.");
         std::fs::write(dir.join("locked.txt"), "x").unwrap();
@@ -1168,7 +1353,7 @@ mod tests {
 
     #[test]
     fn each_window_may_call_only_the_commands_it_uses() {
-        let reading = ["engine_status", "get_settings", "log_note", "repair_engine", "restart_engine", "show_log", "update_settings"];
+        let reading = ["engine_status", "get_settings", "log_note", "log_problem", "open_report", "repair_engine", "restart_engine", "show_log", "update_settings"];
         let with = |extra: &[&str]| {
             let mut all: Vec<String> = reading.iter().chain(extra).map(|c| c.to_string()).collect();
             all.sort();
@@ -1179,6 +1364,7 @@ mod tests {
         let picker = include_str!("../capabilities/picker.json");
         let settings = include_str!("../capabilities/settings.json");
         let welcome = include_str!("../capabilities/welcome.json");
+        let report = include_str!("../capabilities/report.json");
         assert_eq!(allowed(panel), with(&["fit_panel", "highlight_end", "highlight_word", "open_permission_settings", "set_playing"]));
         assert_eq!(allowed(reader), with(&["open_text_file", "set_playing"]));
         assert_eq!(allowed(picker), ["picker_done"]);
@@ -1190,7 +1376,9 @@ mod tests {
                 "get_settings",
                 "install_update",
                 "log_note",
+                "log_problem",
                 "open_permission_settings",
+                "open_report",
                 "permissions",
                 "repair_engine",
                 "restart_engine",
@@ -1201,11 +1389,24 @@ mod tests {
         );
         assert_eq!(
             allowed(welcome),
-            ["engine_status", "get_settings", "log_note", "open_permission_settings", "permissions", "repair_engine", "restart_engine", "show_log"]
+            [
+                "engine_status",
+                "get_settings",
+                "log_note",
+                "log_problem",
+                "open_permission_settings",
+                "open_report",
+                "permissions",
+                "repair_engine",
+                "restart_engine",
+                "show_log"
+            ]
         );
+        assert_eq!(allowed(report), ["report_preview", "send_report"]);
 
         assert_eq!(window_permissions(panel), ["core:window:allow-hide", "core:window:allow-start-dragging"]);
         assert_eq!(window_permissions(welcome), ["core:window:allow-hide"]);
+        assert_eq!(window_permissions(report), ["core:window:allow-hide"]);
         for none in [reader, picker, settings] {
             assert!(window_permissions(none).is_empty());
         }
@@ -1222,7 +1423,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 18, "found: {commands:?}");
+        assert_eq!(commands.len(), 22, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
@@ -1257,6 +1458,21 @@ mod tests {
         for needed in ["engines/catalog.json", "engines/kokoro/server.py", "engines/kokoro/uv.lock", "engines/kokoro/.python-version"] {
             assert!(resources.values().any(|target| target == needed), "{needed} isn't bundled");
         }
+    }
+
+    #[test]
+    fn a_failure_reaches_the_windows_with_the_problem_it_was_logged_as() {
+        let failed = HelperFailure { error: HelperError::Failed { error: helper::SELECTION_FAILED.into() }, problem: Some(4) };
+        let json = serde_json::json!({ "kind": "failed", "error": "Couldn't get the selected text. Try again.", "problem": 4 });
+        assert_eq!(serde_json::to_value(failed).unwrap(), json);
+        let missing = HelperFailure { error: HelperError::Permission { code: "accessibility".into(), error: "Needs Accessibility.".into() }, problem: None };
+        let json = serde_json::json!({ "kind": "permission", "code": "accessibility", "error": "Needs Accessibility.", "problem": null });
+        assert_eq!(serde_json::to_value(missing).unwrap(), json);
+        let preview = Preview::Shown { problem: 4, message: "Voisynk quit unexpectedly last time.".into(), text: "…".into(), crash: true };
+        let json = serde_json::json!({ "state": "shown", "problem": 4, "message": "Voisynk quit unexpectedly last time.", "text": "…", "crash": true });
+        assert_eq!(serde_json::to_value(preview).unwrap(), json);
+        let refused = Refusal { error: "Couldn't change launch at login. Try again.".into(), problem: Some(2) };
+        assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::json!({ "error": "Couldn't change launch at login. Try again.", "problem": 2 }));
     }
 
     #[test]

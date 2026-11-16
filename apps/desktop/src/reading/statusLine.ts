@@ -12,11 +12,19 @@ export function waitingForInternet(update: boolean): string {
     : "Voisynk needs the internet to set up the speech engine. It finishes by itself when you're online.";
 }
 
-/** What can be done about the engine: retry its setup, restart it, repair it (install it again), or open its log. */
-export type EngineAction = "retry" | "restart" | "repair" | "log";
+/** What can be done about the engine: retry its setup, restart it, repair it (install it again), open its log, or
+ * report its problem. */
+export type EngineAction = "retry" | "restart" | "repair" | "log" | "report";
 
-/** What the status line looks at. */
-type Seen = Pick<Reading, "engine" | "error"> & { state: Pick<ReaderState, "error"> };
+/** A failure the window showed, in plain words, and the problem it was logged as (null: it can't be reported). */
+export interface Shown {
+  shown: string;
+  problem: number | null;
+}
+
+/** What the status line looks at: the engine, the reading's problems, and the reading's last failure that was logged as
+ * a problem (`problem`). */
+type Seen = Pick<Reading, "engine" | "error"> & { state: Pick<ReaderState, "error">; problem?: Shown | null };
 
 /** The status line: setup and problems (the engine first, then the text, then the Reader), else a word on a slow wait. */
 export function statusLine(reading: Seen, slow: boolean): string | null {
@@ -35,19 +43,33 @@ export function statusLine(reading: Seen, slow: boolean): string | null {
   return null;
 }
 
-/** The buttons the status line offers (the panel's and Welcome's): for a failed setup or engine, a stopped engine, or one
- * that isn't answering. Never the log: its technical details are for Settings, which offers it. */
-export function engineActions({ engine, error, state }: Seen): EngineAction[] {
-  if (engine.state === "installFailed" || engine.state === "waitingForInternet") return ["retry"];
-  if (engine.state === "failed") return ["restart", "repair"];
-  if (engine.state === "stopped" || error === UNREACHABLE || state.error === UNREACHABLE) return ["restart"];
-  return [];
+/** The problem behind the status line, which Report sends: the engine's failure's, else the reading's last failure
+ * while the line shows it. Null when what's shown can't be reported. */
+export function reportFor({ engine, error, state, problem }: Seen): number | null {
+  if (engine.state === "installFailed" || engine.state === "failed") return engine.problem ?? null;
+  if (engine.state === "installing" || engine.state === "waitingForInternet" || engine.state === "stopped") return null;
+  const line = error ?? state.error;
+  return line !== null && problem?.shown === line ? problem.problem : null;
 }
 
-/** The buttons Settings offers: a restart (Retry after a failed setup) and the log, only the log while setting up; Repair after a failure. */
+/** The buttons the status line offers (the panel's and Welcome's): for a failed setup or engine, a stopped engine, or one
+ * that isn't answering; Report for a failure that shouldn't happen. Never the log: its technical details are for
+ * Settings, which offers it. */
+export function engineActions(seen: Seen): EngineAction[] {
+  const { engine, error, state } = seen;
+  const report: EngineAction[] = reportFor(seen) === null ? [] : ["report"];
+  if (engine.state === "installFailed" || engine.state === "waitingForInternet") return ["retry", ...report];
+  if (engine.state === "failed") return ["restart", "repair", ...report];
+  if (engine.state === "stopped" || error === UNREACHABLE || state.error === UNREACHABLE) return ["restart"];
+  return report;
+}
+
+/** The buttons Settings offers: a restart (Retry after a failed setup) and the log, only the log while setting up; Repair
+ * after a failure, and Report when it can be reported. */
 export function settingsActions(engine: EngineStatus): EngineAction[] {
   if (engine.state === "installing") return ["log"]; // a restart would cancel the setup under way
-  if (engine.state === "installFailed" || engine.state === "waitingForInternet") return ["retry", "log"];
-  if (engine.state === "failed") return ["restart", "repair", "log"];
+  const report: EngineAction[] = (engine.state === "installFailed" || engine.state === "failed") && engine.problem != null ? ["report"] : [];
+  if (engine.state === "installFailed" || engine.state === "waitingForInternet") return ["retry", "log", ...report];
+  if (engine.state === "failed") return ["restart", "repair", "log", ...report];
   return ["restart", "log"];
 }

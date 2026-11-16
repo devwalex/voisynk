@@ -1121,3 +1121,55 @@ Sub-project 3 of item 1, closing §23's "an engine update made offline leaves no
 **Closed from §23:** an engine update made offline leaves no speech.
 
 **Still open:** reporting a problem from the app; the Developer ID and notarization (the Apple account); the clean-Mac test; Intel, Windows and Linux; uv's download cache in `~/Library/Caches`; the installed engine's slower first piece on the Apple GPU (§23); the GitHub token before the first real release.
+
+# 32. Report this problem (2026-11-16)
+
+Follows §31's "the log quotes what people read", and closes its "reporting a problem from the app". Spec: `docs/superpowers/specs/2026-11-14-report-a-problem-design.md`; plan: `docs/superpowers/plans/2026-11-15-report-a-problem.md`.
+
+- **To Sentry, one request per report, built by the app:** an envelope posted to the project's endpoint with reqwest (already built for the updater: nothing new compiles), holding exactly the report the window showed, plus the note. Not Sentry's SDKs: they are built to collect things by themselves, and each of those would have to be switched off and kept off. The key (the DSN) is read when the app is built (`VOISYNK_SENTRY_DSN`); a build without it shows no Report buttons, asks nothing after a crash, and sends nothing.
+- **Only after Send, only for failures that shouldn't happen:** each reportable message gets one of 20 kinds where it's written (setup's and downloads' through a list of three constants), and only those are kept as problems, noting where the log ended right after their line. Known causes (no internet, a full disk, a shortcut in use, file problems, cancelling) offer no Report.
+- **Nothing read is ever sent:**
+  - Read text, and an opened file's whole path, are marked `«…»` where they're written: the engine's `quote`, the reading header, the app's file notes. A report turns them into `[text]`.
+  - The engine also marks a library error's message in its tracebacks, uncaught errors, and anything libraries print. misaki prints words it can't say, for example.
+  - A second pass covers lines we didn't write:
+    - anything quoted becomes `[text]`, including Python's `b'…'`, curly quotes and backticks; a quote closes at its last mark, and one that never closes cuts the line;
+    - an error's message after its kind becomes `[text]` (`ValueError: [text]`), with the lines that continue it;
+    - the home folder becomes `~`.
+  - A crash's panic message is kept only up to its first quote.
+  - A description stands in for the text: its length, writing systems and kinds of characters (`describe.py` and `describe.ts`, held to one list of examples).
+  - A test runs the real engine on a made-up sentence and fails if any of its words reach the report.
+- **What a report holds:** the plain message, its detail, up to 80 cleaned log lines before it (16 KB at most), the engine's last start line, the Voisynk and macOS versions, the Mac model and chip, and the person's note. It holds no user, server name, contexts or request.
+- **Offline:** Send stores the report and says "Report sent. Thank you." either way. Each report is one file in `reports/`, written then renamed, with a fixed event id so a resend counts once.
+  - A sender tries at launch, when a report is stored, and every 30 s once Sentry's host answers.
+  - 429 and 5xx keep the report: Retry-After is respected, up to an hour. Other answers delete it and log why. Redirects aren't followed.
+  - Reports expire after 30 days, and at most 10 wait. Nothing about them appears in Settings, and a waiting report can't be cancelled: clicking Send means send (the user's choice).
+- **Crashes:**
+  - A `running` note is written at launch; a normal quit removes it.
+  - At the next launch, the report window asks "Voisynk quit unexpectedly last time.", with the log as it ended. For a panic in Voisynk's Rust, it also shows the file and line from `crash.json`, which the panic hook writes for the first panic only.
+  - It asks once per crash. Under `tauri dev`, where Ctrl+C and rebuilds never quit normally, it asks only after a panic.
+- **In Sentry, once** (Settings → Security & Privacy):
+  - turn on "Prevent Storing of IP Addresses";
+  - add `lines` and `detail` to "Safe Fields". Sentry's `@password` rule matches words such as "token" or "secret" anywhere in a value, and blanks the whole field. The note keeps Sentry's scrubbing.
+- **Rejected:** keeping only log lines of shapes we know (it drops tracebacks, often the point); the text itself, even as an opt-in; "Couldn't send, try again" when offline; a "Save report…" file; Sentry's SDKs.
+- **Found in review** (six rounds):
+  - **Paths that let text through:** an opened file's name in the reading header and in file notes; Python string prefixes, curly quotes, backticks and escaped quotes; library messages without quotes, and their continuation lines; a quote whose text holds its own closing mark; misaki's prints; uncaught engine errors.
+  - **Bugs:** a panic in the cleaning on an accented letter before `": "`; a quadratic email pattern on long Japanese text; a quadratic quote search on lines of apostrophes; the report stored on Send rebuilt from a log that could have changed since the preview.
+- **Checked on the user's Mac** with a real Sentry project, all through `tauri dev`:
+  - online, a report arrived with the note and nothing read;
+  - offline, it was stored and sent once Wi-Fi came back;
+  - a test crash was asked about at the next launch and arrived as `fatal`, and nothing was asked again;
+  - a build without the key showed no Report.
+- **Found while checking:**
+  - The key must be set in the same Terminal window as `npx tauri dev`. A build without it looks as if reporting does nothing, so the check now echoes it first.
+  - Killing the engine twice only restarts it again unless the second kill comes before its restart is ready, since a ready engine starts its count again.
+  - Sentry's `@password` rule blanked a report's lines after a Repair, because uv lists `tokenizers` (hence Safe Fields).
+  - Sentry's platform list may not offer "Other"; "Rust" works the same.
+
+**Closed from §31:** reporting a problem from the app.
+
+**Still open:**
+- `npm run release` doesn't check for the Sentry key, so a release built without it can't report.
+- No native crash stacks, and nothing for the helper's own crashes.
+- No single-instance guard: a second copy of the app sees the first's `running` note as a crash.
+- The last few lines from an engine that exits can land in the log just after its problem was noted.
+- From earlier sections: the Developer ID and notarization (the Apple account); the clean-Mac test; Intel, Windows and Linux; uv's download cache in `~/Library/Caches`; the installed engine's slower first piece on the Apple GPU (§23); the GitHub token before the first real release.

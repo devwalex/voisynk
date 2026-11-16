@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { commands, message, type Permissions } from "../tauri";
+import { ReportButton } from "../report/ReportButton";
+import { commands, message, problemOf, type Permissions } from "../tauri";
 
 const PERMISSIONS: { code: string; label: string; granted: (p: Permissions) => boolean }[] = [
   { code: "accessibility", label: "Accessibility (read selected text)", granted: (p) => p.accessibility },
@@ -10,6 +11,7 @@ const PERMISSIONS: { code: string; label: string; granted: (p: Permissions) => b
 export function PermissionList() {
   const [permissions, setPermissions] = useState<Permissions | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [problemId, setProblemId] = useState<number | null>(null);
 
   useEffect(() => {
     function refresh() {
@@ -18,7 +20,10 @@ export function PermissionList() {
           setPermissions(next);
           setProblem(null);
         },
-        (err) => setProblem(message(err)),
+        (err) => {
+          setProblem(message(err));
+          setProblemId(problemOf(err));
+        },
       );
     }
     refresh();
@@ -52,7 +57,7 @@ export function PermissionList() {
       })}
       {problem && (
         <p className="settings-problem" role="alert">
-          {problem}
+          {problem} <ReportButton problem={problemId} />
         </p>
       )}
     </>

@@ -8,8 +8,28 @@ describe("readingHeader", () => {
     const text = "The three steps of perception are\nsensation, organisation and interpretation, in that order.";
     expect(readingHeader(at, "Safari", "Heart", text)).toBe(
       "\n── 11:05:02 · New reading from Safari · Heart · 92 characters ──\n" +
-        '   "The three steps of perception are sensation, organisation and interpre…"',
+        "   «The three steps of perception are sensation, organisation and interpre…»\n" +
+        "   about: 92 characters · Latin · line breaks · longest word 14 letters",
     );
+  });
+
+  it("marks the quote, so a report leaves it out, and the text can't end the mark early", () => {
+    expect(readingHeader(at, "Safari", "Heart", "He said «stop» twice.").split("\n")[2]).toBe("   «He said ‹stop› twice.»");
+    expect(readingHeader(at, "Safari", "Heart", "a\u001b[31mb\u0085c").split("\n")[2]).toBe("   «a [31mb c»");
+  });
+
+  it("cuts the quote between code points, never through an emoji's half, and counts an emoji as one character", () => {
+    const header = readingHeader(at, "Safari", "Heart", "😀".repeat(80));
+    expect(header).toContain("· 80 characters ──");
+    expect(header.split("\n")[2]).toBe(`   «${"😀".repeat(70)}…»`);
+  });
+
+  it("marks a file's name, which can say what was read, so a report leaves it out", () => {
+    expect(readingHeader(at, "the file Letter «to» my lawyer.txt", "Heart", "Hi.")).toContain(
+      "New reading from the file «Letter ‹to› my lawyer.txt» · Heart",
+    );
+    // On one line: a name with a line break can't put its second half outside the mark.
+    expect(readingHeader(at, "the file Letter\nto me.txt", "Heart", "Hi.").split("\n")[1]).toContain("from the file «Letter to me.txt» ·");
   });
 
   it("names the clipboard and the screen as places, and counts with separators", () => {

@@ -3,10 +3,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { EngineActions } from "../reading/EngineActions";
 import { setupCount, welcomeLine } from "../reading/setup";
-import { engineActions } from "../reading/statusLine";
+import { engineActions, reportFor } from "../reading/statusLine";
+import { ReportButton } from "../report/ReportButton";
 import { shortcutLabel } from "../settings/accelerator";
 import { PermissionList } from "../settings/PermissionList";
-import { commands, logDetail, message, type EngineStatus, type Settings } from "../tauri";
+import { commands, logProblem, message, type EngineStatus, type Settings } from "../tauri";
 
 /** The first launch: the voice being set up, and the two permissions to grant meanwhile. */
 export function Welcome() {
@@ -14,6 +15,9 @@ export function Welcome() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [statusProblem, setStatusProblem] = useState<string | null>(null);
   const [settingsProblem, setSettingsProblem] = useState<string | null>(null);
+  /** The problems behind those two, when they can be reported. */
+  const [statusProblemId, setStatusProblemId] = useState<number | null>(null);
+  const [settingsProblemId, setSettingsProblemId] = useState<number | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -32,14 +36,16 @@ export function Welcome() {
       .then(() => commands.engineStatus())
       .then((status) => live && !heard && setEngine(status))
       .catch((err) => {
-        logDetail(`Couldn't get the voice's status: ${message(err)}`);
-        if (live) setStatusProblem("Couldn't get the voice's status. Try again.");
+        const shown = "Couldn't get the voice's status. Try again.";
+        void logProblem("voice-status", shown, `Couldn't get the voice's status: ${message(err)}`).then((id) => live && setStatusProblemId(id));
+        if (live) setStatusProblem(shown);
       });
     commands.getSettings().then(
       (saved) => live && setSettings(saved),
       (err) => {
-        logDetail(`Couldn't load the settings: ${message(err)}`);
-        if (live) setSettingsProblem("Couldn't load the settings. Try again.");
+        const shown = "Couldn't load the settings. Try again.";
+        void logProblem("settings-load", shown, `Couldn't load the settings: ${message(err)}`).then((id) => live && setSettingsProblemId(id));
+        if (live) setSettingsProblem(shown);
       },
     );
     return () => {
@@ -67,7 +73,7 @@ export function Welcome() {
       </div>
       {(statusProblem ?? settingsProblem) && (
         <p className="settings-problem" role="alert">
-          {statusProblem ?? settingsProblem}
+          {statusProblem ?? settingsProblem} <ReportButton problem={statusProblem ? statusProblemId : settingsProblemId} />
         </p>
       )}
       {/* The count is outside the live region: it changes up to four times a second. */}
@@ -80,7 +86,10 @@ export function Welcome() {
         ))}
       {busy && <p className="settings-soft">This happens once. You can close this window: setup carries on.</p>}
       <div className="engine-actions">
-        <EngineActions actions={engineActions({ engine, error: null, state: { error: null } })} />
+        <EngineActions
+          actions={engineActions({ engine, error: null, state: { error: null } })}
+          problem={reportFor({ engine, error: null, state: { error: null } })}
+        />
       </div>
 
       <h2>Permissions</h2>

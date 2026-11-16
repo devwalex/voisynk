@@ -1,0 +1,131 @@
+{
+  "what": "Texts and what describe() says about them: adapters/speech/kokoro/describe.py and apps/desktop/src/reading/describe.ts must both give these. \"repeat\": the text is that many copies of \"text\".",
+  "examples": [
+    {
+      "text": "Hello there.",
+      "about": "about: 12 characters · Latin · longest word 5 letters"
+    },
+    {
+      "text": "",
+      "about": "about: 0 characters"
+    },
+    {
+      "text": "Привет, мир! Hello.",
+      "about": "about: 19 characters · Cyrillic, Latin · longest word 6 letters"
+    },
+    {
+      "text": "Call 555-0100 or visit https://example.com/help today.",
+      "about": "about: 54 characters · Latin · numbers, a web address · longest word 19 letters"
+    },
+    {
+      "text": "Write to sam@example.org 🙂",
+      "about": "about: 26 characters · Latin · an email address, emoji · longest word 13 letters"
+    },
+    {
+      "text": "Café déjà vu — 5 € only",
+      "about": "about: 23 characters · Latin · numbers, symbols, accented letters · longest word 4 letters"
+    },
+    {
+      "text": "Line one\nLine two\r\nLine three",
+      "about": "about: 29 characters · Latin · line breaks · longest word 5 letters"
+    },
+    {
+      "text": "日本語のテキストと漢字",
+      "about": "about: 11 characters · Chinese/Japanese · longest word 11 letters"
+    },
+    {
+      "text": "안녕하세요 שלום مرحبا नमस्ते สวัสดี Ελληνικά",
+      "about": "about: 39 characters · Greek, Arabic, Korean, Hebrew, Devanagari, Thai · accented letters · longest word 8 letters"
+    },
+    {
+      "text": "x² + y² = z²",
+      "about": "about: 12 characters · Latin · symbols · longest word 1 letter"
+    },
+    {
+      "text": "12345",
+      "about": "about: 5 characters · numbers"
+    },
+    {
+      "text": "😀😀",
+      "about": "about: 2 characters · emoji"
+    },
+    {
+      "text": "e\u0301te\u0301",
+      "about": "about: 5 characters · Latin · accented letters · longest word 3 letters",
+      "note": "decomposed: e followed by a combining acute accent"
+    },
+    {
+      "text": "Բարեւ",
+      "about": "about: 5 characters · other · longest word 5 letters"
+    },
+    {
+      "text": "ab",
+      "repeat": 617,
+      "about": "about: 1,234 characters · Latin · longest word 1,234 letters"
+    },
+    {
+      "text": "www.example.com «quoted» ‹kept›",
+      "about": "about: 31 characters · Latin · a web address · longest word 13 letters"
+    },
+    {
+      "text": "I",
+      "about": "about: 1 character · Latin · longest word 1 letter"
+    },
+    {
+      "text": "人々 コーヒー",
+      "about": "about: 7 characters · Chinese/Japanese · longest word 4 letters"
+    },
+    {
+      "text": "ＡＢＣ",
+      "about": "about: 3 characters · Latin · longest word 3 letters"
+    },
+    {
+      "text": "ｶﾀｶﾅ",
+      "about": "about: 4 characters · Chinese/Japanese · longest word 4 letters"
+    },
+    {
+      "text": "ﾡﾢ",
+      "about": "about: 2 characters · Korean · longest word 2 letters"
+    },
+    {
+      "text": "1ª 2º",
+      "about": "about: 5 characters · Latin · numbers · longest word 1 letter"
+    },
+    {
+      "text": "Tokyo 東京 ｶﾌｪ",
+      "about": "about: 12 characters · Latin, Chinese/Japanese · longest word 5 letters"
+    },
+    {
+      "text": "Йод и ёж",
+      "about": "about: 8 characters · Cyrillic · longest word 3 letters"
+    },
+    {
+      "text": "été",
+      "about": "about: 3 characters · Latin · accented letters · longest word 3 letters"
+    },
+    {
+      "text": "one\u2028two\u2029three",
+      "about": "about: 13 characters · Latin · line breaks · longest word 5 letters"
+    },
+    {
+      "text": "a\u001cbc\ufeffdef",
+      "about": "about: 8 characters · Latin · longest word 3 letters"
+    },
+    {
+      "text": "Time ⌚ star ★",
+      "about": "about: 13 characters · Latin · emoji, symbols · longest word 4 letters"
+    },
+    {
+      "text": "http://\u001c",
+      "about": "about: 8 characters · Latin · a web address · longest word 4 letters"
+    },
+    {
+      "text": "a@b.\ufeffc",
+      "about": "about: 6 characters · Latin · longest word 2 letters"
+    },
+    {
+      "text": "httpſ://a",
+      "about": "about: 9 characters · Latin · longest word 6 letters"
+    }
+  ]
+}

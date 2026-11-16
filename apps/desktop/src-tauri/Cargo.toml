@@ -25,6 +25,10 @@ sha2 = "0.10"
 # Reading an update's archive (Voisynk.app.tar.gz) before it's installed, to prepare its speech engine.
 flate2 = "1"
 tar = "0.4"
+# Sending a report to Sentry (report.rs): the HTTP client the updater already builds, with the features it already
+# has, so nothing new is compiled. rustls only to install its ring provider before the first client, as the updater does.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2 = "0.3"

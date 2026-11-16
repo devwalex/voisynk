@@ -1,19 +1,44 @@
 // The app's side of the window ↔ app boundary: typed wrappers for the commands and events in src-tauri/src/lib.rs.
 import { invoke } from "@tauri-apps/api/core";
+import type { Log } from "./reading/plain";
 
 /** Setup's steps: installing the engine's Python environment, then downloading its files. */
 export type SetupStep = "environment" | "files";
 
+/** What a reportable problem is (report.rs Kind): it groups reports. Only failures that shouldn't happen have one. */
+export type ProblemKind =
+  | "engine-stopped"
+  | "engine-start"
+  | "engine-setup"
+  | "engine-remove-old"
+  | "missing-part"
+  | "engine-read"
+  | "audio-play"
+  | "cache-read"
+  | "cache-clear"
+  | "voices"
+  | "voice-download"
+  | "update-verify"
+  | "update-get"
+  | "helper-selection"
+  | "helper-screen"
+  | "helper-permissions"
+  | "settings-load"
+  | "voice-status"
+  | "launch-at-login"
+  | "crash";
+
+/** A failure carries the problem it was logged as (`problem`), when it can be reported; null: no Report button. */
 export type EngineStatus =
   /** Setting the engine up; for the files, `done` of `total` bytes. `update`: an earlier install existed. */
   | { state: "installing"; step: SetupStep; done: number; total: number; update: boolean }
-  | { state: "installFailed"; error: string }
+  | { state: "installFailed"; error: string; problem?: number | null }
   /** Setup couldn't reach the internet: it runs again by itself once the Mac is online. */
   | { state: "waitingForInternet"; update: boolean }
   | { state: "starting" }
   | { state: "ready"; url: string }
   | { state: "stopped" }
-  | { state: "failed"; error: string };
+  | { state: "failed"; error: string; problem?: number | null };
 
 export interface Shortcuts {
   readSelection: string;
@@ -63,8 +88,8 @@ export type UpdateState =
   | { state: "preparing"; version: string }
   /** Installed: Voisynk restarts when no window is reading aloud. */
   | { state: "waitingForReading"; version: string }
-  /** `version`: the update being installed when it failed; null for a failed check. */
-  | { state: "failed"; error: string; version: string | null };
+  /** `version`: the update being installed when it failed; null for a failed check. `problem`: as for EngineStatus. */
+  | { state: "failed"; error: string; version: string | null; problem?: number | null };
 
 /** Core's Range in the copied text, as the highlight in the app takes it. */
 export interface Span {
@@ -93,8 +118,11 @@ export interface Permissions {
   screenRecording: boolean;
 }
 
-/** Why the macOS helper gave no result: a missing permission (code "accessibility" or "screen-recording"), or a failure. */
-export type HelperError = { kind: "permission"; code: string; error: string } | { kind: "failed"; error: string };
+/** Why the macOS helper gave no result: a missing permission (code "accessibility" or "screen-recording"), or a failure,
+ * with the problem it was logged as (`problem`, as for EngineStatus). */
+export type HelperError = ({ kind: "permission"; code: string; error: string } | { kind: "failed"; error: string }) & {
+  problem?: number | null;
+};
 
 /** Text for the panel to read ("read" event). */
 export interface ReadPayload {
@@ -111,6 +139,13 @@ export interface OpenedFile {
   text: string;
   format: "text" | "markdown";
 }
+
+/** What the report window shows (report_preview): the report as it will be sent, without the note; that the problem is
+ * too old to report; or nothing asked for yet. `crash`: it's about the last run quitting unexpectedly. */
+export type Preview =
+  | { state: "shown"; problem: number; message: string; text: string; crash: boolean }
+  | { state: "tooOld"; message: string }
+  | { state: "nothing" };
 
 /** A box in points. */
 export interface Rect {
@@ -129,8 +164,16 @@ export const commands = {
   /** Opens the engine log in Console. */
   showLog: () => invoke<void>("show_log"),
   logNote: (text: string) => invoke<void>("log_note", { text }),
+  /** Logs a failure that shouldn't happen: its id, or null in a build that can't report. */
+  logProblem: (kind: ProblemKind, shown: string, detail: string) => invoke<number | null>("log_problem", { kind, shown, detail }),
+  /** Opens the report window for problem `problem`. */
+  openReport: (problem: number) => invoke<void>("open_report", { problem }),
+  /** The report for `problem` (null: the one the window was opened for), as it will be sent. */
+  reportPreview: (problem: number | null) => invoke<Preview>("report_preview", { problem }),
+  /** Stores the report with the note for sending, and returns at once; rejects with what to say if it couldn't. */
+  sendReport: (problem: number, note: string) => invoke<void>("send_report", { problem, note }),
   getSettings: () => invoke<Settings>("get_settings"),
-  /** Rejects with a message when a change couldn't be applied; "settings-changed" then carries what was saved. */
+  /** Rejects with { error, problem } when a change couldn't be applied; "settings-changed" then carries what was saved. */
   updateSettings: (next: Settings) => invoke<Settings>("update_settings", { next }),
   permissions: () => invoke<Permissions>("permissions"),
   openPermissionSettings: (code: string) => invoke<void>("open_permission_settings", { code }),
@@ -156,6 +199,24 @@ export const commands = {
 /** A failure's own words (the engine's, the audio's), for the engine log: the windows say it plainly. */
 export function logDetail(detail: string): void {
   void commands.logNote(`── ${detail} ──`).catch(() => {});
+}
+
+/** A failure that shouldn't happen, shown as `shown`: its own words go to the engine log, as logDetail's do, and it's
+ * kept as a problem of `kind` that may be reported. Resolves to its id, or null (a build that can't report). */
+export function logProblem(kind: ProblemKind, shown: string, detail: string): Promise<number | null> {
+  return commands.logProblem(kind, shown, detail).catch(() => null);
+}
+
+/** The Log plain.ts's wrappers take, for a window: each failure is logged as a problem (logProblem), and `onProblem` is
+ * given what was shown with the problem's id once it's known. */
+export function problemLog(onProblem: (shown: string, problem: number | null) => void = () => {}): Log {
+  return (kind, shown, detail) => void logProblem(kind, shown, detail).then((problem) => onProblem(shown, problem));
+}
+
+/** The problem a rejected command's error carries (a helper failure, a refused setting), or null. */
+export function problemOf(err: unknown): number | null {
+  if (err && typeof err === "object" && "problem" in err && typeof err.problem === "number") return err.problem;
+  return null;
 }
 
 /** A readable message for anything thrown, including the helper's and commands' error objects. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { engineActions, settingsActions, statusLine, UNREACHABLE } from "./statusLine";
+import { engineActions, reportFor, settingsActions, statusLine, UNREACHABLE } from "./statusLine";
 
 const ready = { state: "ready", url: "http://127.0.0.1:9000" } as const;
 const fine = { engine: ready, error: null, state: { error: null } };
@@ -85,5 +85,33 @@ describe("settingsActions", () => {
 
   it("offers only the log while setting up: a restart would cancel it", () => {
     expect(settingsActions({ state: "installing", step: "files", done: 1, total: 2, update: false })).toEqual(["log"]);
+  });
+});
+
+describe("Report", () => {
+  it("is offered for an engine failure that was logged as a problem, and not for one that wasn't", () => {
+    const failed = { state: "failed", error: "The speech engine stopped unexpectedly.", problem: 3 } as const;
+    expect(engineActions({ ...fine, engine: failed })).toEqual(["restart", "repair", "report"]);
+    expect(reportFor({ ...fine, engine: failed })).toBe(3);
+    const setup = { state: "installFailed", error: "Couldn't set up the speech engine. Try again.", problem: 2 } as const;
+    expect(engineActions({ ...fine, engine: setup })).toEqual(["retry", "report"]);
+    const offline = { state: "installFailed", error: "Couldn't download the voice. Check your internet connection.", problem: null } as const;
+    expect(engineActions({ ...fine, engine: offline })).toEqual(["retry"]);
+    expect(reportFor({ ...fine, engine: offline })).toBeNull();
+    expect(settingsActions(failed)).toEqual(["restart", "repair", "log", "report"]);
+    expect(settingsActions(setup)).toEqual(["retry", "log", "report"]);
+    expect(settingsActions(offline)).toEqual(["retry", "log"]);
+  });
+
+  it("is offered for the reading's failure while the line shows it", () => {
+    const problem = { shown: "The speech engine couldn't read this. Try again.", problem: 7 };
+    expect(engineActions({ ...fine, state: { error: problem.shown }, problem })).toEqual(["report"]);
+    expect(reportFor({ ...fine, error: "Couldn't get the voices. Try again.", problem: { shown: "Couldn't get the voices. Try again.", problem: 8 } })).toBe(8);
+    // Another line now, or a problem that can't be reported (a build without the Sentry key).
+    expect(reportFor({ ...fine, error: "Nothing to read.", problem })).toBeNull();
+    expect(reportFor({ ...fine, problem })).toBeNull();
+    expect(reportFor({ ...fine, state: { error: problem.shown }, problem: { ...problem, problem: null } })).toBeNull();
+    // The engine's state comes first, as on the line.
+    expect(reportFor({ ...fine, engine: { state: "stopped" }, state: { error: problem.shown }, problem })).toBeNull();
   });
 });

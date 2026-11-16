@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import http.client
+import io
 import json
 import logging
 import os
@@ -333,7 +334,8 @@ class ServerTest(unittest.TestCase):
             with self.assertLogs("voisynk", "ERROR") as logs:
                 status, _, data = self.request("POST", "/api/cache/clear", b"{}")
         self.assertEqual(status, 500)
-        self.assertEqual(json.loads(data), {"error": "Speech cache error: boom"})
+        # Its kind only: an unexpected error's message could hold words of the text.
+        self.assertEqual(json.loads(data), {"error": "Speech cache error: RuntimeError"})
         self.assertIn("cache request failed", logs.output[0])
 
     def test_synthesizes_identical_concurrent_requests_once(self) -> None:
@@ -433,17 +435,33 @@ class ServerTest(unittest.TestCase):
             self.speak({"text": "Hi there.", "voice": "af_heart"})
             self.speak({"text": "Hi.", "voice": "zz_nobody"})
         lines = "\n".join(logs.output)
-        self.assertRegex(lines, r'made 9 characters in [\d.]+s · "Hi there\."')
-        self.assertIn('from the cache · 9 characters · "Hi there."', lines)
+        self.assertRegex(lines, r"made 9 characters in [\d.]+s · «Hi there\.»")
+        self.assertIn("from the cache · 9 characters · «Hi there.»", lines)
         self.assertIn("WARNING:voisynk.server:speech request failed: 400 Unknown voice 'zz_nobody'", lines)
 
     def test_logs_a_failed_synthesis_as_an_error(self) -> None:
         self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro gave no word timings.")))
         with self.assertLogs("voisynk.server", level="ERROR") as logs:
             self.speak({"text": "Hi.", "voice": "af_heart"})
-        [line] = logs.output
+        [about, line] = logs.output
+        # What kind of text it was, never the text: a report keeps this line.
+        self.assertEqual(about, "ERROR:voisynk.server:piece that failed: about: 3 characters · Latin · longest word 2 letters")
         self.assertTrue(line.startswith("ERROR:voisynk.server:speech request failed: 500 Kokoro gave no word timings."))
         self.assertIn("Traceback", line)  # a 500 is a bug or a Kokoro failure: keep its cause
+
+    def test_a_piece_that_cant_be_described_still_fails_with_its_own_error(self) -> None:
+        self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro gave no word timings.")))
+        with mock.patch("server.describe", side_effect=ValueError("no")), self.assertLogs("voisynk.server", level="ERROR") as logs:
+            self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertTrue(any("speech request failed: 500 Kokoro gave no word timings." in line for line in logs.output))
+
+    def test_an_unexpected_failure_answers_with_its_kind_only(self) -> None:
+        # Its message could hold words of the text; the request's answer and its first log line don't.
+        self.start(FakeSynth(fail=ValueError("words of the text")))
+        with self.assertLogs("voisynk.server", level="ERROR") as logs:
+            status, body = self.speak({"text": "Hi.", "voice": "af_heart"})
+        self.assertEqual((status, body), (500, {"error": "The speech engine failed: ValueError"}))
+        self.assertNotIn("words of the text", logs.output[1].splitlines()[0])
 
     def test_logs_plain_request_lines_only_at_debug(self) -> None:
         self.start()
@@ -639,15 +657,77 @@ class LogFormatTest(unittest.TestCase):
         self.assertEqual(self.line(logging.WARNING, "slow"), "11:05:02  WARNING  slow")
         self.assertEqual(self.line(logging.ERROR, "broke"), "11:05:02  ERROR  broke")
 
-    def test_quotes_the_start_of_a_text_on_one_line(self) -> None:
-        self.assertEqual(server.quote("Short."), '"Short."')
-        self.assertEqual(server.quote("Two\n  lines\there."), '"Two lines here."')
-        self.assertEqual(server.quote("x" * 60), '"' + "x" * 40 + '…"')
+    def test_marks_a_library_errors_message_in_a_traceback(self) -> None:
+        # Kokoro's and misaki's messages can hold words of the text: marked, a report leaves them out.
+        words = "Quorvel bramishes\nthe tindlewort"  # not on the raising line, which a traceback shows
+        try:
+            try:
+                raise ValueError(words)
+            except ValueError as err:
+                raise kokoro_engine.SynthesisError("Kokoro couldn't make speech in voice af_heart: ValueError") from err
+        except kokoro_engine.SynthesisError:
+            record = logging.LogRecord("voisynk.server", logging.ERROR, __file__, 1, "failed", None, sys.exc_info())
+        text = server.LogFormat().format(record)
+        self.assertIn("ValueError: «Quorvel bramishes the tindlewort»", text)
+        self.assertIn("SynthesisError: Kokoro couldn't make speech in voice af_heart: ValueError", text)
+        for line in text.splitlines():
+            if "«" not in line:
+                self.assertNotIn("Quorvel", line)
+                self.assertNotIn("tindlewort", line)
 
-    def test_drops_control_and_direction_characters(self) -> None:
-        quoted = server.quote("a\x1b[31mb\u202ec")
-        self.assertNotIn("\x1b", quoted)
-        self.assertNotIn("\u202e", quoted)
+    def test_marks_a_message_whole_when_another_in_the_chain_starts_the_same(self) -> None:
+        short, long = "Quorvel", "Quorvel bramishes"  # not on the raising lines, which a traceback shows
+        try:
+            try:
+                raise ValueError(long)
+            except ValueError:
+                raise ValueError(short)
+        except ValueError:
+            record = logging.LogRecord("voisynk.server", logging.ERROR, __file__, 1, "failed", None, sys.exc_info())
+        text = server.LogFormat().format(record)
+        self.assertIn("ValueError: «Quorvel bramishes»", text)
+        self.assertIn("ValueError: «Quorvel»", text)
+        self.assertNotIn("» bramishes", text)
+
+    def test_keeps_a_file_errors_message(self) -> None:
+        # An OSError says what failed with which file: no text of a reading.
+        try:
+            raise FileNotFoundError(2, "No such file or directory")
+        except OSError:
+            record = logging.LogRecord("voisynk.server", logging.ERROR, __file__, 1, "failed", None, sys.exc_info())
+        self.assertIn("FileNotFoundError: [Errno 2] No such file or directory", server.LogFormat().format(record))
+
+
+class UncaughtTest(unittest.TestCase):
+    def test_an_uncaught_error_goes_through_the_log_with_its_message_marked(self) -> None:
+        # A thread's error, or one the server would print itself, would otherwise reach the log unmarked.
+        words = "Quorvel bramishes"
+        with self.assertLogs("voisynk.server", level="ERROR") as logs:
+            try:
+                raise StopIteration(words)
+            except StopIteration:
+                server.log_uncaught(*sys.exc_info())
+        record = logs.records[0]
+        text = server.LogFormat().format(record)
+        self.assertIn("StopIteration: «Quorvel bramishes»", text)
+
+    def test_the_servers_own_errors_are_logged_not_printed(self) -> None:
+        self.assertIsNot(server.EngineServer.handle_error, server.ThreadingHTTPServer.handle_error)
+
+
+class PrintedTest(unittest.TestCase):
+    def test_says_its_encoding_as_a_text_stream_does(self) -> None:
+        self.assertEqual(server.Printed(io.StringIO()).encoding, "utf-8")
+
+
+    def test_marks_what_libraries_print(self) -> None:
+        # misaki prints words it can't say ("❌ TODO:NUM 12 $"): the engine's output is the log a report is built from.
+        out = io.StringIO()
+        printed = server.Printed(out)
+        printed.write("❌ TODO:NUM 4471 $\npart")
+        printed.write("ial line\n")
+        printed.flush()
+        self.assertEqual(out.getvalue(), "printed: «❌ TODO:NUM 4471 $»\nprinted: «partial line»\n")
 
 
 class KeepWarmTest(unittest.TestCase):
@@ -871,8 +951,11 @@ class GpuMemoryTest(unittest.TestCase):
         with mock.patch.object(kokoro_engine, "_device", "mps"), mock.patch.object(
             kokoro_engine, "_pipeline_for", return_value=self.failing
         ), mock.patch("torch.mps.empty_cache", side_effect=RuntimeError("no gpu")), tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaisesRegex(kokoro_engine.SynthesisError, "boom"):
+            with self.assertRaises(kokoro_engine.SynthesisError) as caught:
                 kokoro_engine.synthesize("Hello.", "af_heart", Path(tmp) / "out.wav")
+        # Kokoro's own message could hold words of the text: the error names its kind; the cause keeps the rest.
+        self.assertEqual(str(caught.exception), "Kokoro couldn't make speech in voice af_heart: RuntimeError")
+        self.assertEqual(str(caught.exception.__cause__), "boom")
 
     @staticmethod
     def speaking_without_timestamps(*_args, **_kwargs):
@@ -887,7 +970,7 @@ class GpuMemoryTest(unittest.TestCase):
             words = kokoro_engine.synthesize("Hello.", "af_heart", Path(tmp) / "out.wav")
             self.assertGreater((Path(tmp) / "out.wav").stat().st_size, 44)
         self.assertEqual(words, [])
-        self.assertIn("no word timestamps", logs.output[0])
+        self.assertIn("no word timestamps for «Hello.» (voice af_heart)", logs.output[0])
 
 
 class QuietPhonemizerTest(unittest.TestCase):

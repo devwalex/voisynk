@@ -2,7 +2,7 @@ import { voiceLabel } from "@voisynk/browser";
 import type { Range as TextRange } from "@voisynk/core";
 import { useEffect, useRef, useState } from "react";
 import { EngineActions } from "./EngineActions";
-import { engineActions, statusLine } from "./statusLine";
+import { engineActions, reportFor, statusLine } from "./statusLine";
 import { caretAt, clickedOffset, wordAround } from "./text";
 import type { Reading } from "./useReading";
 
@@ -131,7 +131,7 @@ export function ReadingView({
         {status && (!compact || problem) && (
           <p className={`reading-status${problem ? " problem" : ""}`}>
             {status}
-            <EngineActions actions={engineActions(reading)} />
+            <EngineActions actions={engineActions(reading)} problem={reportFor(reading)} />
           </p>
         )}
       </div>

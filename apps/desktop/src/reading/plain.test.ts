@@ -10,18 +10,19 @@ import {
   SPEECH_FAILED,
   VOICES_FAILED,
 } from "./plain";
+import type { ProblemKind } from "../tauri";
 import { UNREACHABLE } from "./statusLine";
 
-/** A log that keeps its lines. */
+/** A log that keeps what it's given: each failure's kind (which a report groups it by), what was shown, and its detail. */
 function log() {
-  const lines: string[] = [];
-  return { lines, note: (line: string) => void lines.push(line) };
+  const lines: [ProblemKind, string, string][] = [];
+  return { lines, note: (kind: ProblemKind, shown: string, detail: string) => void lines.push([kind, shown, detail]) };
 }
 
 const failing = (text: string) => () => Promise.reject(new Error(text));
 
 describe("plainEngine", () => {
-  it("says a failed request in plain words and logs the engine's own", async () => {
+  it("says a failed request in plain words and logs the engine's own, as a problem that may be reported", async () => {
     const { lines, note } = log();
     const engine = plainEngine(
       {
@@ -33,8 +34,12 @@ describe("plainEngine", () => {
     await expect(engine.voices()).rejects.toThrow(VOICES_FAILED);
     await expect(engine.synthesize({ text: "Hi", voice: "af_heart" })).rejects.toThrow(SPEECH_FAILED);
     expect(lines).toEqual([
-      "Couldn't get the voices: The speech engine at http://127.0.0.1:61234/api gave an unexpected answer to /voices.",
-      "The speech engine couldn't read a piece of text: Speech engine error: RuntimeError: MPS backend out of memory",
+      ["voices", VOICES_FAILED, "Couldn't get the voices: The speech engine at http://127.0.0.1:61234/api gave an unexpected answer to /voices."],
+      [
+        "engine-read",
+        SPEECH_FAILED,
+        "The speech engine couldn't read a piece of text: Speech engine error: RuntimeError: MPS backend out of memory",
+      ],
     ]);
   });
 
@@ -86,9 +91,9 @@ describe("plainAudio", () => {
     emit({ type: "playing" });
     expect(heard).toEqual([{ type: "error", message: PLAY_FAILED }, { type: "playing" }]);
     expect(lines).toEqual([
-      "Couldn't load the speech: Could not load audio: http://127.0.0.1:61234/api/audio/x.wav (MEDIA_ERR_SRC_NOT_SUPPORTED)",
-      "Couldn't play the speech: Could not load audio: http://127.0.0.1:61234/api/audio/x.wav (MEDIA_ERR_SRC_NOT_SUPPORTED)",
-      "Couldn't play the speech: Could not play audio: http://127.0.0.1:61234/api/audio/x.wav (MEDIA_ERR_DECODE)",
+      ["audio-play", PLAY_FAILED, "Couldn't load the speech: Could not load audio: http://127.0.0.1:61234/api/audio/x.wav (MEDIA_ERR_SRC_NOT_SUPPORTED)"],
+      ["audio-play", PLAY_FAILED, "Couldn't play the speech: Could not load audio: http://127.0.0.1:61234/api/audio/x.wav (MEDIA_ERR_SRC_NOT_SUPPORTED)"],
+      ["audio-play", PLAY_FAILED, "Couldn't play the speech: Could not play audio: http://127.0.0.1:61234/api/audio/x.wav (MEDIA_ERR_DECODE)"],
     ]);
     expect(plain.currentTime()).toBe(4.5);
   });
@@ -110,8 +115,8 @@ describe("plainCache", () => {
     await expect(cache.stats()).rejects.toThrow(CACHE_READ_FAILED);
     await expect(cache.clear()).rejects.toThrow(CACHE_CLEAR_FAILED);
     expect(lines).toEqual([
-      "Couldn't read the speech cache: Couldn't read the speech cache: [Errno 13] Permission denied",
-      "Couldn't clear the speech cache: HTTP 500",
+      ["cache-read", CACHE_READ_FAILED, "Couldn't read the speech cache: Couldn't read the speech cache: [Errno 13] Permission denied"],
+      ["cache-clear", CACHE_CLEAR_FAILED, "Couldn't clear the speech cache: HTTP 500"],
     ]);
     const down = plainCache({ stats: failing("The speech engine isn't answering. Restart it above."), clear: failing("x") }, note, [
       "The speech engine isn't answering. Restart it above.",
