@@ -75,6 +75,8 @@ struct AppState {
     versions: OnceLock<Versions>,
     /// The problem the report window shows.
     report_open: Mutex<Option<ProblemId>>,
+    /// This run's note in the data folder, removed by a normal quit (report::Running).
+    running: report::Running,
 }
 
 /// A reading under way (AppState.reading); dropping it, however the work ends, lets the next one start.
@@ -1077,6 +1079,9 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
     let quit = MenuItem::with_id(app, "quit", "Quit Voisynk", true, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(app, &[&read, &pick, &clipboard, &separator()?, &open, &settings, &separator()?, &status, &quit])?;
+    // Only in a test build (VOISYNK_TEST_CRASH set when it's built: build.rs): a way to check the crash report.
+    #[cfg(voisynk_test_crash)]
+    menu.append(&MenuItem::with_id(app, "test-crash", "Crash Voisynk (test build)", true, None::<&str>)?)?;
     // Shown above Settings… only while there's an update to install.
     let update = MenuItem::with_id(app, "update", "", true, None::<&str>)?;
     let (shown_menu, handle) = (menu.clone(), app.clone());
@@ -1128,6 +1133,8 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
                 let _ = app.emit_to("settings", "show-updates", ());
             }
             "quit" => app.exit(0),
+            #[cfg(voisynk_test_crash)]
+            "test-crash" => panic!("A test crash, asked for from the menu"),
             _ => {}
         })
         .build(app)?;
@@ -1171,11 +1178,16 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory); // menu bar only: no Dock icon
 
             let handle = app.handle().clone();
+            // First, before anything writes to the log: did the last run quit normally, and where did its log end?
+            let paths = app_paths(&handle);
+            report::catch_panics(paths.data.clone());
+            let running = report::Running::begin(&paths.data);
+            let last_log = engine::log_before_open(&paths.log, engine::LOG_LIMIT);
+            let last_log_end = std::fs::metadata(&last_log).map_or(0, |meta| meta.len());
             app.manage(Updates::default());
             let settings = load_settings(&handle);
             create_windows(&handle)?;
             let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
-            let paths = app_paths(&handle);
             let reports = Arc::new(Reports::new(report::Dsn::built_in()));
             let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin(), &paths.log, reports.clone());
             // What's missing from the app, for the log (the windows say "Part of Voisynk is missing").
@@ -1192,6 +1204,8 @@ pub fn run() {
                 let log = handle.clone();
                 report::start_sender(outbox.clone(), dsn, handle.package_info().version.to_string(), move |line| log_detail(&log, line))
             });
+            // It ended some other way: ask whether to report it (only a build with the Sentry key keeps the problem).
+            let crash = running.crashed.and_then(|started| report::keep_crash(&reports, &paths.data, started, last_log, last_log_end));
             app.manage(AppState {
                 paths,
                 engine: engine.clone(),
@@ -1210,7 +1224,11 @@ pub fn run() {
                 sender,
                 versions: OnceLock::new(),
                 report_open: Mutex::new(None),
+                running,
             });
+            if let Some(crash) = crash {
+                show_report(&handle, crash);
+            }
 
             for key in [&settings.shortcuts.read_selection, &settings.shortcuts.pick_from_screen] {
                 if let Ok(shortcut) = Shortcut::from_str(key) {
@@ -1252,6 +1270,7 @@ pub fn run() {
         .expect("error while building Voisynk")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                app.state::<AppState>().running.end(); // a normal quit: the next launch won't ask about a crash
                 updates::cancel(app); // first: stopping the engine can take seconds
                 end_highlight(app);
                 app.state::<AppState>().engine.shutdown();

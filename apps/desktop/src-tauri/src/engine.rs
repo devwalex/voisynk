@@ -70,7 +70,7 @@ pub fn is_ready(line: &str) -> bool {
 pub const LAST_LINES: usize = 12;
 
 /// How big the engine log grows before a new one starts (the old one is kept as engine.log.1).
-const LOG_LIMIT: u64 = 10 * 1024 * 1024;
+pub const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 
 /// How often setup's progress reaches the windows at most.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
@@ -801,6 +801,18 @@ fn append_line(file: &mut File, text: &str) -> std::io::Result<u64> {
     Ok(file.metadata()?.len())
 }
 
+/// Where the log at `path` will be once it's opened (`open_log`, with `limit`): `<path>.1` if that moves it, so the
+/// lines of the run before this one can be found after the engine opens the log.
+pub fn log_before_open(path: &Path, limit: u64) -> PathBuf {
+    if fs::metadata(path).is_ok_and(|meta| meta.len() > limit) {
+        let mut old = path.as_os_str().to_owned();
+        old.push(".1");
+        PathBuf::from(old)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 /// Move the log at `path` to `<path>.1` (replacing an older one) when it's over `limit` bytes, so a new one starts.
 fn rotate_log(path: &Path, limit: u64) {
     if fs::metadata(path).is_ok_and(|meta| meta.len() > limit) {
@@ -980,6 +992,18 @@ mod tests {
         assert_eq!(fs::read_to_string(&old).unwrap(), "a little too long");
 
         rotate_log(&dir.join("missing.log"), 10); // nothing to rotate: no error
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn knows_where_the_last_runs_lines_are_once_the_log_is_opened() {
+        let dir = std::env::temp_dir().join(format!("voisynk-log-before-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("engine.log");
+        fs::write(&log, "short").unwrap();
+        assert_eq!(log_before_open(&log, 10), log);
+        fs::write(&log, "a little too long").unwrap();
+        assert_eq!(log_before_open(&log, 10), dir.join("engine.log.1"), "opening it moves it there");
         fs::remove_dir_all(&dir).unwrap();
     }
 

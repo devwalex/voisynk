@@ -155,13 +155,18 @@ impl Reports {
     /// Keep a problem just logged (`log_end`: where `log` ended right after it); its id, or None in a build that
     /// can't report.
     pub fn keep(&self, kind: Kind, shown: &str, detail: &str, log: PathBuf, log_end: u64) -> Option<ProblemId> {
+        self.keep_at(kind, shown, detail, SystemTime::now(), log, log_end)
+    }
+
+    /// `keep`, for a problem that happened `at`.
+    pub fn keep_at(&self, kind: Kind, shown: &str, detail: &str, at: SystemTime, log: PathBuf, log_end: u64) -> Option<ProblemId> {
         self.dsn.as_ref()?;
         let id = {
             let mut next = self.next.lock().unwrap();
             *next += 1;
             *next - 1
         };
-        let problem = Problem { id, kind, shown: shown.into(), detail: detail.into(), at: SystemTime::now(), log, log_end };
+        let problem = Problem { id, kind, shown: shown.into(), detail: detail.into(), at, log, log_end };
         let mut problems = self.problems.lock().unwrap();
         problems.push_back(problem);
         if problems.len() > KEPT {
@@ -780,6 +785,75 @@ pub fn start_sender(outbox: Outbox, dsn: Dsn, version: String, log: impl Fn(&str
     Sender(wake)
 }
 
+// MARK: - crashes
+
+/// What the report window says about a run that ended unexpectedly.
+pub const CRASHED: &str = "Voisynk quit unexpectedly last time.";
+
+/// The note a run keeps in the data folder while it runs (`running`: its process and when it started). A normal quit
+/// removes it, so a launch that finds it knows the last run ended some other way: a panic, a native crash, being
+/// killed for memory, a Force Quit or a power cut.
+pub struct Running {
+    path: PathBuf,
+    /// When the last run started, if it ended unexpectedly.
+    pub crashed: Option<SystemTime>,
+}
+
+impl Running {
+    /// At launch, before anything writes to the log: look for the last run's note, then write this run's.
+    pub fn begin(data: &Path) -> Running {
+        let path = data.join("running");
+        let crashed = fs::read(&path).ok().map(|bytes| {
+            let started = serde_json::from_slice::<Value>(&bytes).ok().and_then(|note| note["started"].as_u64());
+            started.map_or(UNIX_EPOCH, |secs| UNIX_EPOCH + Duration::from_secs(secs))
+        });
+        let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        let _ = fs::create_dir_all(data);
+        let _ = fs::write(&path, json!({ "pid": std::process::id(), "started": started }).to_string());
+        Running { path, crashed }
+    }
+
+    /// A normal quit (RunEvent::Exit).
+    pub fn end(&self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Write down a panic in Voisynk's Rust as `<data>/crash.json`: when, where in the code (file and line), and its
+/// message, cleaned as a report's lines are. Then the default hook runs (release builds unwind, so this always runs).
+pub fn catch_panics(data: PathBuf) {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let place = info.location().map(|at| format!("{}:{}", at.file(), at.line())).unwrap_or_default();
+        let payload = info.payload();
+        let message = payload.downcast_ref::<&str>().map(|said| said.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_default();
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        let note = json!({ "time": time, "place": place, "message": clean(&message).unwrap_or_default() });
+        let _ = fs::create_dir_all(&data);
+        let _ = fs::write(data.join("crash.json"), note.to_string());
+        default(info);
+    }));
+}
+
+/// The last run, which started at `started`, ended unexpectedly: keep a crash problem, from its panic note (if it left
+/// one during that run) and the log as it ended (`log`, up to `log_end`). The panic note is removed, so the crash is
+/// asked about once. Its id, or None in a build that can't report.
+pub fn keep_crash(reports: &Reports, data: &Path, started: SystemTime, log: PathBuf, log_end: u64) -> Option<ProblemId> {
+    let path = data.join("crash.json");
+    let note = fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let _ = fs::remove_file(&path);
+    let panicked = note.and_then(|note| {
+        let at = UNIX_EPOCH + Duration::from_secs(note["time"].as_u64()?);
+        let (place, message) = (note["place"].as_str()?, note["message"].as_str()?);
+        // A panic on a worker thread doesn't end the app: one from before the last run started isn't this crash.
+        (at >= started).then(|| (at, format!("Panicked at {place}: {message}")))
+    });
+    // When it happened: the panic, else the log's last line, else the last run's start.
+    let at = panicked.as_ref().map(|(at, _)| *at).or_else(|| fs::metadata(&log).and_then(|meta| meta.modified()).ok()).unwrap_or(started);
+    let detail = panicked.map(|(_, detail)| detail).unwrap_or_default();
+    reports.keep_at(Kind::Crash, CRASHED, &detail, at, log, log_end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1330,5 +1404,82 @@ mod tests {
         sender.wake();
         assert!(sent(2), "once stored");
         fs::remove_dir_all(&outbox.dir).unwrap();
+    }
+
+    // MARK: crashes
+
+    fn data_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("voisynk-crash-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_run_that_did_not_quit_normally_is_found_at_the_next_launch() {
+        let data = data_dir("running");
+        let first = Running::begin(&data);
+        assert_eq!(first.crashed, None, "the first launch");
+        let note: Value = serde_json::from_slice(&fs::read(data.join("running")).unwrap()).unwrap();
+        assert_eq!(note["pid"], std::process::id());
+        // It ended some other way: the next launch finds the note, and when that run started.
+        let second = Running::begin(&data);
+        assert_eq!(second.crashed, Some(UNIX_EPOCH + Duration::from_secs(note["started"].as_u64().unwrap())));
+        second.end(); // a normal quit
+        assert!(!data.join("running").exists());
+        assert_eq!(Running::begin(&data).crashed, None);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_crash_is_reported_from_its_panic_note_and_the_log_as_it_ended() {
+        let data = data_dir("problem");
+        let log = data.join("engine.log");
+        fs::write(&log, "18:41:02  engine on http://127.0.0.1:1 · device cpu · cache /c\n── 18:43:36 · New reading from Safari · Heart · 9 characters ──\n   «Hi there.»\n").unwrap();
+        let end = fs::metadata(&log).unwrap().len();
+        let started = SystemTime::now() - Duration::from_secs(60);
+        let note = json!({ "time": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(), "place": "src/lib.rs:12", "message": "index out of bounds" });
+        fs::write(data.join("crash.json"), note.to_string()).unwrap();
+        let reports = Reports::new(Dsn::parse("https://k@sentry.example/1"));
+        let id = keep_crash(&reports, &data, started, log.clone(), end).unwrap();
+        let problem = reports.problem(id).unwrap();
+        assert_eq!((problem.kind, problem.shown.as_str()), (Kind::Crash, "Voisynk quit unexpectedly last time."));
+        assert_eq!(problem.detail, "Panicked at src/lib.rs:12: index out of bounds");
+        assert!(!data.join("crash.json").exists(), "asked once: it isn't asked about again");
+        let report = reports.report(id, &versions()).unwrap();
+        assert_eq!(report.lines.lines.as_ref().unwrap().len(), 2, "the log as it ended, without what was read");
+        assert_eq!(report.event("x", false)["level"], "fatal");
+        // A native crash, a Force Quit or a power cut leaves no panic note; a panic in a run that then quit normally
+        // left one that isn't about this crash.
+        let stale = json!({ "time": 1, "place": "src/old.rs:1", "message": "old" });
+        fs::write(data.join("crash.json"), stale.to_string()).unwrap();
+        let id = keep_crash(&reports, &data, started, log.clone(), end).unwrap();
+        assert_eq!(reports.problem(id).unwrap().detail, "");
+        assert!(!data.join("crash.json").exists());
+        // Without the Sentry key: nothing to ask.
+        assert_eq!(keep_crash(&Reports::new(None), &data, started, log, end), None);
+        fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_panic_writes_where_it_happened_and_its_cleaned_message() {
+        if let Some(data) = std::env::var_os("VOISYNK_TEST_PANIC_INTO") {
+            catch_panics(PathBuf::from(data));
+            panic!("couldn't read '/Users/sam/notes.txt' for «Quorvel bramishes»");
+        }
+        // In a child process (this test again), so the panic ends that process, not this one.
+        let data = data_dir("panic");
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "report::tests::a_panic_writes_where_it_happened_and_its_cleaned_message", "--test-threads=1"])
+            .env("VOISYNK_TEST_PANIC_INTO", &data)
+            .output()
+            .unwrap();
+        assert!(!child.status.success());
+        let note: Value = serde_json::from_slice(&fs::read(data.join("crash.json")).unwrap()).unwrap();
+        assert!(note["place"].as_str().unwrap().starts_with("src/report.rs:"), "{note}");
+        assert_eq!(note["message"], "couldn't read [text] for [text]");
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        assert!(now - note["time"].as_u64().unwrap() < 60);
+        fs::remove_dir_all(data).unwrap();
     }
 }
