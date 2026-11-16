@@ -79,6 +79,8 @@ pub struct Dsn {
     pub key: String,
     /// The host, with its port if the DSN has one.
     pub host: String,
+    /// What comes between the host and the project, for a self-hosted Sentry under a path ("/sentry"); usually "".
+    pub path: String,
     pub project: String,
 }
 
@@ -89,12 +91,13 @@ impl Dsn {
         let (key, place) = rest.split_once('@')?;
         let key = key.split(':').next()?; // an old DSN's ":secret" isn't needed
         let (host, path) = place.split_once('/')?;
-        let project = path.trim_end_matches('/').rsplit('/').next()?;
+        let (prefix, project) = path.trim_end_matches('/').rsplit_once('/').unwrap_or(("", path.trim_end_matches('/')));
         let fine = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || "-._:".contains(c));
-        if !["https", "http"].contains(&scheme) || !fine(key) || !fine(host) || !fine(project) {
+        if !["https", "http"].contains(&scheme) || !fine(key) || !fine(host) || !fine(project) || !prefix.split('/').all(|part| part.is_empty() || fine(part)) {
             return None;
         }
-        Some(Dsn { scheme: scheme.into(), key: key.into(), host: host.into(), project: project.into() })
+        let path = if prefix.is_empty() { String::new() } else { format!("/{}", prefix.trim_matches('/')) };
+        Some(Dsn { scheme: scheme.into(), key: key.into(), host: host.into(), path, project: project.into() })
     }
 
     /// The Sentry key this copy of the app was built with, if any.
@@ -104,7 +107,7 @@ impl Dsn {
 
     /// Where an envelope is posted.
     pub fn url(&self) -> String {
-        format!("{}://{}/api/{}/envelope/", self.scheme, self.host, self.project)
+        format!("{}://{}{}/api/{}/envelope/", self.scheme, self.host, self.path, self.project)
     }
 
     /// The X-Sentry-Auth header.
@@ -182,6 +185,11 @@ pub fn clean(line: &str) -> Option<String> {
 /// 4. an error's message becomes [text], after its kind (`ValueError: [text]`), except the engine's own;
 /// 5. the home folder becomes ~.
 pub fn clean_in(line: &str, home: &str) -> Option<String> {
+    clean_marked(line, home).map(|(line, _)| line)
+}
+
+/// `clean_in`, and whether an error's message was left out: the lines after it may hold the rest of that message.
+fn clean_marked(line: &str, home: &str) -> Option<(String, bool)> {
     if line.starts_with("   «") {
         return None;
     }
@@ -201,7 +209,8 @@ pub fn clean_in(line: &str, home: &str) -> Option<String> {
         }
     }
     kept.push_str(&unquoted(rest));
-    Some(without_home(&error_kind_only(&kept), home))
+    let (kept, blanked) = error_kind_only(&kept);
+    Some((without_home(&kept, home), blanked))
 }
 
 /// The words of an error's kinds: `ValueError: …`, `misaki.en.TokenError: …`, `UserWarning: …`.
@@ -209,57 +218,102 @@ const ERROR_KINDS: [&str; 5] = ["Error", "Exception", "Warning", "Exit", "Interr
 /// The engine's own error, whose message says only the voice and the kind of failure (kokoro_engine.py).
 const OUR_ERROR: &str = "SynthesisError";
 
-/// `line` with an error's message as [text], after its kind: Kokoro's and misaki's own messages can hold words of the
-/// text without quotes, so only where it failed (the traceback) and what kind of error it was stay.
-fn error_kind_only(line: &str) -> String {
+/// `line` with an error's message as [text], after its kind, and whether one was: Kokoro's and misaki's own messages
+/// can hold words of the text without quotes, so only where it failed (the traceback) and what kind of error it was
+/// stay. The engine's own error keeps its message (the voice and the kind of failure), but not another error after it.
+fn error_kind_only(line: &str) -> (String, bool) {
     let mut from = 0;
     while let Some(at) = line[from..].find(": ").map(|at| from + at) {
         let kind_start = line[..at].rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.')).map_or(0, |i| i + 1);
         let kind = &line[kind_start..at];
         let name = kind.rsplit('.').next().unwrap_or(kind);
         let starts_as_a_name = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
-        if starts_as_a_name && ERROR_KINDS.iter().any(|ending| name.ends_with(ending)) {
-            if name == OUR_ERROR {
-                return line.to_string();
-            }
-            return format!("{}: {TEXT}", &line[..at]);
+        if starts_as_a_name && name != OUR_ERROR && ERROR_KINDS.iter().any(|ending| name.ends_with(ending)) {
+            return (format!("{}: {TEXT}", &line[..at]), true);
         }
         from = at + 2;
     }
-    line.to_string()
+    (line.to_string(), false)
 }
 
-/// `part` with anything in "…" or '…' as [text], unless it's a traceback's frame line (`  File "…", line 3, in x`),
-/// whose quotes hold a file. A quote opens where a word doesn't go on before it (so "couldn't" isn't one) and closes
-/// where a word doesn't go on after it.
+/// Where a part of the log starts that isn't the rest of an error's message: a line of the engine (its time), a
+/// traceback and its frames, the line between two chained errors, or the app's own note.
+fn starts_a_part(line: &str) -> bool {
+    let timed = line.len() >= 10 && line.as_bytes()[..8].iter().enumerate().all(|(i, b)| if i % 3 == 2 { *b == b':' } else { b.is_ascii_digit() });
+    timed
+        || line.starts_with("Traceback (most recent call last):")
+        || line.starts_with("  File \"")
+        || line.starts_with("During handling of the above exception")
+        || line.starts_with("The above exception was the direct cause")
+        || line.starts_with("── ")
+}
+
+/// Quotes, each with what closes it: Python's and the shell's, Markdown's and serde's backticks, and curly ones.
+const QUOTES: [(char, char); 5] = [('"', '"'), ('\'', '\''), ('`', '`'), ('“', '”'), ('‘', '’')];
+/// What can come just before a Python string's quote (b'…', u"…", rb'…', f"…").
+const STRING_PREFIXES: &str = "bBuUrRfF";
+
+/// `part` with anything quoted as [text], unless it's a traceback's frame line (`  File "…", line 3, in x`), whose
+/// quotes hold a file. A quote opens where a word doesn't go on before it (so "couldn't" isn't one), or after a
+/// Python string's prefix, and closes where a word doesn't go on after it and no \ comes before it. One that never
+/// closes cuts the line there, as an unclosed « does.
 fn unquoted(part: &str) -> String {
     if part.trim_start().starts_with("File \"") && part.contains("\", line ") {
         return part.to_string();
     }
     let chars: Vec<char> = part.chars().collect();
-    let mut out = String::new();
+    let word = |i: usize| chars.get(i).is_some_and(|c| c.is_alphanumeric());
+    let mut out: Vec<char> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        let opens = (c == '"' || c == '\'') && (i == 0 || !chars[i - 1].is_alphanumeric());
-        let close = opens.then(|| (i + 1..chars.len()).find(|&j| chars[j] == c && chars.get(j + 1).is_none_or(|next| !next.is_alphanumeric()))).flatten();
-        match close {
+        let Some(&(_, closer)) = QUOTES.iter().find(|(opener, _)| *opener == c) else {
+            out.push(c);
+            i += 1;
+            continue;
+        };
+        // A Python string's prefix: 1 or 2 of its letters, with no word before them.
+        let prefix = (1..=2)
+            .find(|&n| i >= n && chars[i - n..i].iter().all(|p| STRING_PREFIXES.contains(*p)) && (i == n || !word(i - n - 1)))
+            .filter(|_| c == '"' || c == '\'');
+        let opens = prefix.is_some() || i == 0 || !word(i - 1);
+        if !opens {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let escaped = |j: usize| chars[..j].iter().rev().take_while(|p| **p == '\\').count() % 2 == 1;
+        match (i + 1..chars.len()).find(|&j| chars[j] == closer && !escaped(j) && !word(j + 1)) {
             Some(close) => {
-                out.push_str(TEXT);
+                out.truncate(out.len() - prefix.unwrap_or(0));
+                out.extend(TEXT.chars());
                 i = close + 1;
             }
             None => {
-                out.push(c);
-                i += 1;
+                out.truncate(out.len() - prefix.unwrap_or(0));
+                break;
             }
         }
     }
-    out
+    out.into_iter().collect()
 }
 
 /// `text` with the home folder, and any other /Users/<name>, as ~.
 fn without_home(text: &str, home: &str) -> String {
-    let mut text = if home.len() > 1 { text.replace(home, "~") } else { text.to_string() };
+    let mut text = text.to_string();
+    if home.len() > 1 {
+        // Only where the folder's name ends: /Users/sam isn't the start of /Users/samantha.
+        let mut from = 0;
+        while let Some(at) = text[from..].find(home).map(|at| from + at) {
+            let after = text[at + home.len()..].chars().next();
+            if after.is_none_or(|c| c == '/' || c.is_whitespace() || "\"':,;)]".contains(c)) {
+                text.replace_range(at..at + home.len(), "~");
+                from = at + 1;
+            } else {
+                from = at + home.len();
+            }
+        }
+    }
     while let Some(start) = text.find("/Users/") {
         let name = &text[start + "/Users/".len()..];
         let end = name.find(|c: char| c == '/' || c.is_whitespace() || "\"':,;)]".contains(c)).unwrap_or(name.len());
@@ -285,16 +339,33 @@ pub fn choose_lines(log: std::io::Result<Vec<u8>>, end: u64) -> Lines {
     let end = (end as usize).min(bytes.len());
     let text = String::from_utf8_lossy(&bytes[..end]);
     let all: Vec<&str> = text.lines().collect();
+    let home = home();
     let first = all.len().saturating_sub(LINES);
-    let last_start = all.iter().rposition(|line| crate::engine::engine_url(line).is_some());
-    let device = last_start.and_then(|i| device_of(all[i]));
-    let start = last_start.filter(|&i| i < first).and_then(|i| clean(all[i]));
-    let mut lines: Vec<String> = all[first..].iter().filter_map(|line| clean(line)).collect();
-    let size = |lines: &[String]| start.as_ref().map_or(0, |start| start.len() + 1) + lines.iter().map(|line| line.len() + 1).sum::<usize>();
+    // The engine's last start: a line that's still one once cleaned (read text that looks like one is marked).
+    let started = |line: &&str| crate::engine::engine_url(line).is_some() && clean_in(line, &home).is_some_and(|line| crate::engine::engine_url(&line).is_some());
+    let last_start = all.iter().rposition(started);
+    let start_line = last_start.and_then(|i| clean_in(all[i], &home));
+    let device = start_line.as_deref().and_then(device_of);
+    // Each line cleaned; after an error's message, the lines that go on with it are left out too.
+    let mut lines: Vec<(usize, String)> = Vec::new();
+    let mut in_message = false;
+    for (i, line) in all.iter().enumerate().skip(first) {
+        if in_message && !starts_a_part(line) {
+            continue;
+        }
+        in_message = false;
+        if let Some((cleaned, blanked)) = clean_marked(line, &home) {
+            lines.push((i, cleaned));
+            in_message = blanked;
+        }
+    }
+    let size = |lines: &[(usize, String)]| start_line.as_ref().map_or(0, |start| start.len() + 1) + lines.iter().map(|(_, line)| line.len() + 1).sum::<usize>();
     while !lines.is_empty() && size(&lines) > LINES_LIMIT {
         lines.remove(0);
     }
-    Lines { start, lines: Some(lines), device }
+    // Before the 80, or cut from them: shown on its own, so the device sent is one the report shows.
+    let start = last_start.filter(|i| !lines.iter().any(|(j, _)| j == i)).and(start_line);
+    Lines { start, lines: Some(lines.into_iter().map(|(_, line)| line).collect()), device }
 }
 
 /// The device ("mps", "cpu", "auto") in the engine's start line ("engine on http://… · device mps · cache …").
@@ -354,7 +425,7 @@ impl Report {
         Report {
             kind: problem.kind,
             at: problem.at,
-            message: problem.shown.clone(),
+            message: clean(&problem.shown).unwrap_or_default(),
             detail: clean(&problem.detail).unwrap_or_default(),
             lines: choose_lines(log, problem.log_end),
             versions: versions.clone(),
@@ -474,6 +545,8 @@ const RETRY_EVERY: Duration = Duration::from_secs(30);
 const ONLINE_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a 429 without a readable Retry-After keeps the sender waiting.
 const RETRY_AFTER_DEFAULT: Duration = Duration::from_secs(60);
+/// The longest wait Sentry can ask for: a later time than the clock can hold would stop the sender.
+const RETRY_AFTER_LIMIT: Duration = Duration::from_secs(3600);
 /// How much of Sentry's reason for refusing a report goes to the log.
 const REASON_LIMIT: usize = 200;
 
@@ -495,7 +568,9 @@ impl Outbox {
         let id = id.ok_or_else(|| io::Error::other("the event has no id"))?;
         fs::create_dir_all(&self.dir)?;
         let part = self.dir.join(format!("{id}.json.part"));
-        fs::write(&part, serde_json::to_vec(event)?)?;
+        let mut file = fs::File::create(&part)?;
+        io::Write::write_all(&mut file, &serde_json::to_vec(event)?)?;
+        file.sync_all()?; // on disk before its name says it's whole: a power cut can't leave an empty report
         fs::rename(&part, self.dir.join(format!("{id}.json")))
     }
 
@@ -549,7 +624,10 @@ pub enum Sent {
 pub fn outcome(status: u16, retry_after: Option<&str>, body: &[u8]) -> Sent {
     match status {
         200..=299 => Sent::Delivered,
-        429 => Sent::Later { after: Some(retry_after.and_then(|after| after.trim().parse().ok()).map_or(RETRY_AFTER_DEFAULT, Duration::from_secs)) },
+        429 => {
+            let after = retry_after.and_then(|after| after.trim().parse().ok()).map_or(RETRY_AFTER_DEFAULT, Duration::from_secs);
+            Sent::Later { after: Some(after.min(RETRY_AFTER_LIMIT)) }
+        }
         500..=599 => Sent::Later { after: None },
         _ => {
             let reason = String::from_utf8_lossy(body);
@@ -571,7 +649,12 @@ pub fn send(dsn: &Dsn, version: &str, event: &Value) -> Sent {
     }
     let body = envelope(event, SystemTime::now());
     let request = async {
-        let client = reqwest::Client::builder().timeout(SEND_TIMEOUT).user_agent(format!("voisynk/{version}")).build()?;
+        // No redirects: a report goes to the Sentry the app was built with, and nowhere else.
+        let client = reqwest::Client::builder()
+            .timeout(SEND_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(format!("voisynk/{version}"))
+            .build()?;
         let response = client
             .post(dsn.url())
             .header("X-Sentry-Auth", dsn.auth(version))
@@ -675,9 +758,24 @@ mod tests {
             "~/lib/misaki/en.py:440: UserWarning: [text]"
         );
         assert_eq!(cleaned("18:43:36  could not keep the voice ready: KeyError: tindlewort").unwrap(), "18:43:36  could not keep the voice ready: KeyError: [text]");
-        // The engine's own error says only the voice and the kind of failure: it stays whole.
+        // The engine's own error says only the voice and the kind of failure: it stays whole, but not what follows it.
         let ours = "kokoro_engine.SynthesisError: Kokoro couldn't make speech in voice af_heart: RuntimeError";
         assert_eq!(cleaned(ours).unwrap(), ours);
+        assert_eq!(cleaned(&format!("{ours}: ValueError: Quorvel")).unwrap(), format!("{ours}: [text]"));
+        // Python's string prefixes, escaped quotes, curly quotes and backticks are quotes too.
+        assert_eq!(cleaned("got b'Quorvel bramishes' from it").unwrap(), "got [text] from it");
+        assert_eq!(cleaned("u\"Quorvel\" r'tindlewort' rb'x' f\"y\"").unwrap(), "[text] [text] [text] [text]");
+        assert_eq!(cleaned("saw 'it\\' Quorvel\"' here").unwrap(), "saw [text] here");
+        assert_eq!(cleaned("said “Quorvel bramishes” and ‘tindlewort’").unwrap(), "said [text] and [text]");
+        assert_eq!(cleaned("unknown variant `Quorvel`, expected one of `a`").unwrap(), "unknown variant [text], expected one of [text]");
+        // A quote that never closes cuts the line, as an unclosed « does; an apostrophe inside a word isn't one.
+        assert_eq!(cleaned("unknown word 'Quorvel bramishes").unwrap(), "unknown word ");
+        assert_eq!(cleaned("it's the users' turn, isn't it").unwrap(), "it's the users' turn, isn't it");
+        // A file's name says what was read: the reading header marks it.
+        assert_eq!(
+            cleaned("── 18:43:36 · New reading from the file «Letter to my lawyer.txt» · Heart · 12 characters ──").unwrap(),
+            "── 18:43:36 · New reading from the file [text] · Heart · 12 characters ──"
+        );
         // A traceback keeps its files; the home folder is ~.
         assert_eq!(
             cleaned("  File \"/Users/sam/Voisynk/kokoro_engine.py\", line 190, in synthesize").unwrap(),
@@ -685,6 +783,8 @@ mod tests {
         );
         assert_eq!(cleaned("cache /Users/sam/Library/Caches/Voisynk/speech").unwrap(), "cache ~/Library/Caches/Voisynk/speech");
         assert_eq!(cleaned("Couldn't read /Users/alex/notes.txt: denied").unwrap(), "Couldn't read ~/notes.txt: denied");
+        assert_eq!(cleaned("Couldn't read /Users/samantha/notes.txt").unwrap(), "Couldn't read ~/notes.txt", "not ~antha");
+        assert_eq!(clean_in("cache /home/sam/x and /home/samantha/y", "/home/sam").unwrap(), "cache ~/x and /home/samantha/y");
         // Nothing else changes.
         for line in [
             "── 18:43:36 · New reading from Safari · Heart · 1,204 characters ──",
@@ -728,6 +828,38 @@ mod tests {
         // No start line at all.
         let bytes = log(10, None);
         assert_eq!(choose_lines(Ok(bytes.clone()), bytes.len() as u64), Lines { start: None, lines: Some((1..=10).map(|n| format!("line {n}")).collect()), device: None });
+    }
+
+    #[test]
+    fn leaves_out_the_rest_of_an_errors_message_on_the_lines_after_it() {
+        let bytes = b"Traceback (most recent call last):\n  File \"/Users/sam/x.py\", line 3, in f\nValueError: Quorvel\nbramishes the\n\n  tindlewort\n\nThe above exception was the direct cause of the following exception:\n\nkokoro_engine.SynthesisError: Kokoro couldn't make speech in voice af_heart: ValueError\n18:43:37  next line\n".to_vec();
+        let lines = choose_lines(Ok(bytes.clone()), bytes.len() as u64).lines.unwrap();
+        assert_eq!(
+            lines,
+            [
+                "Traceback (most recent call last):",
+                "  File \"~/x.py\", line 3, in f",
+                "ValueError: [text]",
+                "The above exception was the direct cause of the following exception:",
+                "",
+                "kokoro_engine.SynthesisError: Kokoro couldn't make speech in voice af_heart: ValueError",
+                "18:43:37  next line",
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_the_device_only_from_the_engines_own_start_line() {
+        // A reading whose text looks like a start line is marked, so it's no start line once cleaned.
+        let bytes = "18:41:02  engine on http://127.0.0.1:53211 · device mps · cache x\n18:41:05  made 9 characters · «engine on http://127.0.0.1:5 · device Quorvel»\n".as_bytes().to_vec();
+        let chosen = choose_lines(Ok(bytes.clone()), bytes.len() as u64);
+        assert_eq!(chosen.device.as_deref(), Some("mps"));
+        // The start line cut by the 16 KB limit comes back as the engine's last start, so the tag matches the preview.
+        let mut bytes = "18:41:02  engine on http://127.0.0.1:53211 · device cpu · cache x\n".as_bytes().to_vec();
+        bytes.extend((1..=79).map(|n| format!("{n:03} {}\n", "x".repeat(496))).collect::<String>().into_bytes());
+        let chosen = choose_lines(Ok(bytes.clone()), bytes.len() as u64);
+        assert_eq!(chosen.start.as_deref(), Some("18:41:02  engine on http://127.0.0.1:53211 · device cpu · cache x"));
+        assert_eq!(chosen.device.as_deref(), Some("cpu"));
     }
 
     #[test]
@@ -846,7 +978,9 @@ mod tests {
     #[test]
     fn reads_the_sentry_key() {
         let dsn = Dsn::parse("https://abc123@o45.ingest.us.sentry.io/678").unwrap();
-        assert_eq!(dsn, Dsn { scheme: "https".into(), key: "abc123".into(), host: "o45.ingest.us.sentry.io".into(), project: "678".into() });
+        assert_eq!(dsn, Dsn { scheme: "https".into(), key: "abc123".into(), host: "o45.ingest.us.sentry.io".into(), path: String::new(), project: "678".into() });
+        // A self-hosted Sentry under a path keeps it.
+        assert_eq!(Dsn::parse("https://k@example.org/sentry/9").unwrap().url(), "https://example.org/sentry/api/9/envelope/");
         assert_eq!(dsn.url(), "https://o45.ingest.us.sentry.io/api/678/envelope/");
         assert_eq!(dsn.auth("0.2.0"), "Sentry sentry_version=7, sentry_key=abc123, sentry_client=voisynk/0.2.0");
         assert_eq!(dsn.address(), "o45.ingest.us.sentry.io:443");
@@ -1043,6 +1177,18 @@ mod tests {
         assert_eq!(outcome(429, Some("Wed, 21 Oct 2026 07:28:00 GMT"), b""), Sent::Later { after: Some(Duration::from_secs(60)) });
         assert_eq!(outcome(502, None, b"bad gateway"), Sent::Later { after: None });
         assert_eq!(outcome(413, None, b" too big \n"), Sent::Refused("413: too big".into()));
+        // At most an hour, whatever Sentry says: a sum past the end of time would stop the sender.
+        assert_eq!(outcome(429, Some("18446744073709551615"), b""), Sent::Later { after: Some(Duration::from_secs(3600)) });
+        // A redirect isn't followed: posting a report again elsewhere isn't what the person agreed to.
+        assert!(matches!(outcome(307, None, b""), Sent::Refused(_)));
+    }
+
+    #[test]
+    fn cleans_the_message_shown_too() {
+        let mut shown = problem(Kind::EngineStopped, "");
+        shown.shown = "Couldn't open «Letter.txt» in /Users/sam/Documents".into();
+        let report = Report::build(&shown, Ok(vec![]), &versions());
+        assert_eq!(report.message.replace(&home(), "~"), "Couldn't open [text] in ~/Documents");
     }
 
     #[test]

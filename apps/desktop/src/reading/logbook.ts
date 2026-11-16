@@ -11,11 +11,18 @@ function clock(now: Date): string {
   return [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
+/** `text` as it goes between « and »: its own « and » become ‹ and ›, so it can't end the mark early. */
+function marked(text: string): string {
+  return text.replaceAll("«", "‹").replaceAll("»", "›");
+}
+
 /** "from Safari", or "from the clipboard" / "from the screen" for the panel's two non-app sources. */
 function from(source: string): string {
   if (source === "Clipboard") return "from the clipboard";
   if (source === "Screen") return "from the screen";
   if (!source.trim()) return "from an app";
+  // A file's name can say what was read: marked, as the text is, so a report leaves it out.
+  if (source.startsWith("the file ")) return `from the file «${marked(source.slice("the file ".length))}»`;
   return `from ${source}`;
 }
 
@@ -24,7 +31,7 @@ function from(source: string): string {
  * a report keeps. Inside the quote, « and » become ‹ and ›, so the text can't end the mark early. */
 export function readingHeader(now: Date, source: string, voice: string, text: string): string {
   // Control characters become spaces, as the engine's quote has them.
-  const flat = text.replace(/\p{Cc}/gu, " ").split(/\s+/).filter(Boolean).join(" ").replaceAll("«", "‹").replaceAll("»", "›");
+  const flat = marked(text.replace(/\p{Cc}/gu, " ").split(/\s+/).filter(Boolean).join(" "));
   // By code points, as the engine counts: a cut through an emoji would leave half of it in the log.
   const points = [...flat];
   const start = points.length > QUOTE_LENGTH ? `${points.slice(0, QUOTE_LENGTH).join("")}…` : flat;

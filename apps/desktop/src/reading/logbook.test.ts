@@ -24,6 +24,12 @@ describe("readingHeader", () => {
     expect(header.split("\n")[2]).toBe(`   «${"😀".repeat(70)}…»`);
   });
 
+  it("marks a file's name, which can say what was read, so a report leaves it out", () => {
+    expect(readingHeader(at, "the file Letter «to» my lawyer.txt", "Heart", "Hi.")).toContain(
+      "New reading from the file «Letter ‹to› my lawyer.txt» · Heart",
+    );
+  });
+
   it("names the clipboard and the screen as places, and counts with separators", () => {
     expect(readingHeader(at, "Clipboard", "Heart", "Hi.")).toContain("New reading from the clipboard ·");
     expect(readingHeader(at, "Screen", "Heart", "Hi.")).toContain("New reading from the screen ·");
