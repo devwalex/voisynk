@@ -5,7 +5,7 @@ import { engineSummary } from "../reading/setup";
 import { settingsActions, waitingForInternet } from "../reading/statusLine";
 import {
   commands,
-  logDetail,
+  logProblem,
   message,
   type EngineStatus,
   type HighlightSettings,
@@ -63,8 +63,9 @@ export function SettingsWindow() {
     // An event heard is at least as new as the first fetch's answer, which then mustn't overwrite it.
     let heard = false;
     commands.getSettings().then(show, (err) => {
-      logDetail(`Couldn't load the settings: ${message(err)}`);
-      setProblem("Couldn't load the settings. Try again.");
+      const shown = "Couldn't load the settings. Try again.";
+      void logProblem("settings-load", shown, `Couldn't load the settings: ${message(err)}`);
+      setProblem(shown);
     });
     const stops = [
       listen<Settings>("settings-changed", (event) => show(event.payload)),

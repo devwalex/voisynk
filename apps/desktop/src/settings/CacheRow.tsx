@@ -1,7 +1,7 @@
 import { createHttpCache, type CacheCleared } from "@voisynk/browser";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { plainCache } from "../reading/plain";
-import { logDetail, message, type EngineStatus } from "../tauri";
+import { message, problemLog, type EngineStatus } from "../tauri";
 import { cacheSummary, type CacheState } from "./cache";
 
 // Not the reading windows' UNREACHABLE: there, Restart is below the message; in Settings it is above this row.
@@ -11,7 +11,7 @@ const CACHE_UNREACHABLE = "The speech engine isn't answering. Restart it above."
 export function CacheRow({ engine }: { engine: EngineStatus }) {
   const url = engine.state === "ready" ? engine.url : null;
   const cache = useMemo(
-    () => (url ? plainCache(createHttpCache(`${url}/api`, { unreachable: CACHE_UNREACHABLE }), logDetail, [CACHE_UNREACHABLE]) : null),
+    () => (url ? plainCache(createHttpCache(`${url}/api`, { unreachable: CACHE_UNREACHABLE }), problemLog(), [CACHE_UNREACHABLE]) : null),
     [url],
   );
   const [state, setState] = useState<CacheState>({ state: "unavailable" });

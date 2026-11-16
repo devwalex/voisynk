@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -25,24 +25,26 @@ use tauri::{AppHandle, Emitter};
 
 use crate::catalog::{self, FileEntry};
 use crate::download::{self, Failure, Stop};
+use crate::report::{self, Kind, ProblemId, Reports};
 use crate::setup::{self, Install, Needs, Step};
 
 /// After this many minutes without reading, the engine speaks a short word to stay in memory (about 0.5 s of work).
 const KEEP_WARM_MINUTES: &str = "3";
 
-/// What the windows show about the engine; emitted as "engine-status" on every change.
+/// What the windows show about the engine; emitted as "engine-status" on every change. A failure carries the problem
+/// it was logged as (`problem`), when it can be reported: the windows then offer Report.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum EngineStatus {
     /// Setting the engine up: `step`, and for the files `done` of `total` bytes. `update`: an earlier install existed.
     Installing { step: Step, done: u64, total: u64, update: bool },
-    InstallFailed { error: String },
+    InstallFailed { error: String, problem: Option<ProblemId> },
     /// Setup couldn't reach the internet: it runs again by itself once the Mac is online. `update`: as for Installing.
     WaitingForInternet { update: bool },
     Starting,
     Ready { url: String },
     Stopped,
-    Failed { error: String },
+    Failed { error: String, problem: Option<ProblemId> },
 }
 
 /// The engine's address from its start-up line ("engine on http://127.0.0.1:8787 · device …"), if this is it.
@@ -120,6 +122,9 @@ pub struct Engine {
     emitted: Arc<Mutex<u64>>,
     /// The engine log (`Paths::log`): setup's and the engine's output, and the app's notes on what is read.
     log: Option<Arc<Mutex<File>>>,
+    log_path: PathBuf,
+    /// The problems logged, which the windows can report.
+    reports: Arc<Reports>,
     /// The setup threads that may still be running (a cancelled one can outlast the next one's start by a moment),
     /// so quitting can wait for them (`shutdown`). Nothing else is locked under it.
     setup_threads: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
@@ -130,7 +135,8 @@ pub struct Engine {
 
 impl Engine {
     /// `origin`: the app's window origin, which the engine must allow (--allow-origin). `log`: the engine log.
-    pub fn new(app: AppHandle, install: Result<Install, Failure>, origin: String, log: &Path) -> Self {
+    /// `reports`: where problems are kept.
+    pub fn new(app: AppHandle, install: Result<Install, Failure>, origin: String, log: &Path, reports: Arc<Reports>) -> Self {
         let inner = Inner {
             child: None,
             status: EngineStatus::Stopped,
@@ -149,6 +155,8 @@ impl Engine {
             lifecycle: Arc::new(Mutex::new(())),
             emitted: Arc::new(Mutex::new(0)),
             log: open_log(log),
+            log_path: log.to_path_buf(),
+            reports,
             setup_threads: Arc::new(Mutex::new(Vec::new())),
             voice: Arc::new(Mutex::new(String::new())),
         }
@@ -163,6 +171,25 @@ impl Engine {
     pub fn note(&self, text: &str) {
         if let Some(log) = &self.log {
             let _ = writeln!(log.lock().unwrap(), "{text}");
+        }
+    }
+
+    /// Log `detail` (as a note: "── detail ──") for a failure the windows show as `shown`, and keep it as a problem of
+    /// `kind` that can be reported, noting where the log ends right after it. Its id, or None in a build that can't
+    /// report.
+    pub fn problem(&self, kind: Kind, shown: &str, detail: &str) -> Option<ProblemId> {
+        let end = self.log.as_ref().and_then(|log| append_line(&mut log.lock().unwrap(), &format!("── {detail} ──")).ok());
+        self.reports.keep(kind, shown, detail, self.log_path.clone(), end.unwrap_or(0))
+    }
+
+    /// `problem` when the failure has a kind (it shouldn't happen), else only the note.
+    fn logged(&self, kind: Option<Kind>, shown: &str, detail: &str) -> Option<ProblemId> {
+        match kind {
+            Some(kind) => self.problem(kind, shown, detail),
+            None => {
+                self.note(&format!("── {detail} ──"));
+                None
+            }
         }
     }
 
@@ -228,14 +255,14 @@ impl Engine {
             self.note("── Repairing the speech engine: its environment is installed again ──");
             if let Err(err) = install.forget_environment() {
                 // Busy: a setup (perhaps this app's own, cancelled just now) still holds setup.lock, and says so itself.
-                let error = match err.kind() {
-                    std::io::ErrorKind::WouldBlock => err.to_string(),
+                let (error, problem) = match err.kind() {
+                    std::io::ErrorKind::WouldBlock => (err.to_string(), None),
                     _ => {
-                        self.note(&format!("── Couldn't remove the old environment: {err} ──"));
-                        "Couldn't remove the old speech engine. Try again.".into()
+                        let shown = "Couldn't remove the old speech engine. Try again.";
+                        (shown.into(), self.problem(Kind::EngineRemoveOld, shown, &format!("Couldn't remove the old environment: {err}")))
                     }
                 };
-                return self.report(EngineStatus::InstallFailed { error });
+                return self.report(EngineStatus::InstallFailed { error, problem });
             }
         }
         self.inner.lock().unwrap().restarts = 0;
@@ -296,16 +323,16 @@ impl Engine {
         let install = match &self.install {
             Ok(install) => install,
             Err(failure) => {
-                self.note(&format!("── No speech engine: {} ──", failure.detail));
-                return self.report(EngineStatus::Failed { error: failure.shown.clone() });
+                let problem = self.logged(report::failure_kind(&failure.shown), &failure.shown, &format!("No speech engine: {}", failure.detail));
+                return self.report(EngineStatus::Failed { error: failure.shown.clone(), problem });
             }
         };
         match install.needs() {
             Ok(Needs::Nothing) => self.spawn(install, device),
             Ok(Needs::Setup { .. }) => self.set_up(install, device, was_installed || install.ever_installed()),
             Err(err) => {
-                self.note(&format!("── Couldn't read the speech engine's uv.lock: {err} ──"));
-                self.report(EngineStatus::InstallFailed { error: setup::MISSING.into() })
+                let problem = self.problem(Kind::MissingPart, setup::MISSING, &format!("Couldn't read the speech engine's uv.lock: {err}"));
+                self.report(EngineStatus::InstallFailed { error: setup::MISSING.into(), problem })
             }
         }
     }
@@ -333,14 +360,16 @@ impl Engine {
                 Err(stop) => {
                     let last_lines = engine.inner.lock().unwrap().last_lines.clone();
                     let stop = setup_failure(stop, &last_lines);
-                    if let Stop::Failed(failure) | Stop::Offline(failure) = &stop {
-                        engine.note(&format!("── Setup failed: {} ──", failure.detail));
-                    }
+                    let problem = match &stop {
+                        Stop::Failed(failure) => engine.logged(report::failure_kind(&failure.shown), &failure.shown, &format!("Setup failed: {}", failure.detail)),
+                        Stop::Offline(failure) => engine.logged(None, &failure.shown, &format!("Setup failed: {}", failure.detail)),
+                        Stop::Cancelled => None,
+                    };
                     let mut inner = engine.inner.lock().unwrap();
                     if inner.generation != generation || inner.closed {
                         return;
                     }
-                    let Some(status) = after_setup(stop, update) else { return };
+                    let Some(status) = after_setup(stop, update, problem) else { return };
                     let waiting = matches!(status, EngineStatus::WaitingForInternet { .. });
                     let change = inner.set_status(status);
                     drop(inner);
@@ -392,8 +421,8 @@ impl Engine {
         self.note("── Starting the speech engine ──");
         let voice = self.voice.lock().unwrap().clone();
         let spawned = engine_command(install, device, &voice, &self.origin, std::process::id()).spawn().map_err(|err| {
-            self.note(&format!("── Couldn't start the speech engine: {err} ──"));
-            "Couldn't start the speech engine. Repair installs it again.".to_string()
+            let shown = "Couldn't start the speech engine. Repair installs it again.";
+            (shown.to_string(), self.problem(Kind::EngineStart, shown, &format!("Couldn't start the speech engine: {err}")))
         });
         let mut inner = self.inner.lock().unwrap();
         inner.generation += 1;
@@ -402,8 +431,8 @@ impl Engine {
         let generation = inner.generation;
         let mut child = match spawned {
             Ok(child) => child,
-            Err(error) => {
-                let change = inner.set_status(EngineStatus::Failed { error });
+            Err((error, problem)) => {
+                let change = inner.set_status(EngineStatus::Failed { error, problem });
                 drop(inner);
                 return self.publish(change);
             }
@@ -481,10 +510,11 @@ impl Engine {
                     engine.respawn(&device, generation);
                 }
                 AfterExit::Fail => {
-                    // Its last lines are in the log, just above.
-                    let change = inner.set_status(EngineStatus::Failed { error: "The speech engine stopped unexpectedly.".into() });
+                    // Its last lines are in the log, just above. (Logging only takes the log's lock and the problems'.)
+                    let shown = "The speech engine stopped unexpectedly.";
+                    let problem = engine.problem(Kind::EngineStopped, shown, &format!("The speech engine stopped again after a restart ({ended})"));
+                    let change = inner.set_status(EngineStatus::Failed { error: shown.into(), problem });
                     drop(inner);
-                    engine.note(&format!("── The speech engine stopped again after a restart ({ended}) ──"));
                     engine.publish(change);
                 }
             }
@@ -692,12 +722,13 @@ fn disk_full(last_lines: &VecDeque<String>) -> bool {
 }
 
 /// What a setup that stopped with `stop` (as `setup_failure` words it) leaves the windows: waiting for the internet
-/// when it couldn't reach it, else its failure in plain words; None when it was cancelled.
-pub fn after_setup(stop: Stop, update: bool) -> Option<EngineStatus> {
+/// when it couldn't reach it, else its failure in plain words, with the problem it was logged as (`problem`); None
+/// when it was cancelled.
+pub fn after_setup(stop: Stop, update: bool, problem: Option<ProblemId>) -> Option<EngineStatus> {
     match stop {
         Stop::Cancelled => None,
         Stop::Offline(_) => Some(EngineStatus::WaitingForInternet { update }),
-        Stop::Failed(failure) => Some(EngineStatus::InstallFailed { error: failure.shown }),
+        Stop::Failed(failure) => Some(EngineStatus::InstallFailed { error: failure.shown, problem }),
     }
 }
 
@@ -757,6 +788,12 @@ pub fn menu_label(status: &EngineStatus) -> String {
         EngineStatus::Stopped => "Engine: stopped".into(),
         EngineStatus::Failed { .. } => "Engine: failed (see Settings)".into(),
     }
+}
+
+/// Write `text` as a line at the end of the log `file`; where the log ends after it.
+fn append_line(file: &mut File, text: &str) -> std::io::Result<u64> {
+    writeln!(file, "{text}")?;
+    Ok(file.metadata()?.len())
 }
 
 /// Move the log at `path` to `<path>.1` (replacing an older one) when it's over `limit` bytes, so a new one starts.
@@ -914,7 +951,7 @@ mod tests {
         assert_eq!(menu_label(&installing(Step::Files, 90, false)), "Setting up the voice… 45%");
         assert_eq!(menu_label(&installing(Step::Files, 90, true)), "Updating the voice… 45%");
         assert_eq!(menu_label(&EngineStatus::Installing { step: Step::Files, done: 0, total: 0, update: false }), "Setting up the voice…");
-        assert_eq!(menu_label(&EngineStatus::InstallFailed { error: "x".into() }), "Setup failed (see Settings)");
+        assert_eq!(menu_label(&EngineStatus::InstallFailed { error: "x".into(), problem: None }), "Setup failed (see Settings)");
         assert_eq!(menu_label(&EngineStatus::WaitingForInternet { update: true }), "Waiting for the internet…");
         assert_eq!(menu_label(&EngineStatus::Ready { url: "u".into() }), "Engine: ready");
     }
@@ -939,6 +976,16 @@ mod tests {
 
         rotate_log(&dir.join("missing.log"), 10); // nothing to rotate: no error
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn says_where_the_log_ends_right_after_a_line() {
+        let path = std::env::temp_dir().join(format!("voisynk-log-end-{}", std::process::id()));
+        fs::write(&path, "earlier\n").unwrap();
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        assert_eq!(append_line(&mut file, "── Setup failed: x ──").unwrap(), 8 + "── Setup failed: x ──\n".len() as u64);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "earlier\n── Setup failed: x ──\n");
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -972,8 +1019,10 @@ mod tests {
         let json = serde_json::json!({ "state": "installing", "step": "files", "done": 5, "total": 9, "update": true });
         assert_eq!(serde_json::to_value(&installing).unwrap(), json);
         assert_eq!(serde_json::from_value::<EngineStatus>(json).unwrap(), installing);
-        let failed = serde_json::to_value(EngineStatus::InstallFailed { error: "e".into() }).unwrap();
-        assert_eq!(failed, serde_json::json!({ "state": "installFailed", "error": "e" }));
+        let failed = serde_json::to_value(EngineStatus::InstallFailed { error: "e".into(), problem: Some(7) }).unwrap();
+        assert_eq!(failed, serde_json::json!({ "state": "installFailed", "error": "e", "problem": 7 }));
+        let failed = serde_json::to_value(EngineStatus::Failed { error: "e".into(), problem: None }).unwrap();
+        assert_eq!(failed, serde_json::json!({ "state": "failed", "error": "e", "problem": null }), "no Report button");
         let waiting = serde_json::to_value(EngineStatus::WaitingForInternet { update: false }).unwrap();
         assert_eq!(waiting, serde_json::json!({ "state": "waitingForInternet", "update": false }));
     }
@@ -982,15 +1031,16 @@ mod tests {
     fn waits_for_the_internet_only_when_setup_could_not_reach_it() {
         let lines = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect::<VecDeque<_>>();
         let waiting = Some(EngineStatus::WaitingForInternet { update: true });
-        let after = |stop, said: &VecDeque<String>, update| after_setup(setup_failure(stop, said), update);
+        let after = |stop, said: &VecDeque<String>, update| after_setup(setup_failure(stop, said), update, Some(3));
         let voice_offline = || Stop::Offline(Failure::new(download::VOICE_OFFLINE, "Couldn't reach huggingface.co for config.json"));
         assert_eq!(after(voice_offline(), &lines(&[]), true), waiting);
         let no_dns = lines(&["  Caused by: dns error", "  Caused by: failed to lookup address information"]);
         assert_eq!(after(setup::packages_failed(), &no_dns, true), waiting);
         let broken = lines(&["error: Failed to build `x`"]);
-        assert_eq!(after(setup::packages_failed(), &broken, true), Some(EngineStatus::InstallFailed { error: "Couldn't set up the speech engine. Try again.".into() }));
+        let failed = Some(EngineStatus::InstallFailed { error: "Couldn't set up the speech engine. Try again.".into(), problem: Some(3) });
+        assert_eq!(after(setup::packages_failed(), &broken, true), failed, "with the problem it was logged as");
         let full = Stop::Failed(Failure::new(download::DISK_FULL, "Couldn't save x (curl exit 23: Failure writing output to destination)"));
-        assert_eq!(after(full, &no_dns, false), Some(EngineStatus::InstallFailed { error: "Your Mac's disk is full. Free some space, then try again.".into() }));
+        assert_eq!(after(full, &no_dns, false), Some(EngineStatus::InstallFailed { error: "Your Mac's disk is full. Free some space, then try again.".into(), problem: Some(3) }));
         assert_eq!(after(Stop::Cancelled, &no_dns, true), None);
     }
 

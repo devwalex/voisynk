@@ -13,6 +13,7 @@
     "allow-repair-engine",
     "allow-show-log",
     "allow-log-note",
+    "allow-log-problem",
     "allow-get-settings",
     "allow-permissions",
     "allow-open-permission-settings"

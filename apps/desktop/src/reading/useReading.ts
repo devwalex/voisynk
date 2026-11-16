@@ -12,7 +12,7 @@ import {
   type SpeechEngine,
 } from "@voisynk/core";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
-import { commands, logDetail, message, type EngineStatus, type Settings } from "../tauri";
+import { commands, message, problemLog, type EngineStatus, type Settings } from "../tauri";
 import { engineRestarted, readingHeader, voiceChange } from "./logbook";
 import { plainAudio, plainEngine } from "./plain";
 import { UNREACHABLE } from "./statusLine";
@@ -56,7 +56,7 @@ export interface Reading {
  * settings. Starting to play here pauses every other window (one reading at a time).
  */
 export function useReading(): Reading {
-  const reader = useMemo(() => createReader(plainAudio(createHtmlAudio(new Audio()), logDetail)), []);
+  const reader = useMemo(() => createReader(plainAudio(createHtmlAudio(new Audio()), problemLog())), []);
   const [state, setState] = useState(reader.getState());
   const [engine, setEngine] = useState<EngineStatus>({ state: "starting" });
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -77,7 +77,7 @@ export function useReading(): Reading {
   // A client per engine run: the engine picks a new port each time it starts, so a restart means a new URL.
   const url = engine.state === "ready" ? engine.url : null;
   const client: SpeechEngine | null = useMemo(
-    () => (url ? plainEngine(createHttpEngine(`${url}/api`, { unreachable: UNREACHABLE }), logDetail, [UNREACHABLE]) : null),
+    () => (url ? plainEngine(createHttpEngine(`${url}/api`, { unreachable: UNREACHABLE }), problemLog(), [UNREACHABLE]) : null),
     [url],
   );
 

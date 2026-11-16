@@ -16,6 +16,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::download::{self, Failure};
+use crate::setup;
+
 /// What a reportable problem is: it groups reports in Sentry (their fingerprint) and labels them. Each reportable
 /// message is given its kind where it's written; a message without one can't be reported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,8 +53,24 @@ impl Kind {
     }
 }
 
+/// The kind of a setup or download failure (download::Failure), which reaches the windows as one of a few messages,
+/// each written once as a constant: only these three can be reported. Any other (the disk full, the internet out of
+/// reach, or a message added later) can't be until it's added here.
+pub fn failure_kind(shown: &str) -> Option<Kind> {
+    match shown {
+        setup::SETUP_FAILED => Some(Kind::EngineSetup),
+        setup::MISSING => Some(Kind::MissingPart),
+        download::VOICE_FAILED => Some(Kind::VoiceDownload),
+        _ => None,
+    }
+}
+
 /// A problem's number, which the windows hold beside its message (no number: no Report button).
 pub type ProblemId = u64;
+
+/// What the report window says for a problem no longer kept, and when a report couldn't be stored to send.
+pub const TOO_OLD: &str = "This problem is too old to report. If it happens again, report it then.";
+pub const STORE_FAILED: &str = "Couldn't send the report. Try again.";
 
 /// A reportable failure, as it was when it happened: a report clicked ten minutes later is still about it.
 #[derive(Clone, Debug, PartialEq)]
@@ -154,6 +173,23 @@ impl Reports {
     /// Problem `id`, while it's among the last 20.
     pub fn problem(&self, id: ProblemId) -> Option<Problem> {
         self.problems.lock().unwrap().iter().find(|problem| problem.id == id).cloned()
+    }
+
+    /// The report for problem `id`, from its log as it is now (its lines end where they ended at the problem), or None
+    /// when it's too old.
+    pub fn report(&self, id: ProblemId, versions: &Versions) -> Option<Report> {
+        let problem = self.problem(id)?;
+        Some(Report::build(&problem, fs::read(&problem.log), versions))
+    }
+
+    /// Store the report for problem `id`, with the person's `note`, in `outbox` for the sender; its event id. The
+    /// report is built again as the preview was, so what's sent is what was shown. Err: what the window says, and the
+    /// reason for the log.
+    pub fn store(&self, id: ProblemId, note: &str, versions: &Versions, outbox: &Outbox, development: bool) -> Result<String, Failure> {
+        let report = self.report(id, versions).ok_or_else(|| Failure::new(TOO_OLD, ""))?.with_note(note);
+        let event_id = new_event_id();
+        outbox.store(&report.event(&event_id, development)).map_err(|err| Failure::new(STORE_FAILED, format!("Couldn't store a report: {err}")))?;
+        Ok(event_id)
     }
 }
 
@@ -467,8 +503,9 @@ impl Report {
         )
     }
 
-    /// The whole report as text: the preview, then the note, if there is one (the window adds it as it's typed, the
-    /// same way: reportText in report.ts).
+    /// The whole report as text: the preview, then the note, if there is one. The window adds the note as it's typed,
+    /// the same way (reportText in report.ts); the tests check this is what it shows.
+    #[cfg(test)]
     pub fn text(&self) -> String {
         if self.note.is_empty() { self.preview() } else { format!("{}\n\n── Your note ──\n{}", self.preview(), self.note) }
     }
@@ -1023,6 +1060,45 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<Kind>("\"engine-read\"").unwrap(), Kind::EngineRead);
         assert!(serde_json::from_str::<Kind>("\"anything\"").is_err(), "a window can't make up a kind");
+    }
+
+    #[test]
+    fn only_the_setup_failures_that_should_not_happen_can_be_reported() {
+        use crate::{download, setup};
+        assert_eq!(failure_kind(setup::SETUP_FAILED), Some(Kind::EngineSetup));
+        assert_eq!(failure_kind(setup::MISSING), Some(Kind::MissingPart));
+        assert_eq!(failure_kind(download::VOICE_FAILED), Some(Kind::VoiceDownload));
+        for known in [download::DISK_FULL, download::VOICE_OFFLINE, setup::ENGINE_OFFLINE, "Voisynk's voice isn't available on this Mac yet."] {
+            assert_eq!(failure_kind(known), None, "{known}");
+        }
+    }
+
+    #[test]
+    fn stores_the_report_the_person_saw_with_their_note() {
+        let dir = std::env::temp_dir().join(format!("voisynk-store-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("engine.log");
+        fs::write(&log, "18:43:36  made 3 characters in 0.1s · «Hi.»\n── The speech engine stopped again ──\nlater\n").unwrap();
+        let reports = Reports::new(Dsn::parse("https://k@sentry.example/1"));
+        let end = fs::metadata(&log).unwrap().len() - "later\n".len() as u64;
+        let id = reports.keep(Kind::EngineStopped, "The speech engine stopped unexpectedly.", "The speech engine stopped again", log.clone(), end).unwrap();
+        let preview = reports.report(id, &versions()).unwrap();
+        assert_eq!(preview.lines.lines.as_deref().unwrap(), ["18:43:36  made 3 characters in 0.1s · [text]", "── The speech engine stopped again ──"]);
+        let outbox = Outbox::new(dir.join("reports"));
+        let event_id = reports.store(id, "After a voice change.", &versions(), &outbox, false).unwrap();
+        let event: Value = serde_json::from_slice(&fs::read(outbox.dir.join(format!("{event_id}.json"))).unwrap()).unwrap();
+        assert_eq!(event, preview.with_note("After a voice change.").event(&event_id, false), "what was shown, and the note");
+        // Too old (or never kept): nothing is stored.
+        assert_eq!(reports.store(999, "", &versions(), &outbox, false).unwrap_err().shown, TOO_OLD);
+        assert_eq!(Reports::new(None).store(id, "", &versions(), &outbox, false).unwrap_err().shown, TOO_OLD);
+        // A reports folder that can't be written: said plainly, the reason for the log.
+        let blocked = Outbox::new(log.clone());
+        let failed = reports.store(id, "", &versions(), &blocked, false).unwrap_err();
+        assert_eq!(failed.shown, "Couldn't send the report. Try again.");
+        assert!(failed.detail.starts_with("Couldn't store a report: "), "{}", failed.detail);
+        assert_eq!(fs::read_dir(&outbox.dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

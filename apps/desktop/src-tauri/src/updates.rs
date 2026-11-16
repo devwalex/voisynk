@@ -18,6 +18,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 use crate::engine::Engine;
 use crate::paths::Paths;
 use crate::prepare::{self, Stopped};
+use crate::report::{Kind, ProblemId};
 
 /// How often the app looks for a new version while "Check for updates automatically" is on.
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -45,7 +46,8 @@ pub enum UpdateState {
     /// Installed: Voisynk restarts when no window is reading aloud.
     WaitingForReading { version: String },
     /// `version`: the update being installed when it failed (Retry installs it again); None for a failed check.
-    Failed { error: String, version: Option<String> },
+    /// `problem`: the problem it was logged as, when it can be reported.
+    Failed { error: String, version: Option<String>, problem: Option<ProblemId> },
 }
 
 impl UpdateState {
@@ -70,7 +72,8 @@ impl UpdateState {
 pub enum Checked {
     Newer { version: String, notes: String },
     Current,
-    Failed(String),
+    /// What Settings says, and the problem it was logged as (if it can be reported).
+    Failed(String, Option<ProblemId>),
 }
 
 /// Everything that decides what Settings shows and when Voisynk restarts, behind one lock: the restart is decided
@@ -107,8 +110,8 @@ impl Ledger {
         match checked {
             Checked::Newer { version, notes } => self.state = UpdateState::Available { version, notes },
             Checked::Current => self.state = UpdateState::UpToDate,
-            Checked::Failed(error) if by_hand => self.state = UpdateState::Failed { error, version: None },
-            Checked::Failed(_) => {}
+            Checked::Failed(error, problem) if by_hand => self.state = UpdateState::Failed { error, version: None, problem },
+            Checked::Failed(..) => {}
         }
         true
     }
@@ -135,8 +138,8 @@ impl Ledger {
         }
     }
 
-    pub fn install_failed(&mut self, version: &str, error: String) {
-        self.state = UpdateState::Failed { error, version: Some(version.into()) };
+    pub fn install_failed(&mut self, version: &str, error: String, problem: Option<ProblemId>) {
+        self.state = UpdateState::Failed { error, version: Some(version.into()), problem };
     }
 
     /// The update is installed; whether to restart now (no window is reading aloud).
@@ -188,17 +191,33 @@ pub fn due(last: Option<SystemTime>, now: SystemTime) -> bool {
     last.is_none_or(|last| now.duration_since(last).map_or(true, |since| since >= CHECK_EVERY))
 }
 
-/// What Settings says for an updater error, in plain words (the caller logs the error itself: crate::log_detail).
-pub fn failure(err: &tauri_plugin_updater::Error) -> &'static str {
+/// What Settings says for an updater error, in plain words, and its kind when it can be reported (not when the cause
+/// is known: the internet, a full disk). The caller logs the error itself: `logged`.
+pub fn failure(err: &tauri_plugin_updater::Error) -> (&'static str, Option<Kind>) {
     use tauri_plugin_updater::Error;
     match err {
         Error::Minisign(_) | Error::Base64(_) | Error::SignatureUtf8(_) | Error::SignedVersionMismatch { .. } | Error::MissingSignedVersion => {
-            "The update couldn't be verified."
+            ("The update couldn't be verified.", Some(Kind::UpdateVerify))
         }
-        Error::Reqwest(_) | Error::Network(_) => "Couldn't reach the update server. Check your internet connection.",
-        Error::Io(err) if err.kind() == std::io::ErrorKind::StorageFull => crate::download::DISK_FULL,
-        _ => "Couldn't get the update. Try again later.",
+        Error::Reqwest(_) | Error::Network(_) => ("Couldn't reach the update server. Check your internet connection.", None),
+        Error::Io(err) if err.kind() == std::io::ErrorKind::StorageFull => (crate::download::DISK_FULL, None),
+        _ => ("Couldn't get the update. Try again later.", Some(Kind::UpdateGet)),
     }
+}
+
+/// Log the updater error `err` (`doing`: what was being done) as a problem when it can be reported, else as a detail;
+/// what Settings says, and the problem's id.
+fn logged(app: &AppHandle, err: &tauri_plugin_updater::Error, doing: &str) -> (String, Option<ProblemId>) {
+    let (shown, kind) = failure(err);
+    let detail = format!("Updates: {doing}: {err}");
+    let problem = match kind {
+        Some(kind) => crate::note_problem(app, kind, shown, &detail),
+        None => {
+            crate::log_detail(app, &detail);
+            None
+        }
+    };
+    (shown.into(), problem)
 }
 
 /// The ledger, the update the last check found (the plugin's, to install), whether an update's engine is being
@@ -258,8 +277,8 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
         }
         Ok(None) => (Checked::Current, Some(None)),
         Err(err) => {
-            crate::log_detail(app, &format!("Updates: couldn't check: {err}"));
-            (Checked::Failed(failure(&err).into()), None)
+            let (shown, problem) = logged(app, &err, "couldn't check");
+            (Checked::Failed(shown, problem), None)
         }
     };
     if updates.change(app, |ledger| ledger.finish_check(checked, by_hand)) {
@@ -279,7 +298,7 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
         return;
     }
     if let Some(reason) = refusal(bundle) {
-        return updates.change(app, |ledger| ledger.install_failed(&version, reason.into()));
+        return updates.change(app, |ledger| ledger.install_failed(&version, reason.into(), None));
     }
     let mut done = 0u64;
     let progress = |chunk: usize, total: Option<u64>| {
@@ -289,8 +308,8 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
     let archive = match update.download(progress, || {}).await {
         Ok(archive) => archive,
         Err(err) => {
-            crate::log_detail(app, &format!("Updates: couldn't download {version}: {err}"));
-            return updates.change(app, |ledger| ledger.install_failed(&version, failure(&err).into()));
+            let (shown, problem) = logged(app, &err, &format!("couldn't download {version}"));
+            return updates.change(app, |ledger| ledger.install_failed(&version, shown, problem));
         }
     };
     let prepared = {
@@ -304,10 +323,10 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
     let archive = match prepared {
         Ok((Ok(()), archive)) => archive,
         Ok((Err(None), _)) => return, // quitting
-        Ok((Err(Some(error)), _)) => return updates.change(app, |ledger| ledger.install_failed(&version, error)),
+        Ok((Err(Some(error)), _)) => return updates.change(app, |ledger| ledger.install_failed(&version, error, None)),
         Err(err) => {
             crate::log_detail(app, &format!("Updates: preparing {version} stopped: {err}"));
-            return updates.change(app, |ledger| ledger.install_failed(&version, "Preparing the speech engine stopped unexpectedly. Try again.".into()));
+            return updates.change(app, |ledger| ledger.install_failed(&version, "Preparing the speech engine stopped unexpectedly. Try again.".into(), None));
         }
     };
     // Marked busy before looking at `quitting`, so a quit either stops the install here or waits for it to end: the
@@ -325,8 +344,8 @@ pub async fn install(app: &AppHandle, bundle: &Path, paths: Paths, engine: Engin
             }
         }
         Err(err) => {
-            crate::log_detail(app, &format!("Updates: couldn't install {version}: {err}"));
-            updates.change(app, |ledger| ledger.install_failed(&version, failure(&err).into()));
+            let (shown, problem) = logged(app, &err, &format!("couldn't install {version}"));
+            updates.change(app, |ledger| ledger.install_failed(&version, shown, problem));
         }
     }
 }
@@ -417,7 +436,7 @@ mod tests {
         assert_eq!(available("0.2.0").menu_label().as_deref(), Some("Update to 0.2.0…"));
         let downloading = UpdateState::Downloading { version: "0.2.0".into(), percent: Some(40) };
         assert_eq!(downloading.menu_label().as_deref(), Some("Update to 0.2.0…"));
-        let failed = UpdateState::Failed { error: "x".into(), version: Some("0.2.0".into()) };
+        let failed = UpdateState::Failed { error: "x".into(), version: Some("0.2.0".into()), problem: None };
         assert_eq!(failed.menu_label().as_deref(), Some("Update to 0.2.0…"));
         assert_eq!(UpdateState::Preparing { version: "0.2.0".into() }.menu_label().as_deref(), Some("Update to 0.2.0…"));
         for none in [
@@ -425,7 +444,7 @@ mod tests {
             UpdateState::Checking,
             UpdateState::UpToDate,
             UpdateState::WaitingForReading { version: "0.2.0".into() },
-            UpdateState::Failed { error: "x".into(), version: None },
+            UpdateState::Failed { error: "x".into(), version: None, problem: None },
         ] {
             assert_eq!(none.menu_label(), None, "{none:?}");
         }
@@ -438,8 +457,11 @@ mod tests {
         assert_eq!(ledger.state, UpdateState::Checking);
         assert!(!ledger.start_check(false), "one check at a time");
         let offline = "Couldn't reach the update server. Check your internet connection.";
-        ledger.finish_check(Checked::Failed(offline.into()), true);
-        assert_eq!(ledger.state, UpdateState::Failed { error: offline.into(), version: None });
+        ledger.finish_check(Checked::Failed(offline.into(), None), true);
+        assert_eq!(ledger.state, UpdateState::Failed { error: offline.into(), version: None, problem: None });
+        assert!(ledger.start_check(true));
+        ledger.finish_check(Checked::Failed("Couldn't get the update. Try again later.".into(), Some(5)), true);
+        assert_eq!(ledger.state, UpdateState::Failed { error: "Couldn't get the update. Try again later.".into(), version: None, problem: Some(5) });
         assert!(ledger.start_check(true));
         ledger.finish_check(newer("0.2.0"), true);
         assert_eq!(ledger.state, available("0.2.0"));
@@ -450,7 +472,7 @@ mod tests {
         let mut ledger = Ledger { state: available("0.2.0"), ..Ledger::default() };
         assert!(ledger.start_check(false));
         assert_eq!(ledger.state, available("0.2.0"), "the menu item stays");
-        ledger.finish_check(Checked::Failed("offline".into()), false);
+        ledger.finish_check(Checked::Failed("offline".into(), None), false);
         assert_eq!(ledger.state, available("0.2.0"));
         assert!(ledger.start_check(false));
         ledger.finish_check(Checked::Current, false);
@@ -474,8 +496,10 @@ mod tests {
         assert!(ledger.start_install("0.2.0"));
         ledger.progress(Some(40));
         assert_eq!(ledger.state, UpdateState::Downloading { version: "0.2.0".into(), percent: Some(40) });
-        ledger.install_failed("0.2.0", "The update couldn't be verified.".into());
-        assert_eq!(ledger.state, UpdateState::Failed { error: "The update couldn't be verified.".into(), version: Some("0.2.0".into()) });
+        ledger.install_failed("0.2.0", "The update couldn't be verified.".into(), Some(4));
+        assert_eq!(ledger.state, UpdateState::Failed { error: "The update couldn't be verified.".into(), version: Some("0.2.0".into()), problem: Some(4) });
+        let json = serde_json::to_value(&ledger.state).unwrap();
+        assert_eq!(json, serde_json::json!({ "state": "failed", "error": "The update couldn't be verified.", "version": "0.2.0", "problem": 4 }));
         assert!(ledger.start_install("0.2.0"), "Retry");
     }
 
@@ -490,7 +514,7 @@ mod tests {
         assert_eq!(ledger.state, UpdateState::Preparing { version: "0.2.0".into() });
         assert!(!ledger.start_check(true), "no check while preparing");
         assert!(!ledger.start_install("0.2.0"), "no second install");
-        ledger.install_failed("0.2.0", "Couldn't download the speech engine. Check your internet connection.".into());
+        ledger.install_failed("0.2.0", "Couldn't download the speech engine. Check your internet connection.".into(), None);
         assert!(ledger.start_install("0.2.0"), "Retry");
     }
 
@@ -557,10 +581,11 @@ mod tests {
     #[test]
     fn says_what_went_wrong_in_plain_words() {
         use tauri_plugin_updater::Error;
-        assert_eq!(failure(&Error::MissingSignedVersion), "The update couldn't be verified.");
-        assert_eq!(failure(&Error::Network("timed out".into())), "Couldn't reach the update server. Check your internet connection.");
-        assert_eq!(failure(&Error::ReleaseNotFound), "Couldn't get the update. Try again later.");
-        assert_eq!(failure(&Error::Io(std::io::ErrorKind::StorageFull.into())), "Your Mac's disk is full. Free some space, then try again.");
-        assert_eq!(failure(&Error::Io(std::io::ErrorKind::PermissionDenied.into())), "Couldn't get the update. Try again later.");
+        // Each with whether it may be reported: not when the cause is known (the internet, a full disk).
+        assert_eq!(failure(&Error::MissingSignedVersion), ("The update couldn't be verified.", Some(Kind::UpdateVerify)));
+        assert_eq!(failure(&Error::Network("timed out".into())), ("Couldn't reach the update server. Check your internet connection.", None));
+        assert_eq!(failure(&Error::ReleaseNotFound), ("Couldn't get the update. Try again later.", Some(Kind::UpdateGet)));
+        assert_eq!(failure(&Error::Io(std::io::ErrorKind::StorageFull.into())), ("Your Mac's disk is full. Free some space, then try again.", None));
+        assert_eq!(failure(&Error::Io(std::io::ErrorKind::PermissionDenied.into())), ("Couldn't get the update. Try again later.", Some(Kind::UpdateGet)));
     }
 }
