@@ -7,6 +7,8 @@ export const NOTE_LIMIT = 1000;
 /** What the window says once Send has stored the report, online or not; it then closes after CLOSE_AFTER ms. */
 export const SENT = "Report sent. Thank you.";
 export const CLOSE_AFTER = 2000;
+/** What Send says when the problem is no longer among the last 20 (report.rs TOO_OLD). */
+export const TOO_OLD = "This problem is too old to report. If it happens again, report it then.";
 
 export type ReportView =
   /** Nothing asked for yet. */
@@ -57,6 +59,8 @@ export async function send(view: ReportView, sendReport: (problem: number, note:
     await sendReport(view.problem, view.note);
     return { state: "sent" };
   } catch (err) {
+    // Gone from the last 20 since it was shown: nothing left to send (report.rs TOO_OLD).
+    if (err === TOO_OLD) return { state: "tooOld", message: TOO_OLD };
     return { ...view, error: typeof err === "string" ? err : "Couldn't send the report. Try again.", sending: false };
   }
 }

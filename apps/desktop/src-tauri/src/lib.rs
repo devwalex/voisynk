@@ -969,17 +969,12 @@ fn couldnt_open(path: &Path, err: &std::io::Error) -> Failure {
     Failure::new(&shown, format!("Couldn't read {}: {err}", marked_path(path)))
 }
 
-/// `path` for the log, its file's name marked «…»: a name can say what was read, and a report leaves out what's marked.
+/// `path` for the log, marked «…»: a file's name, and its folders' names, can say what was read, and a report leaves
+/// out what's marked. On one line (a name can hold a line break, whose second half would be outside the mark), its own
+/// « and » swapped.
 fn marked_path(path: &Path) -> String {
-    // On one line (a name can hold a line break, whose second half would be outside the mark), « and » swapped.
-    let name = path.file_name().map(|name| {
-        let flat: String = name.to_string_lossy().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        flat.split_whitespace().collect::<Vec<_>>().join(" ").replace('«', "‹").replace('»', "›")
-    });
-    match (path.parent(), name) {
-        (Some(folder), Some(name)) => format!("{}/«{name}»", folder.display()).replace("//«", "/«"),
-        _ => path.display().to_string(),
-    }
+    let flat: String = path.to_string_lossy().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    format!("«{}»", flat.split_whitespace().collect::<Vec<_>>().join(" ").replace('«', "‹").replace('»', "›"))
 }
 
 /// A text or Markdown file for the reader (an alias is followed first, so its target must be one too), up to 5 MB.
@@ -1318,10 +1313,10 @@ mod tests {
         let gone = read_text_file(&dir.join("gone.txt")).unwrap_err();
         assert_eq!(gone.shown, "gone.txt is no longer there.");
         // A file's name can say what was read: marked, as the text is, so a report leaves it out.
-        assert!(gone.detail.starts_with(&format!("Couldn't read {}/«gone.txt»: ", dir.display())), "{}", gone.detail);
-        assert_eq!(marked_path(Path::new("/x/a\nb «c».txt")), "/x/«a b ‹c›.txt»", "on one line, its own « » swapped");
-        assert_eq!(marked_path(Path::new("/top.txt")), "/«top.txt»");
-        assert_eq!(report::clean_in(&gone.detail, "/nowhere").unwrap(), format!("Couldn't read {}/[text]: No such file or directory (os error 2)", dir.display()));
+        // A file's name, and its folders' (~/Documents/Divorce 2026), can say what was read: the whole path is marked.
+        assert!(gone.detail.starts_with(&format!("Couldn't read «{}/gone.txt»: ", dir.display())), "{}", gone.detail);
+        assert_eq!(marked_path(Path::new("/x/a\nb «c».txt")), "«/x/a b ‹c›.txt»", "on one line, its own « » swapped");
+        assert_eq!(report::clean_in(&gone.detail, "/nowhere").unwrap(), "Couldn't read [text]: No such file or directory (os error 2)");
         std::fs::write(dir.join("latin1.txt"), [b'c', b'a', b'f', 0xe9]).unwrap();
         assert_eq!(shown("latin1.txt"), "latin1.txt isn't plain text.");
         std::fs::write(dir.join("locked.txt"), "x").unwrap();

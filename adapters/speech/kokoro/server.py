@@ -91,9 +91,19 @@ class LogFormat(logging.Formatter):
         return text
 
 
+def log_uncaught(kind, value, trace) -> None:
+    """An error nothing caught (in a thread, or at the top), through the log: its message is then marked «…» as any
+    traceback's is, where Python would print it unmarked."""
+    log.error("uncaught error", exc_info=(kind, value, trace))
+
+
 class Printed(io.TextIOBase):
     """What libraries print (misaki prints words it can't say), a line at a time and marked «…»: the engine's output is
     the log a report is built from, and a report leaves out what's marked."""
+
+    # As a text stream says them: libraries read these from sys.stdout.
+    encoding = "utf-8"
+    errors = "replace"
 
     def __init__(self, out) -> None:
         self.out = out
@@ -482,6 +492,10 @@ class EngineServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
+    def handle_error(self, request, client_address) -> None:
+        # Through the log, not printed: the traceback's messages are then marked «…».
+        log.exception("a request from %s failed", client_address[0] if client_address else "?")
+
     def __init__(
         self,
         address: tuple[str, int],
@@ -659,6 +673,8 @@ def main() -> None:
                         "(default: the first in voices.txt)")
     args = parser.parse_args()
     sys.stdout = Printed(sys.__stdout__)
+    sys.excepthook = log_uncaught
+    threading.excepthook = lambda args: log_uncaught(args.exc_type, args.exc_value, args.exc_traceback)
     handler = logging.StreamHandler()
     handler.setFormatter(LogFormat())
     logging.basicConfig(level=args.log_level.upper(), handlers=[handler])

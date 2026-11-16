@@ -310,8 +310,8 @@ const STRING_PREFIXES: &str = "bBuUrRfF";
 
 /// `part` with anything quoted as [text], unless it's a traceback's frame line (`  File "…", line 3, in x`), whose
 /// quotes hold a file. A quote opens where a word doesn't go on before it (so "couldn't" isn't one), or after a
-/// Python string's prefix, and closes where a word doesn't go on after it and no \ comes before it. One that never
-/// closes cuts the line there, as an unclosed « does.
+/// Python string's prefix, and closes at the line's last matching mark where a word doesn't go on after it and no \
+/// comes before it. One that never closes cuts the line there, as an unclosed « does.
 fn unquoted(part: &str) -> String {
     if part.trim_start().starts_with("File \"") && part.contains("\", line ") {
         return part.to_string();
@@ -338,7 +338,9 @@ fn unquoted(part: &str) -> String {
             continue;
         }
         let escaped = |j: usize| chars[..j].iter().rev().take_while(|p| **p == '\\').count() % 2 == 1;
-        let close = (i + 1..chars.len()).find(|&j| chars[j] == closer && !escaped(j) && !word(j + 1));
+        // The last closing mark on the line, not the first: a text holding the same mark ("` then", "' and") would
+        // otherwise end the quote early and leave its own end in the line.
+        let close = (i + 1..chars.len()).rev().find(|&j| chars[j] == closer && !escaped(j) && !word(j + 1));
         // A prefix counts only for a string that closes: "B's grade" is a word and an apostrophe.
         let prefix = prefix.filter(|_| close.is_some());
         if prefix.is_none() && i > 0 && word(i - 1) {
@@ -845,7 +847,11 @@ pub fn catch_panics(data: PathBuf) {
         let payload = info.payload();
         let message = payload.downcast_ref::<&str>().map(|said| said.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_default();
         let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
-        let note = json!({ "time": time, "place": place, "message": clean(&message).unwrap_or_default() });
+        // Up to its first quote: a panic quotes the string it failed on (Rust's slicing does, unescaped), which could be
+        // text being read; where in the code it happened is what matters.
+        let message = clean(&message).unwrap_or_default();
+        let message = message.find(TEXT).map_or(message.clone(), |at| message[..at + TEXT.len()].to_string());
+        let note = json!({ "time": time, "place": place, "message": message });
         let _ = fs::create_dir_all(&data);
         // Whole or not at all: written aside, then renamed.
         let part = data.join("crash.json.part");
@@ -910,10 +916,16 @@ mod tests {
         assert_eq!(cleaned(&format!("{ours}: ValueError: Quorvel")).unwrap(), format!("{ours}: [text]"));
         // Python's string prefixes, escaped quotes, curly quotes and backticks are quotes too.
         assert_eq!(cleaned("got b'Quorvel bramishes' from it").unwrap(), "got [text] from it");
-        assert_eq!(cleaned("u\"Quorvel\" r'tindlewort' rb'x' f\"y\"").unwrap(), "[text] [text] [text] [text]");
+        assert_eq!(cleaned("u\"Quorvel\" r'tindlewort' rb'x' f\"y\"").unwrap(), "[text]");
         assert_eq!(cleaned("saw 'it\\' Quorvel\"' here").unwrap(), "saw [text] here");
         assert_eq!(cleaned("said “Quorvel bramishes” and ‘tindlewort’").unwrap(), "said [text] and [text]");
-        assert_eq!(cleaned("unknown variant `Quorvel`, expected one of `a`").unwrap(), "unknown variant [text], expected one of [text]");
+        assert_eq!(cleaned("unknown variant `Quorvel`, expected one of `a`").unwrap(), "unknown variant [text]");
+        // A quote whose text holds the same quote mark closes at the last one: none of the text is left after it.
+        assert_eq!(
+            cleaned("it is inside 'é' (bytes 8..10) of `Run `npm install` then Quorvel bramishes the tindlewort`").unwrap(),
+            "it is inside [text] (bytes 8..10) of [text]"
+        );
+        assert_eq!(cleaned("something said \"Quorvel\" wait\" bramishes tindlewort\"").unwrap(), "something said [text]");
         // A quote that never closes cuts the line, as an unclosed « does; an apostrophe inside a word isn't one.
         assert_eq!(cleaned("unknown word 'Quorvel bramishes").unwrap(), "unknown word ");
         assert_eq!(cleaned("it's the users' turn, isn't it").unwrap(), "it's the users' turn, isn't it");
@@ -1500,7 +1512,7 @@ mod tests {
         if let Some(data) = std::env::var_os("VOISYNK_TEST_PANIC_INTO") {
             catch_panics(PathBuf::from(data));
             // The first panic is the cause: one that follows (a lock it poisoned) doesn't replace it.
-            let _ = std::thread::spawn(|| panic!("couldn't read '/Users/sam/notes.txt' for «Quorvel bramishes»")).join();
+            let _ = std::thread::spawn(|| panic!("couldn't read '/Users/sam/notes.txt' for «Quorvel bramishes» and the rest")).join();
             panic!("a later panic");
         }
         // In a child process (this test again), so the panic ends that process, not this one.
@@ -1513,7 +1525,7 @@ mod tests {
         assert!(!child.status.success());
         let note: Value = serde_json::from_slice(&fs::read(data.join("crash.json")).unwrap()).unwrap();
         assert!(note["place"].as_str().unwrap().starts_with("src/report.rs:"), "{note}");
-        assert_eq!(note["message"], "couldn't read [text] for [text]");
+        assert_eq!(note["message"], "couldn't read [text]");
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         assert!(now - note["time"].as_u64().unwrap() < 60);
         fs::remove_dir_all(data).unwrap();

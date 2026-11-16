@@ -51,6 +51,12 @@ describe("the report window", () => {
     expect(buttons(view).send).toBe(true);
   });
 
+  it("says a problem is too old once Send finds it gone, with nothing left to send", async () => {
+    const view = opened({ state: "shown", problem: 7, message: "The speech engine stopped unexpectedly.", text, crash: false });
+    const tooOld = "This problem is too old to report. If it happens again, report it then.";
+    expect(await send(view, () => Promise.reject(tooOld))).toEqual({ state: "tooOld", message: tooOld });
+  });
+
   it("says a problem is too old to report, with nothing to send", () => {
     const view = opened({ state: "tooOld", message: "This problem is too old to report. If it happens again, report it then." });
     expect(view).toEqual({ state: "tooOld", message: "This problem is too old to report. If it happens again, report it then." });

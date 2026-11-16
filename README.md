@@ -3,7 +3,7 @@
 A free, offline reading tool: it reads text aloud and highlights each word as it is spoken.
 See [PROJECT_DEFINITION.md](PROJECT_DEFINITION.md), [ARCHICTECTURE.md](ARCHICTECTURE.md) and [TECHNICAL_DECISION.md](TECHNICAL_DECISION.md).
 
-Voisynk sends nothing by itself. If something goes wrong, you can send a report: you see all of it first, and it never includes what you've read.
+Voisynk sends nothing about you or what you read by itself. If something goes wrong, you can send a report: you see all of it first, and it never includes what you've read.
 
 ## Layout
 

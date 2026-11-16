@@ -698,7 +698,28 @@ class LogFormatTest(unittest.TestCase):
         self.assertIn("FileNotFoundError: [Errno 2] No such file or directory", server.LogFormat().format(record))
 
 
+class UncaughtTest(unittest.TestCase):
+    def test_an_uncaught_error_goes_through_the_log_with_its_message_marked(self) -> None:
+        # A thread's error, or one the server would print itself, would otherwise reach the log unmarked.
+        words = "Quorvel bramishes"
+        with self.assertLogs("voisynk.server", level="ERROR") as logs:
+            try:
+                raise StopIteration(words)
+            except StopIteration:
+                server.log_uncaught(*sys.exc_info())
+        record = logs.records[0]
+        text = server.LogFormat().format(record)
+        self.assertIn("StopIteration: «Quorvel bramishes»", text)
+
+    def test_the_servers_own_errors_are_logged_not_printed(self) -> None:
+        self.assertIsNot(server.EngineServer.handle_error, server.ThreadingHTTPServer.handle_error)
+
+
 class PrintedTest(unittest.TestCase):
+    def test_says_its_encoding_as_a_text_stream_does(self) -> None:
+        self.assertEqual(server.Printed(io.StringIO()).encoding, "utf-8")
+
+
     def test_marks_what_libraries_print(self) -> None:
         # misaki prints words it can't say ("❌ TODO:NUM 12 $"): the engine's output is the log a report is built from.
         out = io.StringIO()

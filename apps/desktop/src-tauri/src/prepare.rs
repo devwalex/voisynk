@@ -346,7 +346,9 @@ mod tests {
         let (cancelled, working) = (|| false, || {});
         let host = Preparing::new(&note, &cancelled, &working);
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", "echo 'Resolved 80 packages'; echo '  ╰─▶ dns error: failed to lookup address information' >&2; exit 2"]);
+        // A pause between the two: stdout and stderr are read by two threads, so lines printed at once can arrive in
+        // either order.
+        command.args(["-c", "echo 'Resolved 80 packages'; sleep 0.2; echo '  ╰─▶ dns error: failed to lookup address information' >&2; exit 2"]);
         assert_eq!(host.run(command), Ok(false));
         assert_eq!(notes.lock().unwrap().len(), 2);
         // Settings says it plainly; the log line (updates::prepare_engines) keeps what uv said.
