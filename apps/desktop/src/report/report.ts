@@ -16,9 +16,14 @@ export type ReportView =
   | { state: "sent" }
   | { state: "tooOld"; message: string };
 
+/** Spaces as Rust's trim takes them (Unicode's White_Space), not JavaScript's: report.rs trims the note it stores. */
+const SPACES = "[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+const LEADING = new RegExp(`^${SPACES}+`, "u");
+const TRAILING = new RegExp(`${SPACES}+$`, "u");
+
 /** The note as a report takes it: without the spaces around it, its first 1,000 characters. */
 function kept(note: string): string {
-  return [...note.trim()].slice(0, NOTE_LIMIT).join("").trimEnd();
+  return [...note.replace(LEADING, "").replace(TRAILING, "")].slice(0, NOTE_LIMIT).join("").replace(TRAILING, "");
 }
 
 /** The report exactly as it will be sent: the preview, then the note once there is one (report.rs Report::text). */

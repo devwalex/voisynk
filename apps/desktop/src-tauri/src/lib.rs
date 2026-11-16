@@ -673,6 +673,10 @@ fn log_note(state: State<AppState>, text: String) {
 /// a build that can't report. A kind the app doesn't know is refused.
 #[tauri::command]
 fn log_problem(app: AppHandle, kind: Kind, shown: String, detail: String) -> Option<ProblemId> {
+    // Only the launch says the last run quit unexpectedly.
+    if kind == Kind::Crash {
+        return None;
+    }
     // What a window says is a sentence; a longer one is cut, as a detail is.
     note_problem(&app, kind, truncate(&shown, SHOWN_LIMIT), &detail)
 }
@@ -967,7 +971,11 @@ fn couldnt_open(path: &Path, err: &std::io::Error) -> Failure {
 
 /// `path` for the log, its file's name marked «…»: a name can say what was read, and a report leaves out what's marked.
 fn marked_path(path: &Path) -> String {
-    let name = path.file_name().map(|name| name.to_string_lossy().replace('«', "‹").replace('»', "›"));
+    // On one line (a name can hold a line break, whose second half would be outside the mark), « and » swapped.
+    let name = path.file_name().map(|name| {
+        let flat: String = name.to_string_lossy().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        flat.split_whitespace().collect::<Vec<_>>().join(" ").replace('«', "‹").replace('»', "›")
+    });
     match (path.parent(), name) {
         (Some(folder), Some(name)) => format!("{}/«{name}»", folder.display()).replace("//«", "/«"),
         _ => path.display().to_string(),
@@ -1183,7 +1191,9 @@ pub fn run() {
             report::catch_panics(paths.data.clone());
             let running = report::Running::begin(&paths.data);
             let last_log = engine::log_before_open(&paths.log, engine::LOG_LIMIT);
-            let last_log_end = std::fs::metadata(&last_log).map_or(0, |meta| meta.len());
+            let last_log_meta = std::fs::metadata(&last_log).ok();
+            let last_log_end = last_log_meta.as_ref().map_or(0, |meta| meta.len());
+            let last_log_written = last_log_meta.and_then(|meta| meta.modified().ok());
             app.manage(Updates::default());
             let settings = load_settings(&handle);
             create_windows(&handle)?;
@@ -1205,7 +1215,9 @@ pub fn run() {
                 report::start_sender(outbox.clone(), dsn, handle.package_info().version.to_string(), move |line| log_detail(&log, line))
             });
             // It ended some other way: ask whether to report it (only a build with the Sentry key keeps the problem).
-            let crash = running.crashed.and_then(|started| report::keep_crash(&reports, &paths.data, started, last_log, last_log_end));
+            // `tauri dev` ends without a normal quit at every Ctrl+C and rebuild: there, only a panic is asked about.
+            let crashed = running.crashed.filter(|_| !tauri::is_dev() || paths.data.join("crash.json").exists());
+            let crash = crashed.and_then(|started| report::keep_crash(&reports, &paths.data, started, last_log, last_log_end, last_log_written));
             app.manage(AppState {
                 paths,
                 engine: engine.clone(),
@@ -1307,6 +1319,8 @@ mod tests {
         assert_eq!(gone.shown, "gone.txt is no longer there.");
         // A file's name can say what was read: marked, as the text is, so a report leaves it out.
         assert!(gone.detail.starts_with(&format!("Couldn't read {}/«gone.txt»: ", dir.display())), "{}", gone.detail);
+        assert_eq!(marked_path(Path::new("/x/a\nb «c».txt")), "/x/«a b ‹c›.txt»", "on one line, its own « » swapped");
+        assert_eq!(marked_path(Path::new("/top.txt")), "/«top.txt»");
         assert_eq!(report::clean_in(&gone.detail, "/nowhere").unwrap(), format!("Couldn't read {}/[text]: No such file or directory (os error 2)", dir.display()));
         std::fs::write(dir.join("latin1.txt"), [b'c', b'a', b'f', 0xe9]).unwrap();
         assert_eq!(shown("latin1.txt"), "latin1.txt isn't plain text.");

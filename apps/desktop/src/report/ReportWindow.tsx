@@ -2,7 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { commands } from "../tauri";
-import { buttons, CLOSE_AFTER, NOTE_LIMIT, opened, reportText, send, SENT, typed, type ReportView } from "./report";
+import { buttons, CLOSE_AFTER, opened, reportText, send, SENT, typed, type ReportView } from "./report";
 
 /** Report this problem: the problem's message, an optional note, what will be sent, and Send. One window at a time: a
  * second Report replaces what it shows ("report-open"). */
@@ -11,8 +11,12 @@ export function ReportWindow() {
 
   useEffect(() => {
     let live = true;
-    const show = (problem: number | null) =>
-      void commands.reportPreview(problem).then((preview) => live && setView(opened(preview)), () => {});
+    // Only the latest Report's answer is shown: an earlier one that arrives late doesn't replace it.
+    let asked = 0;
+    const show = (problem: number | null) => {
+      const ask = ++asked;
+      void commands.reportPreview(problem).then((preview) => live && ask === asked && setView(opened(preview)), () => {});
+    };
     const stop = listen<number>("report-open", (event) => show(event.payload));
     // Listen first, then ask: a report opened in between is then heard rather than lost.
     void stop.then(() => show(null));
@@ -47,7 +51,6 @@ export function ReportWindow() {
           <label htmlFor="report-note">What were you doing? (optional)</label>
           <textarea
             id="report-note"
-            maxLength={NOTE_LIMIT}
             value={view.note}
             onChange={(event) => setView((current) => typed(current, event.target.value))}
           />
@@ -74,7 +77,10 @@ export function ReportWindow() {
             onClick={() => {
               if (view.sending) return;
               setView({ ...view, sending: true, error: null });
-              void send(view, commands.sendReport).then(setView);
+              // The answer applies only to the report it was for: another Report may have replaced it meanwhile.
+              void send(view, commands.sendReport).then((result) =>
+                setView((current) => (current.state === "open" && current.problem === view.problem ? result : current)),
+              );
             }}
           >
             Send

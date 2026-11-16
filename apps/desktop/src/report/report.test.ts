@@ -10,6 +10,9 @@ describe("reportText", () => {
     expect(reportText(text, "")).toBe(text);
     expect(reportText(text, "  \n ")).toBe(text);
     expect(reportText(text, "  It stopped after I switched voices.\n")).toBe(`${text}\n\n── Your note ──\nIt stopped after I switched voices.`);
+    // Trimmed as report.rs trims it (Rust's whitespace): U+0085 goes, U+FEFF stays.
+    expect(reportText(text, "\u0085Hi\u0085")).toBe(`${text}\n\n── Your note ──\nHi`);
+    expect(reportText(text, "\ufeffHi")).toBe(`${text}\n\n── Your note ──\n\ufeffHi`);
   });
 });
 

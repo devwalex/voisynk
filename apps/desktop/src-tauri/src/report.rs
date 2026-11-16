@@ -145,11 +145,13 @@ pub struct Reports {
     pub dsn: Option<Dsn>,
     problems: Mutex<VecDeque<Problem>>,
     next: Mutex<ProblemId>,
+    /// The report the window last showed: Send stores exactly it, whatever happens to the log since.
+    shown: Mutex<Option<(ProblemId, Report)>>,
 }
 
 impl Reports {
     pub fn new(dsn: Option<Dsn>) -> Reports {
-        Reports { dsn, problems: Mutex::new(VecDeque::new()), next: Mutex::new(1) }
+        Reports { dsn, problems: Mutex::new(VecDeque::new()), next: Mutex::new(1), shown: Mutex::new(None) }
     }
 
     /// Keep a problem just logged (`log_end`: where `log` ended right after it); its id, or None in a build that
@@ -184,14 +186,18 @@ impl Reports {
     /// when it's too old.
     pub fn report(&self, id: ProblemId, versions: &Versions) -> Option<Report> {
         let problem = self.problem(id)?;
-        Some(Report::build(&problem, fs::read(&problem.log), versions))
+        let report = Report::build(&problem, fs::read(&problem.log), versions);
+        *self.shown.lock().unwrap() = Some((id, report.clone()));
+        Some(report)
     }
 
-    /// Store the report for problem `id`, with the person's `note`, in `outbox` for the sender; its event id. The
-    /// report is built again as the preview was, so what's sent is what was shown. Err: what the window says, and the
-    /// reason for the log.
+    /// Store the report for problem `id`, with the person's `note`, in `outbox` for the sender; its event id. It's the
+    /// report the window showed, kept as it was, so what's sent is what was shown even if the log changed since. Err:
+    /// what the window says, and the reason for the log.
     pub fn store(&self, id: ProblemId, note: &str, versions: &Versions, outbox: &Outbox, development: bool) -> Result<String, Failure> {
-        let report = self.report(id, versions).ok_or_else(|| Failure::new(TOO_OLD, ""))?.with_note(note);
+        self.problem(id).ok_or_else(|| Failure::new(TOO_OLD, ""))?;
+        let shown = self.shown.lock().unwrap().clone().filter(|(shown, _)| *shown == id).map(|(_, report)| report);
+        let report = shown.or_else(|| self.report(id, versions)).ok_or_else(|| Failure::new(TOO_OLD, ""))?.with_note(note);
         let event_id = new_event_id();
         outbox.store(&report.event(&event_id, development)).map_err(|err| Failure::new(STORE_FAILED, format!("Couldn't store a report: {err}")))?;
         Ok(event_id)
@@ -325,6 +331,12 @@ fn unquoted(part: &str) -> String {
         let prefix = (1..=2)
             .find(|&n| i >= n && chars[i - n..i].iter().all(|p| STRING_PREFIXES.contains(*p)) && (i == n || !word(i - n - 1)))
             .filter(|_| c == '"' || c == '\'');
+        // After a word and no string's prefix (don't, users'), it's no quote: nothing to look for.
+        if prefix.is_none() && i > 0 && word(i - 1) {
+            out.push(c);
+            i += 1;
+            continue;
+        }
         let escaped = |j: usize| chars[..j].iter().rev().take_while(|p| **p == '\\').count() % 2 == 1;
         let close = (i + 1..chars.len()).find(|&j| chars[j] == closer && !escaped(j) && !word(j + 1));
         // A prefix counts only for a string that closes: "B's grade" is a word and an apostrophe.
@@ -820,17 +832,26 @@ impl Running {
 }
 
 /// Write down a panic in Voisynk's Rust as `<data>/crash.json`: when, where in the code (file and line), and its
-/// message, cleaned as a report's lines are. Then the default hook runs (release builds unwind, so this always runs).
+/// message, cleaned as a report's lines are. Only the first: the panics that follow (a lock it poisoned) aren't the
+/// cause. Then the default hook runs (release builds unwind, so this always runs).
 pub fn catch_panics(data: PathBuf) {
+    static WRITTEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if WRITTEN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return default(info);
+        }
         let place = info.location().map(|at| format!("{}:{}", at.file(), at.line())).unwrap_or_default();
         let payload = info.payload();
         let message = payload.downcast_ref::<&str>().map(|said| said.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_default();
         let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
         let note = json!({ "time": time, "place": place, "message": clean(&message).unwrap_or_default() });
         let _ = fs::create_dir_all(&data);
-        let _ = fs::write(data.join("crash.json"), note.to_string());
+        // Whole or not at all: written aside, then renamed.
+        let part = data.join("crash.json.part");
+        if fs::write(&part, note.to_string()).is_ok() {
+            let _ = fs::rename(&part, data.join("crash.json"));
+        }
         default(info);
     }));
 }
@@ -838,7 +859,7 @@ pub fn catch_panics(data: PathBuf) {
 /// The last run, which started at `started`, ended unexpectedly: keep a crash problem, from its panic note (if it left
 /// one during that run) and the log as it ended (`log`, up to `log_end`). The panic note is removed, so the crash is
 /// asked about once. Its id, or None in a build that can't report.
-pub fn keep_crash(reports: &Reports, data: &Path, started: SystemTime, log: PathBuf, log_end: u64) -> Option<ProblemId> {
+pub fn keep_crash(reports: &Reports, data: &Path, started: SystemTime, log: PathBuf, log_end: u64, log_written: Option<SystemTime>) -> Option<ProblemId> {
     let path = data.join("crash.json");
     let note = fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     let _ = fs::remove_file(&path);
@@ -848,8 +869,9 @@ pub fn keep_crash(reports: &Reports, data: &Path, started: SystemTime, log: Path
         // A panic on a worker thread doesn't end the app: one from before the last run started isn't this crash.
         (at >= started).then(|| (at, format!("Panicked at {place}: {message}")))
     });
-    // When it happened: the panic, else the log's last line, else the last run's start.
-    let at = panicked.as_ref().map(|(at, _)| *at).or_else(|| fs::metadata(&log).and_then(|meta| meta.modified()).ok()).unwrap_or(started);
+    // When it happened: the panic, else the log's last line (`log_written`, read at launch before this run wrote to
+    // it), else the last run's start.
+    let at = panicked.as_ref().map(|(at, _)| *at).or(log_written).unwrap_or(started);
     let detail = panicked.map(|(_, detail)| detail).unwrap_or_default();
     reports.keep_at(Kind::Crash, CRASHED, &detail, at, log, log_end)
 }
@@ -957,6 +979,15 @@ mod tests {
         // No start line at all.
         let bytes = log(10, None);
         assert_eq!(choose_lines(Ok(bytes.clone()), bytes.len() as u64), Lines { start: None, lines: Some((1..=10).map(|n| format!("line {n}")).collect()), device: None });
+    }
+
+    #[test]
+    fn cleans_a_long_line_of_apostrophes_quickly() {
+        // An apostrophe inside a word never opens a quote, so no closing one is looked for.
+        let started = std::time::Instant::now();
+        let line = "don't ".repeat(20_000);
+        assert_eq!(cleaned(&line).unwrap(), line);
+        assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
     }
 
     #[test]
@@ -1188,6 +1219,9 @@ mod tests {
         let preview = reports.report(id, &versions()).unwrap();
         assert_eq!(preview.lines.lines.as_deref().unwrap(), ["18:43:36  made 3 characters in 0.1s · [text]", "── The speech engine stopped again ──"]);
         let outbox = Outbox::new(dir.join("reports"));
+        // The log changes after the preview (edited in Console, emptied): what's stored is still what was shown.
+        fs::write(&log, "something else entirely
+").unwrap();
         let event_id = reports.store(id, "After a voice change.", &versions(), &outbox, false).unwrap();
         let event: Value = serde_json::from_slice(&fs::read(outbox.dir.join(format!("{event_id}.json"))).unwrap()).unwrap();
         assert_eq!(event, preview.with_note("After a voice change.").event(&event_id, false), "what was shown, and the note");
@@ -1441,7 +1475,7 @@ mod tests {
         let note = json!({ "time": SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(), "place": "src/lib.rs:12", "message": "index out of bounds" });
         fs::write(data.join("crash.json"), note.to_string()).unwrap();
         let reports = Reports::new(Dsn::parse("https://k@sentry.example/1"));
-        let id = keep_crash(&reports, &data, started, log.clone(), end).unwrap();
+        let id = keep_crash(&reports, &data, started, log.clone(), end, None).unwrap();
         let problem = reports.problem(id).unwrap();
         assert_eq!((problem.kind, problem.shown.as_str()), (Kind::Crash, "Voisynk quit unexpectedly last time."));
         assert_eq!(problem.detail, "Panicked at src/lib.rs:12: index out of bounds");
@@ -1453,11 +1487,11 @@ mod tests {
         // left one that isn't about this crash.
         let stale = json!({ "time": 1, "place": "src/old.rs:1", "message": "old" });
         fs::write(data.join("crash.json"), stale.to_string()).unwrap();
-        let id = keep_crash(&reports, &data, started, log.clone(), end).unwrap();
+        let id = keep_crash(&reports, &data, started, log.clone(), end, None).unwrap();
         assert_eq!(reports.problem(id).unwrap().detail, "");
         assert!(!data.join("crash.json").exists());
         // Without the Sentry key: nothing to ask.
-        assert_eq!(keep_crash(&Reports::new(None), &data, started, log, end), None);
+        assert_eq!(keep_crash(&Reports::new(None), &data, started, log, end, None), None);
         fs::remove_dir_all(data).unwrap();
     }
 
@@ -1465,7 +1499,9 @@ mod tests {
     fn a_panic_writes_where_it_happened_and_its_cleaned_message() {
         if let Some(data) = std::env::var_os("VOISYNK_TEST_PANIC_INTO") {
             catch_panics(PathBuf::from(data));
-            panic!("couldn't read '/Users/sam/notes.txt' for «Quorvel bramishes»");
+            // The first panic is the cause: one that follows (a lock it poisoned) doesn't replace it.
+            let _ = std::thread::spawn(|| panic!("couldn't read '/Users/sam/notes.txt' for «Quorvel bramishes»")).join();
+            panic!("a later panic");
         }
         // In a child process (this test again), so the panic ends that process, not this one.
         let data = data_dir("panic");

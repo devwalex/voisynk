@@ -6,16 +6,14 @@ import { commands } from "../tauri";
  * shows again later (the status line's comes and goes) stays away. */
 const sent = new Set<number>();
 const watchers = new Set<() => void>();
-let listening = false;
+
+// From the window's start, not its first button's: a report sent before a button shows still takes it away.
+void listen<number>("report-sent", (event) => {
+  sent.add(event.payload);
+  for (const watcher of watchers) watcher();
+}).catch(() => {});
 
 function watch(changed: () => void): () => void {
-  if (!listening) {
-    listening = true;
-    void listen<number>("report-sent", (event) => {
-      sent.add(event.payload);
-      for (const watcher of watchers) watcher();
-    });
-  }
   watchers.add(changed);
   return () => void watchers.delete(changed);
 }
