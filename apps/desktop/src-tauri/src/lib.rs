@@ -1219,6 +1219,10 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
 
 pub fn run() {
     tauri::Builder::default()
+        // First: launched while Voisynk runs (from Finder, Spotlight or the login item), this copy tells the running
+        // one, which opens Settings, and quits before it writes its running note, opens the log or starts an engine.
+        // If it can't reach the running copy, it starts as usual.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_and_focus(app, "settings")))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(on_shortcut).build())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -1504,6 +1508,16 @@ mod tests {
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
         }
+    }
+
+    #[test]
+    fn a_second_copy_quits_before_anything_else_starts() {
+        // A second copy is ended in the single-instance plugin's setup. Plugins are set up in the order they're added,
+        // and all of them before the app's own setup (the running note, the log, the engine): it must be the first.
+        let source = include_str!("lib.rs");
+        let run = &source[source.find("pub fn run() {").expect("run")..];
+        let first = &run[run.find(".plugin(").expect("a plugin")..];
+        assert!(first.starts_with(".plugin(tauri_plugin_single_instance::init("), "{}", &first[..80]);
     }
 
     #[test]
