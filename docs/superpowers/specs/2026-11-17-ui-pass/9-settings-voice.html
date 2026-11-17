@@ -1,0 +1,101 @@
+<h2>Voice tab, revised: model last, in a dropdown</h2>
+<p class="subtitle">Order: Speech engine → Saved speech → Speech model. Three moments: the menu closed, the menu open, and a model downloading after being picked. Models B, C, D are made-up placeholders.</p>
+
+<style>
+  .sw { --bg:#f5f5f7; --grp:#fff; --line:rgba(0,0,0,0.08); --t:#1d1d1f; --soft:#6e6e73; --acc:#007aff; --ok:#28a745; --btn:#fff; --btnline:rgba(0,0,0,0.14);
+    width: 100%; max-width: 330px; height: 420px; margin: 0 auto; background: var(--bg); color: var(--t); border-radius: 10px; border: 1px solid rgba(0,0,0,0.12); box-shadow: 0 12px 30px rgba(0,0,0,0.14); font-family: -apple-system, system-ui, sans-serif; font-size: 11px; overflow: visible; text-align: left; display: flex; flex-direction: column; position: relative; }
+  .tb { height: 22px; flex: none; display: flex; align-items: center; padding: 0 8px; gap: 4px; font-size: 11px; font-weight: 600; color: #3a3a3c; }
+  .tb i { width: 7px; height: 7px; border-radius: 50%; background: #d1d1d6; }
+  .tb span { flex: 1; text-align: center; margin-right: 24px; }
+  .tabs { flex: none; display: flex; justify-content: center; gap: 2px; padding: 2px 6px 6px; border-bottom: 1px solid var(--line); }
+  .tab { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 5px; border-radius: 5px; color: var(--soft); font-size: 8.5px; }
+  .tab svg { width: 14px; height: 14px; }
+  .tab.on { background: rgba(0,0,0,0.07); color: var(--acc); }
+  svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .bd { flex: 1; padding: 4px 14px 10px; }
+  .h { font-size: 10px; font-weight: 600; color: var(--soft); margin: 10px 2px 4px; }
+  .grp { background: var(--grp); border: 1px solid var(--line); border-radius: 7px; }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px; gap: 6px; min-height: 26px; }
+  .row + .row { border-top: 1px solid var(--line); }
+  .sel { background: var(--btn); border: 1px solid var(--btnline); border-radius: 5px; padding: 1px 6px; font-size: 10.5px; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+  .sel svg { width: 9px; height: 9px; color: var(--soft); }
+  .btn { background: var(--btn); border: 1px solid var(--btnline); border-radius: 5px; padding: 1px 7px; font-size: 10px; white-space: nowrap; }
+  .pri { background: var(--acc); color: #fff; border-radius: 5px; padding: 1px 8px; font-size: 10px; white-space: nowrap; }
+  .soft { color: var(--soft); } .ok { color: var(--ok); }
+  .desc { padding: 0 8px 7px; color: var(--soft); font-size: 9.5px; line-height: 1.4; margin-top: -2px; }
+  .prog { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 4px; } .prog span { display: block; height: 100%; width: 40%; background: var(--acc); }
+  .lnk { color: var(--acc); font-size: 9.5px; }
+  .pop { position: absolute; right: 22px; bottom: 34px; width: 230px; background: rgba(248,248,250,0.98); border: 1px solid rgba(0,0,0,0.14); border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,0.22); padding: 4px; z-index: 2; }
+  .it { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 5px; }
+  .it.hl { background: var(--acc); color: #fff; } .it.hl .soft { color: rgba(255,255,255,0.8); }
+  .it .ck { width: 10px; display: inline-flex; } .it .ck svg { width: 10px; height: 10px; }
+  .it .nm { flex: 1; }
+  .it .st { font-size: 9px; }
+  .it .tr { display: inline-flex; color: var(--soft); } .it .tr svg { width: 10px; height: 10px; }
+  .pop hr { border: none; border-top: 1px solid rgba(0,0,0,0.1); margin: 3px 4px; }
+  .cap { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
+  .capn { font-size: 12px; color: var(--text-secondary); margin: 6px 0 0; line-height: 1.45; }
+  .three { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; }
+</style>
+
+<div class="three">
+
+<!-- closed -->
+<div><p class="cap">1 · Closed</p>
+<div class="sw"><div class="tb"><i></i><i></i><i></i><span>Voice</span></div>
+  <div class="tabs"><div class="tab">General</div><div class="tab">Highlight</div><div class="tab on">Voice</div><div class="tab">Permissions</div><div class="tab">Updates</div></div>
+  <div class="bd">
+    <div class="h">Speech engine</div>
+    <div class="grp"><div class="row"><span><span class="ok" style="display:inline-flex;vertical-align:-2px;margin-right:4px"><svg viewBox="0 0 24 24" width="11" height="11"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>Ready</span><span class="btn">Restart</span></div>
+      <div class="row">Runs on <span class="sel">Auto <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span></div></div>
+    <div class="h">Saved speech</div>
+    <div class="grp"><div class="row"><span>Speech kept for re-reading: 48 MB</span><span class="btn">Clear cache</span></div></div>
+    <div class="h">Speech model</div>
+    <div class="grp"><div class="row">Model <span class="sel">Kokoro <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span></div>
+      <div class="desc">Natural-sounding English voices · 28 voices · 330 MB</div></div>
+  </div></div>
+<p class="capn">The line under the menu describes the model in use.</p></div>
+
+<!-- open -->
+<div><p class="cap">2 · Open</p>
+<div class="sw"><div class="tb"><i></i><i></i><i></i><span>Voice</span></div>
+  <div class="tabs"><div class="tab">General</div><div class="tab">Highlight</div><div class="tab on">Voice</div><div class="tab">Permissions</div><div class="tab">Updates</div></div>
+  <div class="bd">
+    <div class="h">Speech engine</div>
+    <div class="grp"><div class="row"><span><span class="ok" style="display:inline-flex;vertical-align:-2px;margin-right:4px"><svg viewBox="0 0 24 24" width="11" height="11"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>Ready</span><span class="btn">Restart</span></div>
+      <div class="row">Runs on <span class="sel">Auto <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span></div></div>
+    <div class="h">Saved speech</div>
+    <div class="grp"><div class="row"><span>Speech kept for re-reading: 48 MB</span><span class="btn">Clear cache</span></div></div>
+    <div class="h">Speech model</div>
+    <div class="grp"><div class="row">Model <span class="sel">Kokoro <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span></div>
+      <div class="desc">Natural-sounding English voices · 28 voices · 330 MB</div></div>
+  </div>
+  <div class="pop">
+    <div class="it"><span class="ck"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span><span class="nm">Kokoro</span><span class="st soft">In use</span></div>
+    <div class="it hl"><span class="ck"></span><span class="nm">Model B</span><span class="st soft">Downloaded</span><span class="tr" style="color:#fff" title="Remove"><svg viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></span></div>
+    <div class="it"><span class="ck"></span><span class="nm">Model C</span><span class="st soft">Downloading 40%</span></div>
+    <hr>
+    <div class="it"><span class="ck"></span><span class="nm">Model D</span><span class="st soft">Download · 90 MB</span></div>
+  </div></div>
+<p class="capn">Downloaded models first, then ones to download, with their size. A trash icon on a downloaded model that isn't in use removes it (after "Remove Model B? It frees 1.1 GB.").</p></div>
+
+<!-- downloading -->
+<div><p class="cap">3 · After picking Model D</p>
+<div class="sw"><div class="tb"><i></i><i></i><i></i><span>Voice</span></div>
+  <div class="tabs"><div class="tab">General</div><div class="tab">Highlight</div><div class="tab on">Voice</div><div class="tab">Permissions</div><div class="tab">Updates</div></div>
+  <div class="bd">
+    <div class="h">Speech engine</div>
+    <div class="grp"><div class="row"><span><span class="ok" style="display:inline-flex;vertical-align:-2px;margin-right:4px"><svg viewBox="0 0 24 24" width="11" height="11"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>Ready</span><span class="btn">Restart</span></div>
+      <div class="row">Runs on <span class="sel">Auto <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span></div></div>
+    <div class="h">Saved speech</div>
+    <div class="grp"><div class="row"><span>Speech kept for re-reading: 48 MB</span><span class="btn">Clear cache</span></div></div>
+    <div class="h">Speech model</div>
+    <div class="grp"><div class="row">Model <span class="sel">Model D <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span></div>
+      <div class="desc">Small and quick, for older Macs · 6 voices · 90 MB
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:5px;color:var(--t)"><span>Downloading · 36 of 90 MB</span><span class="lnk">Cancel</span></div>
+        <div class="prog"><span></span></div>
+        <div style="margin-top:4px">Kokoro keeps reading until Model D is ready, then Voisynk switches to it.</div></div></div>
+  </div></div>
+<p class="capn">Picking a model that isn't downloaded starts its download; reading carries on with the current one meanwhile. Cancel goes back to Kokoro.</p></div>
+
+</div>

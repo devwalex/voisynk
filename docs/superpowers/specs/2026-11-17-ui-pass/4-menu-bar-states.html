@@ -1,0 +1,63 @@
+<h2>The menu bar icon: one look per state</h2>
+<p class="subtitle">The icon itself stays black/white (macOS recolors it to suit the wallpaper, like every Mac icon). The dot sits on its corner and has its own color. Each state is also written in words at the top of the menu and in the icon's tooltip, so color is never the only signal. With "Reduce motion" on in macOS, nothing moves: the dot and bars stand still.</p>
+
+<style>
+  .mbx { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+  .st { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg-secondary); }
+  .bars { display: flex; }
+  .bar2 { flex: 1; height: 30px; display: flex; align-items: center; justify-content: center; gap: 14px; font-family: -apple-system, system-ui, sans-serif; font-size: 12px; }
+  .bar2.l { background: rgba(236,236,240,1); color: #1d1d1f; }
+  .bar2.d { background: rgba(40,40,44,1); color: #f5f5f7; }
+  .ico { position: relative; width: 18px; height: 16px; display: inline-flex; align-items: center; justify-content: space-between; }
+  .ico i { display: block; width: 2px; border-radius: 1px; background: currentColor; }
+  .ico i:nth-child(1) { height: 4px; } .ico i:nth-child(2) { height: 10px; } .ico i:nth-child(3) { height: 16px; }
+  .ico i:nth-child(4) { height: 8px; } .ico i:nth-child(5) { height: 12px; } .ico i:nth-child(6) { height: 4px; }
+  .dot { position: absolute; right: -4px; bottom: -3px; width: 7px; height: 7px; border-radius: 50%; }
+  .bar2.l .dot { box-shadow: 0 0 0 1.5px rgba(236,236,240,1); } .bar2.d .dot { box-shadow: 0 0 0 1.5px rgba(40,40,44,1); }
+  .blue { background: #0a84ff; } .orange { background: #ff9f0a; } .red { background: #ff3b30; } .green { background: #30d158; }
+  .pulse { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+  .play i { animation: eq 0.9s ease-in-out infinite; transform-origin: center; }
+  .play i:nth-child(2) { animation-delay: -.2s; } .play i:nth-child(3) { animation-delay: -.5s; } .play i:nth-child(4) { animation-delay: -.1s; } .play i:nth-child(5) { animation-delay: -.65s; } .play i:nth-child(6) { animation-delay: -.35s; }
+  @keyframes eq { 0%,100% { transform: scaleY(1); } 50% { transform: scaleY(.35); } }
+  .fill i { opacity: .3; } .fill i.on { opacity: 1; }
+  .txt { padding: 10px 12px; }
+  .txt h3 { font-size: 14px; margin: 0 0 3px; }
+  .txt p { font-size: 12px; color: var(--text-secondary); margin: 0; line-height: 1.45; }
+  .txt .menu { font-family: -apple-system, system-ui, sans-serif; font-size: 11.5px; margin-top: 6px; padding: 4px 7px; border-radius: 5px; background: var(--bg-tertiary); color: var(--text-secondary); }
+  @media (prefers-reduced-motion: reduce) { .pulse, .play i { animation: none; } }
+</style>
+
+<div class="mbx">
+  <div class="st"><div class="bars">
+      <div class="bar2 l"><span class="ico"><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+      <div class="bar2 d"><span class="ico"><i></i><i></i><i></i><i></i><i></i><i></i></span></div></div>
+    <div class="txt"><h3>Ready</h3><p>The plain icon. Nothing to say.</p><div class="menu">(no top line in the menu)</div></div></div>
+
+  <div class="st"><div class="bars">
+      <div class="bar2 l"><span class="ico"><i></i><i></i><i></i><i></i><i></i><i></i><span class="dot blue pulse"></span></span></div>
+      <div class="bar2 d"><span class="ico"><i></i><i></i><i></i><i></i><i></i><i></i><span class="dot blue pulse"></span></span></div></div>
+    <div class="txt"><h3>Setting up · blue, breathing</h3><p>Downloading or installing the voice, or starting it. Slow fade in and out.</p><div class="menu">Setting up the voice · 62%</div></div></div>
+
+  <div class="st"><div class="bars">
+      <div class="bar2 l"><span class="ico play"><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+      <div class="bar2 d"><span class="ico play"><i></i><i></i><i></i><i></i><i></i><i></i></span></div></div>
+    <div class="txt"><h3>Reading aloud · bars move</h3><p>The icon's own bars move like a sound meter while Voisynk speaks; they stop on pause. No dot.</p><div class="menu">(no top line)</div></div></div>
+
+  <div class="st"><div class="bars">
+      <div class="bar2 l"><span class="ico"><i></i><i></i><i></i><i></i><i></i><i></i><span class="dot orange"></span></span></div>
+      <div class="bar2 d"><span class="ico"><i></i><i></i><i></i><i></i><i></i><i></i><span class="dot orange"></span></span></div></div>
+    <div class="txt"><h3>Needs attention · orange</h3><p>Works, but something needs you: waiting for the internet, a permission not allowed, a shortcut taken by another app.</p><div class="menu">Screen Recording isn't allowed. Open Settings…</div></div></div>
+
+  <div class="st"><div class="bars">
+      <div class="bar2 l"><span class="ico"><i></i><i></i><i></i><i></i><i></i><i></i><span class="dot red"></span></span></div>
+      <div class="bar2 d"><span class="ico"><i></i><i></i><i></i><i></i><i></i><i></i><span class="dot red"></span></span></div></div>
+    <div class="txt"><h3>Problem · red</h3><p>Voisynk can't read right now: setup failed, or the voice stopped and didn't restart.</p><div class="menu">The voice stopped. Restart…</div></div></div>
+
+  <div class="st"><div class="bars">
+      <div class="bar2 l"><span class="ico"><i></i><i></i><i></i><i></i><i></i><i></i><span class="dot green"></span></span></div>
+      <div class="bar2 d"><span class="ico"><i></i><i></i><i></i><i></i><i></i><i></i><span class="dot green"></span></span></div></div>
+    <div class="txt"><h3>Update ready · green</h3><p>A new version is downloaded and ready to install. (The menu already shows an Install item for this today.)</p><div class="menu">Install update and restart</div></div></div>
+</div>
+
+<p class="subtitle" style="margin-top:14px">When two apply at once, the more urgent wins: red, then orange, then setting up, then reading, then update ready. The icon shape here is a stand-in for the real Voisynk icon.</p>

@@ -1,0 +1,63 @@
+<h2>Report this problem (phase 1)</h2>
+<p class="subtitle">Same wording and behaviour as today, in the new look. Window stays 440 × 420. Left: what it looks like today (roughly). Right: the new version. Below: the "sent" moment.</p>
+
+<style>
+  .rw { --bg:#f5f5f7; --grp:#fff; --line:rgba(0,0,0,0.08); --t:#1d1d1f; --soft:#6e6e73; --acc:#007aff; --bad:#d70015; --btn:#fff; --btnline:rgba(0,0,0,0.14); --ok:#28a745;
+    width: 100%; max-width: 360px; margin: 0 auto; background: var(--bg); color: var(--t); border-radius: 10px; border: 1px solid rgba(0,0,0,0.12); box-shadow: 0 12px 30px rgba(0,0,0,0.14); font-family: -apple-system, system-ui, sans-serif; font-size: 12px; overflow: hidden; text-align: left; }
+  .rw .tb { height: 24px; display: flex; align-items: center; padding: 0 8px; gap: 5px; font-size: 11px; color: var(--soft); }
+  .rw .tb i { width: 8px; height: 8px; border-radius: 50%; background: #d1d1d6; }
+  .rw .tb span { flex: 1; text-align: center; margin-right: 30px; font-weight: 600; color: #3a3a3c; }
+  .rw .bd { padding: 6px 16px 14px; display: flex; flex-direction: column; gap: 9px; min-height: 300px; }
+  svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .msg { display: flex; gap: 8px; align-items: flex-start; background: var(--grp); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; }
+  .msg .ic { color: var(--bad); margin-top: 1px; }
+  .msg b { font-weight: 600; }
+  .lab { font-size: 11px; color: var(--soft); margin-bottom: -5px; }
+  .ta { background: var(--grp); border: 1px solid var(--line); border-radius: 7px; height: 60px; padding: 6px 8px; color: var(--soft); }
+  .disc { display: flex; align-items: center; gap: 5px; color: var(--t); font-size: 11.5px; }
+  .disc svg { width: 11px; height: 11px; }
+  .priv { display: flex; gap: 6px; align-items: center; color: var(--soft); font-size: 11px; }
+  .priv svg { width: 12px; height: 12px; }
+  .btns { margin-top: auto; display: flex; justify-content: flex-end; gap: 8px; }
+  .btn { background: var(--btn); border: 1px solid var(--btnline); border-radius: 6px; padding: 3px 12px; }
+  .pri { background: var(--acc); color: #fff; border-radius: 6px; padding: 3px 14px; }
+  .old { font-family: -apple-system, system-ui, sans-serif; font-size: 12px; background: #fff; color: #1d1d1f; width: 100%; max-width: 360px; margin: 0 auto; border: 1px solid #ccc; border-radius: 8px; text-align: left; overflow: hidden; }
+  .old .bd { padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; min-height: 300px; }
+  .old .ob { background: #f1f3f5; border: 1px solid #dee2e6; border-radius: 6px; padding: 2px 9px; }
+  .sent { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 120px; }
+  .sent .ok { color: var(--ok); } .sent .ok svg { width: 28px; height: 28px; }
+</style>
+
+<div class="split">
+  <div class="mockup"><div class="mockup-header">Today</div><div class="mockup-body">
+    <div class="old"><div class="bd">
+      <b>The voice stopped and couldn't restart.</b>
+      <span>What were you doing? (optional)</span>
+      <div style="border:1px solid #dee2e6;border-radius:8px;background:#f1f3f5;height:60px"></div>
+      <span>▸ What will be sent</span>
+      <span style="color:#6c757d">Nothing you've read is included.</span>
+      <div style="margin-top:auto;display:flex;justify-content:flex-end;gap:8px"><span class="ob">Cancel</span><span class="ob">Send</span></div>
+    </div></div>
+  </div></div>
+
+  <div class="mockup"><div class="mockup-header">New</div><div class="mockup-body">
+    <div class="rw"><div class="tb"><i></i><i></i><i></i><span>Report this problem</span></div>
+      <div class="bd">
+        <div class="msg"><span class="ic"><svg viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg></span><b>The voice stopped and couldn't restart.</b></div>
+        <div class="lab">What were you doing? (optional)</div>
+        <div class="ta">I was reading a long article in Safari…</div>
+        <div class="disc"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>What will be sent</div>
+        <div class="priv"><svg viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>Nothing you've read is included.</div>
+        <div class="btns"><span class="btn">Cancel</span><span class="pri">Send</span></div>
+      </div>
+    </div>
+  </div></div>
+</div>
+
+<div class="mockup" style="max-width:420px;margin:16px auto 0"><div class="mockup-header">After Send (closes by itself after 2 s, as today)</div><div class="mockup-body">
+  <div class="rw"><div class="tb"><i></i><i></i><i></i><span>Report this problem</span></div>
+    <div class="bd sent" style="min-height:140px"><span class="ok"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span><span>Report sent. Thank you.</span></div>
+  </div>
+</div></div>
+
+<p class="subtitle" style="margin-top:12px">Changes: the problem sits in a box with a warning icon; Send becomes the blue main button; the privacy line gets a lock icon; "sent" gets a green tick. After a crash the left button still says "Not now".</p>

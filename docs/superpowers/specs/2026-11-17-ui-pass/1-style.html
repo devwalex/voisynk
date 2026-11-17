@@ -1,0 +1,99 @@
+<h2>The shared style: does this look right?</h2>
+<p class="subtitle">The building blocks every window would use, in light and dark (following the Mac's setting). Icons are simple line icons from an open-source set (Lucide), replacing today's text symbols like ✓ ✗ ⏮.</p>
+
+<style>
+  .ss { border-radius: 12px; padding: 16px; font-family: -apple-system, system-ui, sans-serif; font-size: 13px; text-align: left; }
+  .ss.l { --bg:#f5f5f7; --grp:#ffffff; --line:rgba(0,0,0,0.08); --t:#1d1d1f; --soft:#6e6e73; --acc:#007aff; --accsoft:rgba(0,122,255,0.12); --ok:#28a745; --warn:#c77700; --bad:#d70015; --btn:#ffffff; --btnline:rgba(0,0,0,0.14); --word:#ffe066; --sent:rgba(0,122,255,0.08); }
+  .ss.d { --bg:#1e1e20; --grp:#2a2a2d; --line:rgba(255,255,255,0.08); --t:#f5f5f7; --soft:#98989d; --acc:#0a84ff; --accsoft:rgba(10,132,255,0.2); --ok:#32d74b; --warn:#ffb340; --bad:#ff6961; --btn:#3a3a3d; --btnline:rgba(255,255,255,0.1); --word:#ffe066; --sent:rgba(10,132,255,0.14); }
+  .ss { background: var(--bg); color: var(--t); }
+  .ss .lab { font-size: 11px; font-weight: 600; color: var(--soft); text-transform: uppercase; letter-spacing: .04em; margin: 12px 0 6px; }
+  .ss .lab:first-child { margin-top: 0; }
+  .ss .t1 { font-size: 20px; font-weight: 600; } .ss .t2 { font-size: 15px; font-weight: 600; } .ss .soft { color: var(--soft); }
+  .ss .grp { background: var(--grp); border: 1px solid var(--line); border-radius: 9px; }
+  .ss .row { display: flex; align-items: center; justify-content: space-between; padding: 8px 11px; gap: 8px; }
+  .ss .row + .row { border-top: 1px solid var(--line); }
+  .ss .ic { display: inline-flex; vertical-align: -3px; margin-right: 6px; }
+  .ss svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ss .btn { display: inline-block; background: var(--btn); border: 1px solid var(--btnline); border-radius: 6px; padding: 3px 11px; font-size: 13px; }
+  .ss .pri { display: inline-block; background: var(--acc); color: #fff; border-radius: 6px; padding: 3px 13px; font-size: 13px; }
+  .ss .lnk { color: var(--acc); }
+  .ss kbd { font-family: inherit; background: var(--btn); border: 1px solid var(--btnline); border-bottom-width: 2px; border-radius: 5px; padding: 1px 6px; font-size: 12px; }
+  .ss .rec { border-color: var(--acc); box-shadow: 0 0 0 3px var(--accsoft); color: var(--soft); }
+  .ss .prog { height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; margin-top: 6px; } .ss .prog span { display: block; height: 100%; width: 62%; background: var(--acc); }
+  .ss .ctr { display: flex; align-items: center; gap: 6px; }
+  .ss .ib { width: 28px; height: 28px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--soft); }
+  .ss .play { width: 32px; height: 32px; border-radius: 50%; background: var(--acc); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+  .ss .play svg { fill: #fff; stroke: none; }
+  .ss .pill { background: var(--line); border-radius: 999px; padding: 2px 9px; font-size: 12px; }
+  .ss .txt { font-size: 15px; line-height: 1.6; }
+  .ss .w { background: var(--word); color: #1d1d1f; border-radius: 3px; } .ss .s { background: var(--sent); border-radius: 3px; }
+</style>
+
+<!-- Lucide-style icon paths -->
+<div class="split">
+  <div class="ss l">
+    <div class="lab">Type</div>
+    <div class="t1">Welcome to Voisynk</div>
+    <div class="t2">Let Voisynk see your text</div>
+    <div class="soft">macOS asks you to allow these once.</div>
+
+    <div class="lab">Grouped rows and status</div>
+    <div class="grp">
+      <div class="row"><span><span class="ic" style="color:var(--ok)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>Accessibility</span><span class="soft">Allowed</span></div>
+      <div class="row"><span><span class="ic" style="color:var(--warn)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg></span>Screen Recording</span><span class="btn">Open Settings</span></div>
+      <div class="row"><span>Read selection</span><kbd>⌥ Space</kbd></div>
+      <div class="row"><span>Pick from screen</span><kbd class="rec">Press keys…</kbd></div>
+    </div>
+    <div style="font-size:12px;color:var(--bad);margin-top:6px"><span class="ic"><svg viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg></span>⌥Space is used by another app. Choose another shortcut.</div>
+
+    <div class="lab">Progress</div>
+    <div class="soft" style="font-size:12px">Downloading the voice · 205 of 330 MB</div>
+    <div class="prog"><span></span></div>
+
+    <div class="lab">Buttons</div>
+    <div class="ctr"><span class="btn">Back</span><span class="pri">Continue</span><span class="lnk" style="margin-left:6px">Report this problem</span></div>
+
+    <div class="lab">Reading</div>
+    <div class="txt">Select any text, <span class="s">press the shortcut, and Voisynk <span class="w">reads</span> it aloud.</span></div>
+    <div class="ctr" style="margin-top:8px">
+      <span class="ib"><svg viewBox="0 0 24 24"><path d="M17 18 11 12l6-6M7 6v12"/></svg></span>
+      <span class="play"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></span>
+      <span class="ib"><svg viewBox="0 0 24 24"><path d="m7 18 6-6-6-6M17 6v12"/></svg></span>
+      <span style="flex:1"></span><span class="pill">1.2×</span><span class="pill">Heart ▾</span>
+    </div>
+  </div>
+
+  <div class="ss d">
+    <div class="lab">Type</div>
+    <div class="t1">Welcome to Voisynk</div>
+    <div class="t2">Let Voisynk see your text</div>
+    <div class="soft">macOS asks you to allow these once.</div>
+
+    <div class="lab">Grouped rows and status</div>
+    <div class="grp">
+      <div class="row"><span><span class="ic" style="color:var(--ok)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span>Accessibility</span><span class="soft">Allowed</span></div>
+      <div class="row"><span><span class="ic" style="color:var(--warn)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg></span>Screen Recording</span><span class="btn">Open Settings</span></div>
+      <div class="row"><span>Read selection</span><kbd>⌥ Space</kbd></div>
+      <div class="row"><span>Pick from screen</span><kbd class="rec">Press keys…</kbd></div>
+    </div>
+    <div style="font-size:12px;color:var(--bad);margin-top:6px"><span class="ic"><svg viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg></span>⌥Space is used by another app. Choose another shortcut.</div>
+
+    <div class="lab">Progress</div>
+    <div class="soft" style="font-size:12px">Downloading the voice · 205 of 330 MB</div>
+    <div class="prog"><span></span></div>
+
+    <div class="lab">Buttons</div>
+    <div class="ctr"><span class="btn">Back</span><span class="pri">Continue</span><span class="lnk" style="margin-left:6px">Report this problem</span></div>
+
+    <div class="lab">Reading</div>
+    <div class="txt">Select any text, <span class="s">press the shortcut, and Voisynk <span class="w">reads</span> it aloud.</span></div>
+    <div class="ctr" style="margin-top:8px">
+      <span class="ib"><svg viewBox="0 0 24 24"><path d="M17 18 11 12l6-6M7 6v12"/></svg></span>
+      <span class="play"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></span>
+      <span class="ib"><svg viewBox="0 0 24 24"><path d="m7 18 6-6-6-6M17 6v12"/></svg></span>
+      <span style="flex:1"></span><span class="pill">1.2×</span><span class="pill">Heart ▾</span>
+    </div>
+  </div>
+</div>
+
+<p class="subtitle" style="margin-top:14px">The spoken word stays <span style="background:#ffe066;padding:0 3px;border-radius:3px;color:#1d1d1f">yellow</span>: it's the same color Voisynk draws over the word in other apps (a setting, default yellow), so both highlights match. Only the sentence band picks up the soft blue.</p>

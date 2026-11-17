@@ -1,0 +1,152 @@
+<h2>Setup, screen by screen</h2>
+<p class="subtitle">The setup window (520 × 560, same size as today's Welcome), in light mode. Read the wording too: it's what people will see. Tell me in the terminal what to change, by screen number.</p>
+
+<style>
+  .flow { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 22px; }
+  .cap { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
+  .capn { font-size: 12px; color: #6e6e73; margin: 6px 0 0; line-height: 1.45; }
+  .win { --bg:#f5f5f7; --grp:#fff; --line:rgba(0,0,0,0.08); --t:#1d1d1f; --soft:#6e6e73; --acc:#007aff; --accsoft:rgba(0,122,255,0.12); --ok:#28a745; --warn:#c77700; --bad:#d70015; --btn:#fff; --btnline:rgba(0,0,0,0.14);
+    width: 330px; height: 356px; background: var(--bg); color: var(--t); border-radius: 10px; border: 1px solid rgba(0,0,0,0.12); box-shadow: 0 12px 30px rgba(0,0,0,0.14);
+    font-family: -apple-system, system-ui, sans-serif; font-size: 11px; display: flex; flex-direction: column; overflow: hidden; text-align: left; }
+  .tb { height: 22px; flex: none; display: flex; align-items: center; padding: 0 8px; gap: 5px; }
+  .tb i { width: 8px; height: 8px; border-radius: 50%; background: #d1d1d6; }
+  .bd { flex: 1; padding: 6px 18px 0; display: flex; flex-direction: column; }
+  .step { font-size: 9px; font-weight: 600; letter-spacing: .05em; color: var(--soft); margin-bottom: 3px; }
+  .h1 { font-size: 17px; font-weight: 600; margin: 0 0 3px; }
+  .h2 { font-size: 13.5px; font-weight: 600; margin: 0 0 3px; }
+  .soft { color: var(--soft); }
+  .grp { background: var(--grp); border: 1px solid var(--line); border-radius: 7px; margin: 9px 0 0; }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 7px 9px; gap: 8px; }
+  .row + .row { border-top: 1px solid var(--line); }
+  .row small { display: block; color: var(--soft); font-size: 10px; margin-top: 1px; }
+  svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vertical-align: -2px; flex: none; }
+  .ic { display: inline-flex; margin-right: 6px; }
+  .btn { background: var(--btn); border: 1px solid var(--btnline); border-radius: 5px; padding: 2px 9px; font-size: 11px; white-space: nowrap; }
+  .pri { background: var(--acc); color: #fff; border-radius: 5px; padding: 3px 12px; font-size: 11px; }
+  .pri.off { opacity: .45; }
+  kbd { font-family: inherit; background: var(--btn); border: 1px solid var(--btnline); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; font-size: 10.5px; }
+  kbd.rec { border-color: var(--acc); box-shadow: 0 0 0 2px var(--accsoft); color: var(--soft); }
+  .ft { flex: none; border-top: 1px solid var(--line); padding: 8px 14px; display: flex; align-items: center; gap: 10px; }
+  .dl { flex: 1; font-size: 10px; color: var(--soft); }
+  .prog { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 3px; } .prog span { display: block; height: 100%; background: var(--acc); }
+  .dots { display: flex; gap: 4px; } .dots i { width: 5px; height: 5px; border-radius: 50%; background: #d1d1d6; } .dots i.on { background: var(--acc); }
+  .hero { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 11px; background: linear-gradient(180deg,#3d9bff,#007aff); color: #fff; margin: 14px 0 10px; }
+  .hero svg { width: 24px; height: 24px; }
+  .feat { display: flex; gap: 9px; margin: 9px 0 0; align-items: flex-start; }
+  .feat .fi { color: var(--acc); margin-top: 1px; }
+  .feat b { font-weight: 600; display: block; }
+  .sample { background: var(--grp); border: 1px solid var(--line); border-radius: 7px; padding: 10px 11px; font-size: 13px; line-height: 1.55; margin-top: 10px; }
+  .sample .sel { background: #b3d7ff; }
+  .warnline { color: var(--bad); font-size: 10px; margin: 5px 0 0; display: flex; gap: 5px; }
+  .note { font-size: 10px; color: var(--soft); margin-top: 8px; }
+  .okline { color: var(--ok); font-size: 11px; margin-top: 9px; display: flex; align-items: center; gap: 5px; }
+</style>
+
+<div class="flow">
+
+  <!-- 1 Welcome -->
+  <div>
+    <p class="cap">1 · Welcome</p>
+    <div class="win"><div class="tb"><i></i><i></i><i></i></div>
+      <div class="bd">
+        <div class="hero"><svg viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg></div>
+        <div class="h1">Welcome to Voisynk</div>
+        <div class="soft">Reads text from anywhere aloud, highlighting each word as it's spoken.</div>
+        <div class="feat"><span class="fi"><svg viewBox="0 0 24 24"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg></span><span><b>Select text, press a shortcut</b><span class="soft">In any app: a browser, a PDF, your email.</span></span></div>
+        <div class="feat"><span class="fi"><svg viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/></svg></span><span><b>Or pick text on the screen</b><span class="soft">For text you can't select, like in an image.</span></span></div>
+        <div class="feat"><span class="fi"><svg viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span><span><b>Stays on your Mac</b><span class="soft">The voice runs on your Mac. Your text is never sent anywhere.</span></span></div>
+      </div>
+      <div class="ft"><div class="dl">Downloading the voice · 42 of 330 MB<div class="prog"><span style="width:13%"></span></div></div><div class="dots"><i class="on"></i><i></i><i></i><i></i></div><span class="pri">Continue</span></div>
+    </div>
+    <p class="capn">The voice starts downloading as soon as the app opens; the strip at the bottom shows it on every screen.</p>
+  </div>
+
+  <!-- 2 Permissions -->
+  <div>
+    <p class="cap">2 · Permissions</p>
+    <div class="win"><div class="tb"><i></i><i></i><i></i></div>
+      <div class="bd">
+        <div class="step">STEP 2 OF 4</div>
+        <div class="h2">Let Voisynk see your text</div>
+        <div class="soft">macOS asks you to allow these once. Open Settings, turn on Voisynk, then come back here.</div>
+        <div class="grp">
+          <div class="row"><span style="display:flex"><span class="ic" style="color:var(--ok)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span><span>Accessibility<small>To read the text you select</small></span></span><span class="soft">Allowed</span></div>
+          <div class="row"><span style="display:flex"><span class="ic" style="color:var(--warn)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg></span><span>Screen Recording<small>To read text you pick on the screen</small></span></span><span class="btn">Open Settings</span></div>
+        </div>
+        <div class="note">You can allow these later in Voisynk's Settings.</div>
+      </div>
+      <div class="ft"><div class="dl">Downloading the voice · 205 of 330 MB<div class="prog"><span style="width:62%"></span></div></div><div class="dots"><i></i><i class="on"></i><i></i><i></i></div><span class="btn">Back</span><span class="pri">Continue</span></div>
+    </div>
+    <p class="capn">Updates by itself when the person comes back from System Settings. Continue always works; nothing is forced.</p>
+  </div>
+
+  <!-- 3 Shortcuts -->
+  <div>
+    <p class="cap">3 · Shortcuts <span class="soft" style="font-weight:400">(phase 2, after rough-edges)</span></p>
+    <div class="win"><div class="tb"><i></i><i></i><i></i></div>
+      <div class="bd">
+        <div class="step">STEP 3 OF 4</div>
+        <div class="h2">Your shortcuts</div>
+        <div class="soft">Press these in any app. Click a shortcut to change it.</div>
+        <div class="grp">
+          <div class="row"><span>Read selection<small>Reads the text you selected</small></span><kbd>⌥ Space</kbd></div>
+          <div class="row"><span>Pick from screen<small>Drag a box around text on the screen</small></span><kbd class="rec">Press keys…</kbd></div>
+        </div>
+        <div class="warnline"><svg viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg><span>⌥Space is used by another app. Click it and choose another shortcut.</span></div>
+      </div>
+      <div class="ft"><div class="dl">Downloading the voice · 288 of 330 MB<div class="prog"><span style="width:87%"></span></div></div><div class="dots"><i></i><i></i><i class="on"></i><i></i></div><span class="btn">Back</span><span class="pri">Continue</span></div>
+    </div>
+    <p class="capn">Shown here with two things that rarely happen together: one shortcut being recorded, one taken by another app. Normally both just show their keys.</p>
+  </div>
+
+  <!-- 4a Try it — waiting -->
+  <div>
+    <p class="cap">4 · Try it, voice not ready yet</p>
+    <div class="win"><div class="tb"><i></i><i></i><i></i></div>
+      <div class="bd">
+        <div class="step">STEP 4 OF 4</div>
+        <div class="h2">Try it</div>
+        <div class="soft">Almost there: the voice is still downloading. This step starts by itself when it's ready.</div>
+        <div class="sample" style="opacity:.5">Voisynk reads any text you select, in any app, and highlights each word as it speaks.</div>
+        <div class="note">You can finish now. Setup carries on, and the Voisynk menu in the menu bar says when the voice is ready.</div>
+      </div>
+      <div class="ft"><div class="dl">Downloading the voice · 301 of 330 MB<div class="prog"><span style="width:91%"></span></div></div><div class="dots"><i></i><i></i><i></i><i class="on"></i></div><span class="btn">Back</span><span class="pri">Finish</span></div>
+    </div>
+    <p class="capn">Finish closes the window; setup counts as finished.</p>
+  </div>
+
+  <!-- 4b Try it — ready -->
+  <div>
+    <p class="cap">4 · Try it, voice ready</p>
+    <div class="win"><div class="tb"><i></i><i></i><i></i></div>
+      <div class="bd">
+        <div class="step">STEP 4 OF 4</div>
+        <div class="h2">Try it</div>
+        <div class="soft">Select the sentence below, then press <kbd>⌥ Space</kbd>.</div>
+        <div class="sample"><span class="sel">Voisynk reads any text you select, in any app, and highlights each word as it speaks.</span></div>
+        <div class="okline"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>That's it. Do the same in any app.</div>
+      </div>
+      <div class="ft"><div class="dl" style="color:var(--ok)">Voice ready</div><div class="dots"><i></i><i></i><i></i><i class="on"></i></div><span class="btn">Back</span><span class="pri">Done</span></div>
+    </div>
+    <p class="capn">The panel opens and reads the sentence, as it would in any app. The green line appears once it starts reading.</p>
+  </div>
+
+  <!-- 4c problem -->
+  <div>
+    <p class="cap">Any step, if setup fails</p>
+    <div class="win"><div class="tb"><i></i><i></i><i></i></div>
+      <div class="bd">
+        <div class="step">STEP 2 OF 4</div>
+        <div class="h2">Let Voisynk see your text</div>
+        <div class="soft">macOS asks you to allow these once. Open Settings, turn on Voisynk, then come back here.</div>
+        <div class="grp">
+          <div class="row"><span style="display:flex"><span class="ic" style="color:var(--ok)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span><span>Accessibility<small>To read the text you select</small></span></span><span class="soft">Allowed</span></div>
+          <div class="row"><span style="display:flex"><span class="ic" style="color:var(--ok)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span><span>Screen Recording<small>To read text you pick on the screen</small></span></span><span class="soft">Allowed</span></div>
+        </div>
+      </div>
+      <div class="ft" style="flex-wrap:wrap"><div class="dl" style="color:var(--bad);display:flex;gap:5px"><svg viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg><span>The download stopped: no internet connection.</span></div><span class="btn">Try again</span><span class="btn" style="border:none;color:var(--acc)">Report</span></div>
+    </div>
+    <p class="capn">A problem replaces the download strip, with today's same actions (try again, report). The steps keep working.</p>
+  </div>
+
+</div>
