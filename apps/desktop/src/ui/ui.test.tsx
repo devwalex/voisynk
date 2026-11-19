@@ -1,0 +1,61 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { Button } from "./Button";
+import { Group, Row } from "./Group";
+import { Icon } from "./Icon";
+import { keyCaps, Keys } from "./Keys";
+import { Progress } from "./Progress";
+import { Status } from "./Status";
+
+describe("the shared parts", () => {
+  it("hides icons from screen readers", () => {
+    const html = renderToStaticMarkup(<Icon name="ok" />);
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toMatch(/class="[^"]*\bicon\b/); // Lucide puts its own classes first
+  });
+
+  it("says a status in words, never by colour alone", () => {
+    const html = renderToStaticMarkup(<Status tone="ok">Allowed</Status>);
+    expect(html).toContain("Allowed");
+    expect(html).toContain('class="status ok"');
+    expect(html).toContain('aria-hidden="true"');
+  });
+
+  it("makes real buttons that don't submit", () => {
+    expect(renderToStaticMarkup(<Button variant="primary">Continue</Button>)).toBe(
+      '<button type="button" class="button primary">Continue</button>',
+    );
+    expect(renderToStaticMarkup(<Button>Back</Button>)).toContain('class="button plain"');
+  });
+
+  it("puts a row's second line under its label", () => {
+    const html = renderToStaticMarkup(
+      <Group>
+        <Row label="Accessibility" detail="To read the text you select">
+          <span>x</span>
+        </Row>
+      </Group>,
+    );
+    expect(html).toContain('<div class="group">');
+    expect(html).toContain("<small>To read the text you select</small>");
+    expect(html).toContain('<div class="row-control"><span>x</span></div>');
+  });
+
+  it("splits a shortcut into its key caps", () => {
+    expect(keyCaps("⌥⇧Space")).toEqual(["⌥", "⇧", "Space"]);
+    expect(keyCaps("⌃⌥R")).toEqual(["⌃", "⌥", "R"]);
+    expect(keyCaps("F5")).toEqual(["F5"]);
+    expect(renderToStaticMarkup(<Keys accelerator="Alt+Space" />)).toBe('<span class="keys"><kbd>⌥</kbd><kbd>Space</kbd></span>');
+  });
+
+  it("shows progress with a value, or turning without one", () => {
+    const known = renderToStaticMarkup(<Progress label="Download" value={50} max={200} valueText="50 of 200 MB" />);
+    expect(known).toContain('role="progressbar"');
+    expect(known).toContain('aria-valuenow="50"');
+    expect(known).toContain('aria-valuetext="50 of 200 MB"');
+    expect(known).toContain("width:25%");
+    const turning = renderToStaticMarkup(<Progress label="Setting up" />);
+    expect(turning).toContain('class="progress turning"');
+    expect(turning).not.toContain("aria-valuenow");
+  });
+});
