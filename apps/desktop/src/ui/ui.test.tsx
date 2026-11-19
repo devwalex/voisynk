@@ -11,7 +11,7 @@ describe("the shared parts", () => {
   it("hides icons from screen readers", () => {
     const html = renderToStaticMarkup(<Icon name="ok" />);
     expect(html).toContain('aria-hidden="true"');
-    expect(html).toMatch(/class="[^"]*\bicon\b/); // Lucide puts its own classes first
+    expect(html).toMatch(/class="(?:[^"]*\s)?icon(?:\s|")/); // Lucide puts its own classes first
   });
 
   it("says a status in words, never by colour alone", () => {
@@ -28,6 +28,19 @@ describe("the shared parts", () => {
     expect(renderToStaticMarkup(<Button>Back</Button>)).toContain('class="button plain"');
   });
 
+  it("never lets a caller make a button submit", () => {
+    const html = renderToStaticMarkup(<Button type="submit">x</Button>);
+    expect(html).toContain('type="button"');
+    expect(html).not.toContain('type="submit"');
+  });
+
+  it("keeps the progress bar inside its track", () => {
+    expect(renderToStaticMarkup(<Progress label="p" value={-5} max={200} />)).toContain("width:0%");
+    const over = renderToStaticMarkup(<Progress label="p" value={300} max={200} />);
+    expect(over).toContain("width:100%");
+    expect(over).toContain('aria-valuenow="200"');
+  });
+
   it("puts a row's second line under its label", () => {
     const html = renderToStaticMarkup(
       <Group>
@@ -38,7 +51,9 @@ describe("the shared parts", () => {
     );
     expect(html).toContain('<div class="group">');
     expect(html).toContain("<small>To read the text you select</small>");
-    expect(html).toContain('<div class="row-control"><span>x</span></div>');
+    const id = html.match(/<span id="([^"]+)">Accessibility<\/span>/)?.[1];
+    expect(id).toBeTruthy();
+    expect(html).toContain(`<div class="row-control" role="group" aria-labelledby="${id}"><span>x</span></div>`);
   });
 
   it("splits a shortcut into its key caps", () => {
