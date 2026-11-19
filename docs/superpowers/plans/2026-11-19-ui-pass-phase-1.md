@@ -30,6 +30,7 @@ Each is the smallest change that keeps the spec's intent, found while planning.
 8. **`finish_setup` has no unit test:** it only writes the store. Mac checks 4 and 6 cover it.
 9. **No new `reading-started` event from Rust** (found in review of Task 2): the panel already emits `reading-started` with its label to every window (`useReading.ts`), and a Rust event of that name with no payload reached the panel's own listener, which paused the reading. Setup listens for the existing one, with payload `"panel"`. Task 2's `set_playing` change was reverted.
 10. **Darker green and orange in light mode** (found in review of Task 1): `--ok` `#1e7b34` and `--warn` `#c93400`, so "Allowed" and "Voice ready" reach at least 4.5:1 on white and on `--bg` (about 5.3 and 4.9). The spec's `#28a745` and `#c77700` were about 3:1.
+11. **Accessibility counts for the dot only once setup is finished** (the user's choice, from the final review): otherwise a first launch, where it isn't allowed yet, showed orange for the whole download instead of the blue progress. `tray_status` takes `setup_finished`; `TrayInputs` holds it (set at launch from the setup key, and by `finish_setup`). Also from the final review: the blue dot no longer restarts its breathing at each progress change; Try it says so when the voice isn't working.
 
 ---
 
@@ -2288,7 +2289,7 @@ The voice then downloads again (about 330 MB). Put both folders back afterwards,
 8. **No internet:** on a first launch, turn off Wi-Fi during the download. The dot turns orange and the top line says "Waiting for the internet…". Turn Wi-Fi back on: the dot is blue again, and the download carries on.
 9. **Reduce Motion:** turn on System Settings → Accessibility → Display → Reduce motion during setting up. The dot stands still at the next change, for example "Starting the voice…" after a Restart engine in Settings.
 10. **A problem:** in Settings, while the voice is ready, use Restart engine and quit the engine process in Activity Monitor (`python`) if needed, until the voice stops. The dot turns red and the top line says "The voice stopped. Restart". Clicking it restarts the voice.
-11. **Accessibility:** turn Voisynk off in System Settings → Privacy & Security → Accessibility, then press ⌥Space on some text. The dot turns orange, and "Accessibility isn't allowed. Open Settings…" opens Voisynk's Settings. Turn it back on and read with ⌥Space: the dot goes.
+11. **Accessibility** (with setup finished; while it isn't, a missing Accessibility doesn't change the dot): turn Voisynk off in System Settings → Privacy & Security → Accessibility, then press ⌥Space on some text. The dot turns orange, and "Accessibility isn't allowed. Open Settings…" opens Voisynk's Settings. Turn it back on and read with ⌥Space: the dot goes.
 12. **Report this problem:** from a problem's Report button, for example step 10's in the panel. The window has the new look: the message in a box with a warning icon, "What will be sent" with a chevron that turns, the lock line, and Send in blue. Send works and the window says "Report sent. Thank you." with a green tick.
 13. **The other windows:** the panel and Settings keep their layout, in the new colours (grey background, blue accent). Check that nothing is unreadable in light and dark.
 
