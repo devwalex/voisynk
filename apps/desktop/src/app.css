@@ -168,13 +168,27 @@ body.setup { background: var(--bg); }
 button:disabled, button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 
 /* Report this problem */
-.report-page { display: flex; flex-direction: column; gap: 8px; height: 100vh; }
-.report-page .report-message { margin: 0; font-weight: 600; }
-.report-page textarea { width: 100%; min-height: 64px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; resize: none; }
-.report-page details { min-height: 0; display: flex; flex-direction: column; }
-.report-page .report-text { margin: 6px 0 0; max-height: 150px; overflow: auto; white-space: pre-wrap; font-size: 11px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.report-page { display: flex; flex-direction: column; gap: 8px; height: 100vh; padding: 16px 20px; font-size: 13px; }
 .report-page p { margin: 0; }
+.report-message { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; }
+.report-message .icon { color: var(--warn); font-size: 18px; margin-top: 1px; }
+.report-message p { font-weight: 600; line-height: 1.4; }
+.report-page label { margin-top: 4px; }
+.report-page textarea { width: 100%; min-height: 64px; background: var(--group); border: 1px solid var(--button-line); border-radius: 9px; padding: 8px 10px; resize: none; }
+.report-page textarea:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 0; }
+.report-page details { min-height: 0; display: flex; flex-direction: column; }
+.report-page summary { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; list-style: none; color: var(--text-soft); }
+.report-page summary::-webkit-details-marker { display: none; }
+.report-page .disclosure { transition: transform 0.15s; }
+.report-page details[open] .disclosure { transform: rotate(90deg); }
+.report-page .report-text { margin: 6px 0 0; max-height: 150px; overflow: auto; white-space: pre-wrap; font-size: 11px; background: var(--group); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.report-private { display: flex; align-items: center; gap: 6px; color: var(--text-soft); }
+.report-problem { color: var(--problem); }
 .report-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; }
+.report-page.sent { align-items: center; justify-content: center; }
+.report-page.sent p { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.report-page.sent .icon { color: var(--ok); font-size: 22px; }
+@media (prefers-reduced-motion: reduce) { .report-page .disclosure { transition: none; } }
 
 /* The panel positions (src/ui/PanelPositionPicker): a tiny screen each, the panel drawn where it would show */
 .positions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0 8px; }
