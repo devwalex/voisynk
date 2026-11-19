@@ -63,7 +63,7 @@ export function PermissionRows() {
         })}
       </Group>
       {problem && (
-        <p className="setup-problem" role="alert">
+        <p className="problem-line" role="alert">
           {problem} <ReportButton problem={problemId} />
         </p>
       )}

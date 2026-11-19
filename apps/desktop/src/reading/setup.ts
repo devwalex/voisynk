@@ -18,7 +18,7 @@ export function setupCount(engine: Installing): string | null {
   return engine.step === "files" ? `${wholeMegabytes(engine.done)} of ${megabytes(engine.total)}` : null;
 }
 
-/** What the Welcome window says about the voice, without the changing count (a screen reader reads this line out each time it
+/** What setup says about the voice, without the changing count (a screen reader reads this line out each time it
  * changes); `keys` are the two shortcuts' labels (null until settings load). */
 export function welcomeLine(engine: EngineStatus, keys: { read: string; pick: string } | null): string {
   switch (engine.state) {

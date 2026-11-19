@@ -63,6 +63,7 @@ select { background: var(--bg-soft); border: 1px solid var(--border); border-rad
 .status.problem { color: var(--problem); }
 .keys { display: inline-flex; gap: 3px; vertical-align: 1px; }
 .keys kbd { font: inherit; font-size: 12px; background: var(--button); border: 1px solid var(--button-line); border-bottom-width: 2px; border-radius: 4px; padding: 0 6px; }
+.problem-line { font-size: 12px; color: var(--problem); }
 .progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
 .progress span { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
 .progress.turning span { width: 30%; animation: slide 1.4s ease-in-out infinite; }
@@ -159,7 +160,7 @@ body.setup { background: var(--bg); }
 .strip-line.ready { color: var(--ok); }
 .strip-line.warn { color: var(--warn); }
 .strip-line.problem { color: var(--problem); }
-.strip-actions { display: flex; gap: 6px; }
+.strip-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .voice-strip button { font-size: 12px; padding: 1px 8px; background: var(--button); border: 1px solid var(--button-line); }
 .dots { display: flex; gap: 6px; }
 .dots i { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--text-soft) 35%, transparent); }
