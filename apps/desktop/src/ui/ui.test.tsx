@@ -5,6 +5,7 @@ import { Group, Row } from "./Group";
 import { Icon } from "./Icon";
 import { keyCaps, Keys } from "./Keys";
 import { Progress } from "./Progress";
+import { PanelPositionPicker } from "./PanelPositionPicker";
 import { Status } from "./Status";
 
 describe("the shared parts", () => {
@@ -72,5 +73,17 @@ describe("the shared parts", () => {
     const turning = renderToStaticMarkup(<Progress label="Setting up" />);
     expect(turning).toContain('class="progress turning"');
     expect(turning).not.toContain("aria-valuenow");
+  });
+});
+
+describe("PanelPositionPicker", () => {
+  it("is a radio group of five pictures, the chosen one checked and the only one in the tab order", () => {
+    const html = renderToStaticMarkup(<PanelPositionPicker value="top-right" onChange={() => {}} />);
+    expect(html).toContain('role="radiogroup"');
+    expect(html.match(/role="radio"/g)).toHaveLength(5);
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-checked="true" tabindex="0" class="position on"[^>]*><span class="screen at-top-right"/);
+    expect(html.match(/tabindex="-1"/g)).toHaveLength(4);
+    expect(html).toContain("Just below what you selected");
   });
 });
