@@ -1138,9 +1138,13 @@ fn install_update(app: AppHandle, state: State<AppState>) {
     tauri::async_runtime::spawn(async move { updates::install(&app, &bundle, paths, engine).await });
 }
 
-/// The panel or the reader started or stopped reading aloud (an installed update waits for both to stop).
+/// The panel or the reader started or stopped reading aloud (an installed update waits for both to stop). The panel
+/// starting tells setup's Try it step that a reading started.
 #[tauri::command]
 fn set_playing(app: AppHandle, window: WebviewWindow, playing: bool) {
+    if playing && window.label() == "panel" {
+        let _ = app.emit_to("welcome", "reading-started", ());
+    }
     updates::set_playing(&app, window.label(), playing);
 }
 
@@ -1153,6 +1157,34 @@ fn save_settings(app: &AppHandle, settings: &Settings) {
     if let Ok(store) = app.store(settings::FILE) {
         store.set(settings::KEY, serde_json::to_value(settings).unwrap_or_default());
         let _ = store.save();
+    }
+}
+
+/// Whether setup (the welcome window) shows at this launch: settings::setup_at_launch, writing the setup key the first
+/// time. A settings file that can't be opened counts as no key, so a first launch still shows setup.
+fn setup_shows(app: &AppHandle, first_run: bool) -> bool {
+    let store = app.store(settings::FILE).ok();
+    let stored = store.as_ref().and_then(|store| store.get(settings::SETUP_KEY));
+    let (shows, write) = settings::setup_at_launch(stored.as_ref(), first_run);
+    if let (Some(store), Some(value)) = (store, write) {
+        store.set(settings::SETUP_KEY, value);
+        let _ = store.save();
+    }
+    shows
+}
+
+/// Finish or Done in setup: it doesn't show at the next launch. If that can't be saved, it's logged, and setup shows
+/// again next time.
+#[tauri::command]
+fn finish_setup(app: AppHandle) {
+    match app.store(settings::FILE) {
+        Ok(store) => {
+            store.set(settings::SETUP_KEY, "finished");
+            if let Err(err) = store.save() {
+                log_detail(&app, &format!("Couldn't save that setup is finished: {err}"));
+            }
+        }
+        Err(err) => log_detail(&app, &format!("Couldn't open the settings file to save that setup is finished: {err}")),
     }
 }
 
@@ -1266,6 +1298,7 @@ pub fn run() {
             check_for_updates,
             install_update,
             set_playing,
+            finish_setup,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -1330,8 +1363,9 @@ pub fn run() {
             }
 
             register_shortcuts(&handle);
-            // The first launch: setup starts with the engine, and the Welcome window shows it and the permissions.
-            if engine.first_run() {
+            // Setup (the welcome window) shows at each launch until it's finished; the voice's setup starts with the
+            // engine either way.
+            if setup_shows(&handle, engine.first_run()) {
                 show_and_focus(&handle, "welcome");
             } else {
                 spend_launch_activation(&handle);
@@ -1487,6 +1521,7 @@ mod tests {
             allowed(welcome),
             [
                 "engine_status",
+                "finish_setup",
                 "get_settings",
                 "log_note",
                 "log_problem",
@@ -1495,7 +1530,8 @@ mod tests {
                 "permissions",
                 "repair_engine",
                 "restart_engine",
-                "show_log"
+                "show_log",
+                "update_settings"
             ]
         );
         assert_eq!(allowed(report), ["report_preview", "send_report"]);
@@ -1519,7 +1555,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 24, "found: {commands:?}");
+        assert_eq!(commands.len(), 25, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");

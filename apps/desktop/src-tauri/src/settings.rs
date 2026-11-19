@@ -142,6 +142,21 @@ pub fn from_stored(value: Option<serde_json::Value>) -> Settings {
     value.and_then(|v| serde_json::from_value::<Settings>(v).ok()).unwrap_or_default().checked()
 }
 
+/// Setup's key in the settings file, beside KEY: "started" from the first launch until Finish or Done, then "finished".
+pub const SETUP_KEY: &str = "setup";
+
+/// Whether setup shows at this launch, from the stored setup key and whether the voice was never installed
+/// (`first_run`), and what to write to the key first (None: nothing). A missing key is written once: "started" on a
+/// first launch; "finished" for someone who used Voisynk before setup existed.
+pub fn setup_at_launch(stored: Option<&serde_json::Value>, first_run: bool) -> (bool, Option<&'static str>) {
+    match stored.and_then(|value| value.as_str()) {
+        Some("finished") => (false, None),
+        Some(_) => (true, None),
+        None if first_run => (true, Some("started")),
+        None => (false, Some("finished")),
+    }
+}
+
 /// Whether `color` is "#" and six ASCII hex digits, the form the macOS helper takes.
 fn is_color(color: &str) -> bool {
     color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -294,5 +309,23 @@ mod tests {
     fn falls_back_to_defaults_for_nothing_or_garbage() {
         assert_eq!(from_stored(None), Settings::default());
         assert_eq!(from_stored(Some(json!("nonsense"))), Settings::default());
+    }
+
+    #[test]
+    fn setup_shows_until_it_is_finished() {
+        let started = serde_json::json!("started");
+        let finished = serde_json::json!("finished");
+        // A first launch: setup starts, and shows.
+        assert_eq!(setup_at_launch(None, true), (true, Some("started")));
+        // Someone who used Voisynk before setup existed: it counts as finished.
+        assert_eq!(setup_at_launch(None, false), (false, Some("finished")));
+        // Started and not finished: it shows again, whatever the voice is doing.
+        assert_eq!(setup_at_launch(Some(&started), false), (true, None));
+        assert_eq!(setup_at_launch(Some(&started), true), (true, None));
+        // Finished: never again.
+        assert_eq!(setup_at_launch(Some(&finished), true), (false, None));
+        assert_eq!(setup_at_launch(Some(&finished), false), (false, None));
+        // Not a word: as if it were missing.
+        assert_eq!(setup_at_launch(Some(&serde_json::json!(3)), false), (false, Some("finished")));
     }
 }
