@@ -45,6 +45,7 @@ use placement::{place, Rect};
 use report::{Kind, Outbox, ProblemId, Reports, Versions};
 use settings::{Action, HighlightSettings, Settings, Shown};
 use shortcuts::Registry;
+use tray_status::{LineAction, TrayStatus};
 use setup::Install;
 use updates::{UpdateState, Updates};
 
@@ -378,6 +379,10 @@ fn run_helper<T: for<'de> serde::Deserialize<'de>>(app: &AppHandle, args: &[&str
 
 /// A helper failure, shown in the panel: a missing permission offers to open System Settings.
 fn report(app: &AppHandle, error: HelperFailure) {
+    // A reading that failed for lack of Accessibility: the icon says so too.
+    if matches!(&error.error, HelperError::Permission { code, .. } if code == "accessibility") {
+        change_tray(app, |inputs| inputs.accessibility = Some(false));
+    }
     show_panel(app, None, false);
     let _ = app.emit_to("panel", "helper-error", error);
 }
@@ -459,6 +464,8 @@ fn read_selection(app: AppHandle) {
         }
         match run_helper::<Selection>(&app, &["selection"], helper::SELECTION_FAILED, Kind::HelperSelection) {
             Ok(selection) => {
+                // Reading a selection worked, so Accessibility is allowed (an orange dot for it goes).
+                change_tray(&app, |inputs| inputs.accessibility = Some(true));
                 let text = selection.text.clone();
                 let session = new_highlight(&app, &text);
                 read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected", session);
@@ -961,10 +968,18 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
     }
 }
 
+/// Which permissions the helper has, telling the menu-bar icon whether Accessibility is allowed.
+fn check_permissions(app: &AppHandle) -> Result<Permissions, HelperFailure> {
+    let permissions = run_helper::<Permissions>(app, &["permissions"], helper::PERMISSIONS_FAILED, Kind::HelperPermissions)?;
+    let allowed = permissions.accessibility;
+    change_tray(app, |inputs| inputs.accessibility = Some(allowed));
+    Ok(permissions)
+}
+
 /// Which permissions the helper has (async: it runs the helper, off the main thread).
 #[tauri::command(async)]
 fn permissions(app: AppHandle) -> Result<Permissions, HelperFailure> {
-    run_helper::<Permissions>(&app, &["permissions"], helper::PERMISSIONS_FAILED, Kind::HelperPermissions)
+    check_permissions(&app)
 }
 
 /// Open System Settings at the pane for `code` ("accessibility" or "screen-recording").
@@ -1187,25 +1202,99 @@ fn finish_setup(app: AppHandle) {
     }
 }
 
+/// The menu's top line and the separator under it: in the menu only while tray_status gives a line.
+struct TrayMenu {
+    menu: Menu<Wry>,
+    line: MenuItem<Wry>,
+    separator: PredefinedMenuItem<Wry>,
+}
+
+/// What the menu-bar icon's state is worked out from (tray_status), and what it shows now.
+#[derive(Default)]
+struct TrayInputs {
+    /// None until the engine's first status.
+    engine: Option<EngineStatus>,
+    update: UpdateState,
+    /// None until the helper has said.
+    accessibility: Option<bool>,
+    shown: TrayStatus,
+}
+
+/// Change the icon's inputs with `change`, and show what it then says if that's different. Posted to the main thread
+/// while the inputs are locked, so two changes are shown in the order they were made.
+fn change_tray(app: &AppHandle, change: impl FnOnce(&mut TrayInputs)) {
+    let Some(state) = app.try_state::<Mutex<TrayInputs>>() else { return };
+    let mut inputs = state.lock().unwrap();
+    change(&mut inputs);
+    let next = tray_status::tray_status(inputs.engine.as_ref().unwrap_or(&EngineStatus::Starting), &inputs.update, inputs.accessibility);
+    if next == inputs.shown {
+        return;
+    }
+    inputs.shown = next.clone();
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || show_tray_status(&handle, &next));
+}
+
+/// Show `status`: the menu's top line (added at the top, or removed), the icon's tooltip, and its dot. Main thread.
+fn show_tray_status(app: &AppHandle, status: &TrayStatus) {
+    let Some(tray_menu) = app.try_state::<TrayMenu>() else { return };
+    let shown = tray_menu.menu.get("status-line").is_some();
+    match &status.line {
+        Some(line) => {
+            let _ = tray_menu.line.set_text(&line.text);
+            let _ = tray_menu.line.set_enabled(line.action != LineAction::None);
+            if !shown {
+                let _ = tray_menu.menu.insert_items(&[&tray_menu.line, &tray_menu.separator], 0);
+            }
+        }
+        None if shown => {
+            let _ = tray_menu.menu.remove(&tray_menu.line);
+            let _ = tray_menu.menu.remove(&tray_menu.separator);
+        }
+        None => {}
+    }
+    if let Some(tray) = app.tray_by_id("voisynk") {
+        let _ = tray.set_tooltip(Some(status.tooltip()));
+    }
+}
+
+/// The top line clicked: what it offers (tray_status's LineAction).
+fn top_line_clicked(app: &AppHandle) {
+    let action = app.state::<Mutex<TrayInputs>>().lock().unwrap().shown.line.as_ref().map(|line| line.action);
+    match action {
+        Some(LineAction::OpenSettings) => show_and_focus(app, "settings"),
+        Some(LineAction::Restart) => restart_engine_in_background(app),
+        _ => {}
+    }
+}
+
 /// The menu-bar icon and its menu; returns the two items that show the shortcuts (Read selection, Pick from screen).
+/// What the icon says (its dot, the top line, the tooltip) follows the engine, the update and Accessibility.
 fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(MenuItem<Wry>, MenuItem<Wry>)> {
     let read = MenuItem::with_id(app, "read-selection", "Read selection", true, Some(keys.read_selection.as_str()))?;
     let pick = MenuItem::with_id(app, "pick-from-screen", "Pick from screen", true, Some(keys.pick_from_screen.as_str()))?;
     let clipboard = MenuItem::with_id(app, "read-clipboard", "Read clipboard", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open-reader", "Open Voisynk window…", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "open-settings", "Settings…", true, None::<&str>)?;
-    let status = MenuItem::with_id(app, "engine", "Engine: starting…", false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Voisynk", true, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
-    let menu = Menu::with_items(app, &[&read, &pick, &clipboard, &separator()?, &open, &settings, &separator()?, &status, &quit])?;
+    let menu = Menu::with_items(app, &[&read, &pick, &clipboard, &separator()?, &open, &settings, &separator()?, &quit])?;
     // Only in a test build (VOISYNK_TEST_CRASH set when it's built: build.rs): a way to check the crash report.
     #[cfg(voisynk_test_crash)]
     menu.append(&MenuItem::with_id(app, "test-crash", "Crash Voisynk (test build)", true, None::<&str>)?)?;
+    app.manage(TrayMenu {
+        menu: menu.clone(),
+        line: MenuItem::with_id(app, "status-line", "", false, None::<&str>)?,
+        separator: separator()?,
+    });
+    app.manage(Mutex::new(TrayInputs::default()));
+
     // Shown above Settings… only while there's an update to install.
     let update = MenuItem::with_id(app, "update", "", true, None::<&str>)?;
     let (shown_menu, handle) = (menu.clone(), app.clone());
     app.listen_any("update-state", move |event| {
         let Ok(state) = serde_json::from_str::<UpdateState>(event.payload()) else { return };
+        change_tray(&handle, |inputs| inputs.update = state.clone());
         let (menu, item) = (shown_menu.clone(), update.clone());
         let _ = handle.run_on_main_thread(move || {
             let shown = menu.get("update").is_some();
@@ -1213,7 +1302,9 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
                 Some(label) => {
                     let _ = item.set_text(label);
                     if !shown {
-                        let _ = menu.insert(&item, 5);
+                        // Just above Settings…, wherever that is (the top line moves it down while it shows).
+                        let at = menu.items().ok().and_then(|items| items.iter().position(|item| item.id().as_ref() == "open-settings"));
+                        let _ = menu.insert(&item, at.unwrap_or(0));
                     }
                 }
                 None if shown => {
@@ -1224,24 +1315,20 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
         });
     });
 
-    let (status_item, handle) = (status.clone(), app.clone());
+    let handle = app.clone();
     app.listen_any("engine-status", move |event| {
         if let Ok(status) = serde_json::from_str::<EngineStatus>(event.payload()) {
-            let label = engine::menu_label(&status);
-            // This runs inside the emit, on the emitting thread, and set_text off the main thread waits for the
-            // main thread: post the change there instead (it runs there and then if this is the main thread).
-            let item = status_item.clone();
-            let _ = handle.run_on_main_thread(move || {
-                let _ = item.set_text(label);
-            });
+            change_tray(&handle, |inputs| inputs.engine = Some(status));
         }
     });
 
     TrayIconBuilder::with_id("voisynk")
         .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
         .icon_as_template(true)
+        .tooltip("Voisynk")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "status-line" => top_line_clicked(app),
             "read-selection" => read_selection(app.clone()),
             "pick-from-screen" => pick_from_screen(app),
             "read-clipboard" => read_clipboard(app),
@@ -1362,6 +1449,11 @@ pub fn run() {
             }
 
             register_shortcuts(&handle);
+            // Whether Accessibility is allowed, for the menu-bar icon: the helper says, off the main thread.
+            let check = handle.clone();
+            thread::spawn(move || {
+                let _ = check_permissions(&check);
+            });
             // Setup (the welcome window) shows at each launch until it's finished; the voice's setup starts with the
             // engine either way.
             if setup_shows(&handle, engine.first_run()) {

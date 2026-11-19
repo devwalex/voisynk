@@ -776,25 +776,6 @@ pub fn setup_failure(stop: Stop, last_lines: &VecDeque<String>) -> Stop {
     }
 }
 
-/// The menu bar's line about the engine.
-pub fn menu_label(status: &EngineStatus) -> String {
-    match status {
-        EngineStatus::Installing { step, done, total, update } => {
-            let doing = if *update { "Updating the voice…" } else { "Setting up the voice…" };
-            match step {
-                Step::Files if *total > 0 => format!("{doing} {}%", done * 100 / total),
-                _ => doing.into(),
-            }
-        }
-        EngineStatus::InstallFailed { .. } => "Setup failed (see Settings)".into(),
-        EngineStatus::WaitingForInternet { .. } => "Waiting for the internet…".into(),
-        EngineStatus::Starting => "Engine: starting…".into(),
-        EngineStatus::Ready { .. } => "Engine: ready".into(),
-        EngineStatus::Stopped => "Engine: stopped".into(),
-        EngineStatus::Failed { .. } => "Engine: failed (see Settings)".into(),
-    }
-}
-
 /// Write `text` as a line at the end of the log `file`; where the log ends after it.
 fn append_line(file: &mut File, text: &str) -> std::io::Result<u64> {
     writeln!(file, "{text}")?;
@@ -959,18 +940,6 @@ mod tests {
         not(&["  ├─▶ error sending request for url (https://files.pythonhosted.org/x.whl)", "  ├─▶ client error (Connect)", "  ╰─▶ invalid peer certificate: UnknownIssuer"]);
         not(&["  ╰─▶ Bytecode timed out (60s) compiling file: /x/site-packages/torch/__init__.py"]);
         not(&["  ╰─▶ Python startup timed out (10s)"]);
-    }
-
-    #[test]
-    fn labels_the_menu_bar_line() {
-        let installing = |step, done, update| EngineStatus::Installing { step, done, total: 200, update };
-        assert_eq!(menu_label(&installing(Step::Environment, 0, false)), "Setting up the voice…");
-        assert_eq!(menu_label(&installing(Step::Files, 90, false)), "Setting up the voice… 45%");
-        assert_eq!(menu_label(&installing(Step::Files, 90, true)), "Updating the voice… 45%");
-        assert_eq!(menu_label(&EngineStatus::Installing { step: Step::Files, done: 0, total: 0, update: false }), "Setting up the voice…");
-        assert_eq!(menu_label(&EngineStatus::InstallFailed { error: "x".into(), problem: None }), "Setup failed (see Settings)");
-        assert_eq!(menu_label(&EngineStatus::WaitingForInternet { update: true }), "Waiting for the internet…");
-        assert_eq!(menu_label(&EngineStatus::Ready { url: "u".into() }), "Engine: ready");
     }
 
     #[test]
