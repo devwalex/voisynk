@@ -1173,3 +1173,34 @@ Follows §31's "the log quotes what people read", and closes its "reporting a pr
 - No single-instance guard: a second copy of the app sees the first's `running` note as a crash.
 - The last few lines from an engine that exits can land in the log just after its problem was noted.
 - From earlier sections: the Developer ID and notarization (the Apple account); the clean-Mac test; Intel, Windows and Linux; uv's download cache in `~/Library/Caches`; the installed engine's slower first piece on the Apple GPU (§23); the GitHub token before the first real release.
+
+# 33. Rough edges, first batch (2026-11-18)
+
+Closes most of FINDINGS §7h's "Known gaps" (kept open in §27 and §28), the panel's two-click buttons the user noticed, and §32's "no single-instance guard". Spec: `docs/superpowers/specs/2026-11-16-rough-edges-design.md`; plan: `docs/superpowers/plans/2026-11-16-rough-edges.md`.
+
+- **The panel's buttons work on the first click.** The panel and the reader are built with `accept_first_mouse(true)`: the click that makes the window active also reaches the page (the user's choice). Rejected: a panel that never takes focus (a community plugin turning it into an NSPanel, its keyboard use untested).
+- **The clipboard** (the helper; each decision a pure function in `VoisynkMacCore/Copying.swift`, tested in Swift):
+  - ⌘C is posted on the key that types "c" with ⌘ held on the current layout (`UCKeyTranslate`), so Dvorak, Colemak and "Dvorak – QWERTY ⌘" copy; QWERTY's key code 8 when the layout can't be read.
+  - VS Code, VS Code Insiders, Cursor, VSCodium and the JetBrains IDEs copy the whole line when nothing is selected: there, an empty selection from Accessibility means no copy, and the panel says "Nothing selected". Only for those apps: Accessibility is wrong about the selection in some others.
+  - The wait for a copy is 1.5 s also when Accessibility didn't answer (Chromium, Electron), so a late copy is still put back.
+  - The put-back is marked `org.nspasteboard.TransientType`, so clipboard-history apps don't record it again.
+  - A clipboard holding `org.nspasteboard.ConcealedType` (a password manager's password) is left empty after the copy, not put back, so the manager's timed clear still happens (the user's choice).
+- **Shortcuts:**
+  - Both are unregistered while Settings records one (`pause_shortcuts`), so pressing one records it; they come back when recording ends or the Settings window hides (`resume_shortcuts`). `shortcuts::Registry` knows what it registered, so a change saved while paused isn't registered twice.
+  - One another app has is said in the menu ("Read selection — shortcut unavailable") and under its row in Settings, and tried again at each resume (the user's choice). Rejected: opening Settings by itself; a notification (a new permission).
+  - Settings sends one change at a time, each on what the last returned, and Rust holds the settings lock for a whole change. A shortcut given the other's keys is refused in Settings while recording ("⌥⇧Space is already the shortcut for Pick from screen."), and by `settings::without_same_keys` in Rust.
+- **The screen picker cancels when another app takes focus,** once it has had focus, so the shortcuts work again.
+- **After an engine restart,** only a reading playing in a window that shows is made again at once; any other (the hidden panel, a paused reader) is made again when play is pressed, from the same word.
+- **One copy only** (`tauri-plugin-single-instance` 2.5.5, the first plugin added): launching Voisynk while it runs, from Finder, Spotlight or the login item, opens the running copy's Settings, and the new one quits before it writes its `running` note or starts anything. Opening it from Finder while it runs (macOS's Reopen) opens Settings too. A development copy and an installed one share the identifier, so they count as one: quit an installed Voisynk before `tauri dev`.
+- **Found in review:** reopening from Finder or Spotlight did nothing; a duplicate shortcut was accepted while the shortcuts were paused (macOS had refused it before); a late cancel from a picker that had already answered; the settings and shortcuts locks held off the main thread while the shortcut plugin waits on it.
+- **Checked on the user's Mac** through `tauri dev`: one click pauses; VS Code with nothing selected says "Nothing selected" (its Accessibility answers, so nothing more was needed for editors); recording takes ⌥Space and Esc gives it back; a shortcut another app has is said in the menu and in Settings; the picker closes when another app takes focus; opening Voisynk again opens Settings with no second icon; after the engine is killed, only the panel goes on, and the paused reader makes its speech on play.
+- **Found while checking:**
+  - Apple's Passwords app and Chrome copy a password as plain text, without `ConcealedType` (checked by listing the clipboard's types). It can't be told from ordinary text, so it's put back as it was, as before Voisynk touched it; neither app clears it later. Only managers that mark it (1Password, Bitwarden, KeePassXC) get the empty clipboard. Not guessed from the text: a wrong guess would empty an ordinary clipboard.
+  - Pressing ⌥Space while recording a shortcut in another app (System Settings' Speak selection) runs Read selection there, and its ⌘C is what that app records. A global shortcut always comes first, and macOS doesn't say when another app records one: left as it is (the user's choice). To give Voisynk's keys to something else, change Voisynk's first.
+
+**Closed from §32:** no single-instance guard.
+
+**Still open:**
+- Text in two columns, and the installed engine's slower first piece on the Apple GPU (the next batch of rough edges).
+- A shortcut another app has is found only when macOS refuses it; some apps' shortcuts aren't refused.
+- From earlier sections: `npm run release` doesn't check for the Sentry key; no native crash stacks; the Developer ID and notarization (the Apple account); the clean-Mac test; Intel, Windows and Linux; the GitHub token before the first real release.

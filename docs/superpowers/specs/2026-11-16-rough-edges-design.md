@@ -30,7 +30,7 @@ The panel and the reader windows are built with `accept_first_mouse(true)` (`lib
 - **No whole line from code editors.** VS Code, VS Code Insiders, Cursor, VSCodium and the JetBrains IDEs copy the current line when nothing is selected. For those apps only (by bundle identifier: `com.microsoft.VSCode`, `com.microsoft.VSCodeInsiders`, `com.todesktop.230313mzl4w4u92`, `com.vscodium`, and any `com.jetbrains.` one), when Accessibility answered and reports an empty selection, the helper doesn't copy and returns no text, so the panel says "Nothing selected." When Accessibility didn't answer, it copies as today.
 - **A late copy is still put back.** When Accessibility didn't answer (common in Chromium and Electron apps), the helper waited only 0.5 s, and a copy landing later replaced the person's clipboard for good. It now waits up to 1.5 s, as when Accessibility saw a selection. Only "Nothing selected" in those apps takes longer; with a selection, the copy usually lands within 0.1 s.
 - **The put-back is marked temporary.** The restored clipboard carries `org.nspasteboard.TransientType` (the nspasteboard.org convention clipboard-history apps follow), so it isn't recorded again as a new entry. The copy of the selection is made by the other app; a history app may still record that one.
-- **A private clipboard isn't put back.** When the clipboard held an item marked `org.nspasteboard.ConcealedType` (how 1Password, Bitwarden and other password managers mark a copied password), the helper leaves the clipboard empty after the copy instead of restoring it.
+- **A private clipboard isn't put back.** When the clipboard held an item marked `org.nspasteboard.ConcealedType` (how 1Password, Bitwarden, KeePassXC and other password managers mark a copied password), the helper leaves the clipboard empty after the copy instead of restoring it. A password copied without that mark (Apple's Passwords app, Chrome) can't be told from ordinary text, and is put back as it was.
 - These decisions are pure functions in `VoisynkMacCore` (which key, whether to copy, how long to wait, what to restore), tested in Swift; `VoisynkMac.swift` only calls them.
 
 ### 3. Shortcuts and the screen picker
@@ -67,7 +67,7 @@ The panel and the reader windows are built with `accept_first_mouse(true)` (`lib
 - **On the user's Mac** (`tauri dev`):
   1. Read, then click pause once in the panel: it pauses.
   2. In VS Code, with nothing selected, press ⌥Space: "Nothing selected." With a selection: it reads.
-  3. Copy a password from the password manager, press ⌥Space on some text, then paste in TextEdit: nothing is pasted. Copy ordinary text, read, paste: the ordinary text.
+  3. Copy a password from a password manager that marks it (1Password, Bitwarden, KeePassXC), press ⌥Space on some text, then paste in TextEdit: nothing is pasted. Copy ordinary text, read, paste: the ordinary text.
   4. In Settings, record a new shortcut and press ⌥Space while recording: it's recorded, nothing is read. Esc: ⌥Space reads again.
   5. Let another app take ⌥Space (for example, set it in Raycast or Alfred), start Voisynk: the menu says "shortcut unavailable", and Settings says why.
   6. Open the screen picker, then click into another app: the picker closes, and the shortcuts work.
