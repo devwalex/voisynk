@@ -12,6 +12,8 @@ const COMMANDS: &[&str] = &[
     "open_report",
     "get_settings",
     "update_settings",
+    "pause_shortcuts",
+    "resume_shortcuts",
     "permissions",
     "open_permission_settings",
     "picker_done",

@@ -17,6 +17,51 @@ impl Default for Shortcuts {
     }
 }
 
+/// What a global shortcut does: one of the two, named as `Shortcuts` names its keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
+    ReadSelection,
+    PickFromScreen,
+}
+
+impl Action {
+    pub const BOTH: [Action; 2] = [Action::ReadSelection, Action::PickFromScreen];
+}
+
+impl Shortcuts {
+    /// The keys for `action`, e.g. "Alt+Space".
+    pub fn keys(&self, action: Action) -> &str {
+        match action {
+            Action::ReadSelection => &self.read_selection,
+            Action::PickFromScreen => &self.pick_from_screen,
+        }
+    }
+
+    /// Both shortcuts have the same keys: one press would answer to both.
+    pub fn same_keys(&self) -> bool {
+        self.read_selection == self.pick_from_screen
+    }
+
+    pub fn set(&mut self, action: Action, keys: String) {
+        match action {
+            Action::ReadSelection => self.read_selection = keys,
+            Action::PickFromScreen => self.pick_from_screen = keys,
+        }
+    }
+}
+
+/// The shortcuts to keep when `next` follows `previous`, and whether `next` was refused: a change that leaves both with
+/// the same keys (one press would answer to both) keeps `previous`. Settings refuses those keys while recording; this
+/// is the backstop.
+pub fn without_same_keys(previous: &Shortcuts, next: &Shortcuts) -> (Shortcuts, bool) {
+    if next.same_keys() && next != previous {
+        (previous.clone(), true)
+    } else {
+        (next.clone(), false)
+    }
+}
+
 /// How the spoken word is drawn on the app's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -78,6 +123,15 @@ impl Default for Settings {
     }
 }
 
+/// The settings as the windows get them: with the shortcuts that couldn't be registered, as another app has their
+/// keys. Those aren't saved: settings a window sends back are read without them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Shown {
+    #[serde(flatten)]
+    pub settings: Settings,
+    pub unavailable: Vec<Action>,
+}
+
 /// The key in the settings file.
 pub const KEY: &str = "settings";
 /// The settings file, in the app's data folder.
@@ -108,6 +162,61 @@ impl Settings {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn knows_when_both_shortcuts_have_the_same_keys() {
+        let mut shortcuts = Settings::default().shortcuts;
+        assert!(!shortcuts.same_keys());
+        shortcuts.set(Action::ReadSelection, "Alt+Shift+Space".into());
+        assert!(shortcuts.same_keys());
+    }
+
+    fn keys(read_selection: &str, pick_from_screen: &str) -> Shortcuts {
+        Shortcuts { read_selection: read_selection.into(), pick_from_screen: pick_from_screen.into() }
+    }
+
+    #[test]
+    fn a_shortcut_given_the_others_keys_is_refused() {
+        let previous = keys("Alt+Space", "Alt+Shift+Space");
+        let next = keys("Alt+Shift+Space", "Alt+Shift+Space");
+        assert_eq!(without_same_keys(&previous, &next), (previous, true));
+    }
+
+    #[test]
+    fn both_given_the_same_new_keys_are_refused() {
+        let previous = keys("Alt+Space", "Alt+Shift+Space");
+        let next = keys("Alt+R", "Alt+R");
+        assert_eq!(without_same_keys(&previous, &next), (previous, true));
+    }
+
+    #[test]
+    fn a_change_to_the_same_keys_is_refused_even_when_they_already_were() {
+        // A settings file edited by hand can hold the same keys for both: a change keeping them so is still refused.
+        let previous = keys("Alt+Space", "Alt+Space");
+        let next = keys("Alt+R", "Alt+R");
+        assert_eq!(without_same_keys(&previous, &next), (previous, true));
+    }
+
+    #[test]
+    fn swapping_the_two_shortcuts_is_kept() {
+        let previous = keys("Alt+Space", "Alt+Shift+Space");
+        let next = keys("Alt+Shift+Space", "Alt+Space");
+        assert_eq!(without_same_keys(&previous, &next), (next, false));
+    }
+
+    #[test]
+    fn same_keys_left_unchanged_are_kept() {
+        // Another setting changed (autoplay, say): the shortcuts as they are aren't a change to refuse.
+        let previous = keys("Alt+Space", "Alt+Space");
+        assert_eq!(without_same_keys(&previous, &previous.clone()), (previous, false));
+    }
+
+    #[test]
+    fn an_ordinary_change_is_kept() {
+        let previous = keys("Alt+Space", "Alt+Shift+Space");
+        let next = keys("Alt+R", "Alt+Shift+Space");
+        assert_eq!(without_same_keys(&previous, &next), (next, false));
+    }
 
     #[test]
     fn has_the_documented_defaults() {
@@ -156,6 +265,29 @@ mod tests {
         assert_eq!(settings.shortcuts.read_selection, "Alt+R");
         assert_eq!(settings.shortcuts.pick_from_screen, "Alt+Shift+Space");
         assert_eq!(settings.speed, 1.0);
+    }
+
+    #[test]
+    fn each_action_has_its_shortcut() {
+        let mut shortcuts = Shortcuts::default();
+        assert_eq!(shortcuts.keys(Action::ReadSelection), "Alt+Space");
+        assert_eq!(shortcuts.keys(Action::PickFromScreen), "Alt+Shift+Space");
+        shortcuts.set(Action::PickFromScreen, "Alt+P".into());
+        assert_eq!(shortcuts.pick_from_screen, "Alt+P");
+        assert_eq!(Action::BOTH, [Action::ReadSelection, Action::PickFromScreen]);
+    }
+
+    #[test]
+    fn the_windows_get_the_settings_with_the_shortcuts_that_are_unavailable() {
+        let shown = Shown { settings: Settings::default(), unavailable: vec![Action::ReadSelection] };
+        let json = serde_json::to_value(&shown).unwrap();
+        assert_eq!(json["unavailable"], json!(["readSelection"]));
+        assert_eq!(json["shortcuts"], json!({ "readSelection": "Alt+Space", "pickFromScreen": "Alt+Shift+Space" }));
+        assert_eq!(json["voice"], "af_heart");
+        // What a window sends back is read as settings: `unavailable` isn't kept.
+        assert_eq!(from_stored(Some(json)), Settings::default());
+        let both = Shown { settings: Settings::default(), unavailable: Action::BOTH.to_vec() };
+        assert_eq!(serde_json::to_value(&both).unwrap()["unavailable"], json!(["readSelection", "pickFromScreen"]));
     }
 
     #[test]

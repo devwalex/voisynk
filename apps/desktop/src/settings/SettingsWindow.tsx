@@ -16,9 +16,10 @@ import {
   type Settings,
   type Shortcuts,
 } from "../tauri";
-import { recordKey, shortcutLabel } from "./accelerator";
+import { recordKey, shortcutLabel, takenByTheOther, unavailableNotice } from "./accelerator";
 import { CacheRow } from "./CacheRow";
 import { PermissionList } from "./PermissionList";
+import { oneAtATime } from "./saves";
 import { UpdatesSection } from "./UpdatesSection";
 
 const POSITIONS: { value: PanelPosition; label: string }[] = [
@@ -62,6 +63,18 @@ export function SettingsWindow() {
     setSettings(next);
   }
 
+  // One save at a time: a change made while one is on its way is sent after it, on what Rust kept.
+  const saves = useRef(
+    oneAtATime(
+      (next) => commands.updateSettings(next),
+      show,
+      (err) => {
+        setProblem(message(err));
+        setProblemId(problemOf(err));
+      },
+    ),
+  ).current;
+
   useEffect(() => {
     let live = true;
     // An event heard is at least as new as the first fetch's answer, which then mustn't overwrite it.
@@ -72,7 +85,7 @@ export function SettingsWindow() {
       setProblem(shown);
     });
     const stops = [
-      listen<Settings>("settings-changed", (event) => show(event.payload)),
+      listen<Settings>("settings-changed", (event) => show({ ...event.payload, ...saves.waiting() })),
       listen<EngineStatus>("engine-status", (event) => {
         heard = true;
         setEngine(event.payload);
@@ -91,15 +104,11 @@ export function SettingsWindow() {
 
   function save(changes: Partial<Settings>) {
     if (!latest.current) return;
-    const next = { ...latest.current, ...changes };
-    show(next);
+    const current = latest.current;
+    show({ ...current, ...changes });
     setProblem(null);
     setProblemId(null);
-    // On a rejection, "settings-changed" brings back what was saved.
-    commands.updateSettings(next).then(show, (err) => {
-      setProblem(message(err));
-      setProblemId(problemOf(err));
-    });
+    saves.save(current, changes);
   }
 
   function saveHighlight(changes: Partial<HighlightSettings>) {
@@ -120,6 +129,8 @@ export function SettingsWindow() {
 
   useEffect(() => {
     if (!recording) return;
+    // While recording, the shortcuts are paused: pressing one records it rather than reading.
+    void commands.pauseShortcuts().catch(() => {});
     const stop = () => setRecording(null);
     const onKey = (event: KeyboardEvent) => {
       event.preventDefault();
@@ -127,6 +138,8 @@ export function SettingsWindow() {
       if (recorded.kind === "cancel") return stop();
       if (recorded.kind === "refused") return setRefusal(recorded.reason);
       if (recorded.kind === "wait" || !latest.current) return;
+      const taken = takenByTheOther(latest.current.shortcuts, recording, recorded.keys);
+      if (taken) return setRefusal(taken);
       stop();
       save({ shortcuts: { ...latest.current.shortcuts, [recording]: recorded.keys } });
     };
@@ -141,6 +154,7 @@ export function SettingsWindow() {
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("blur", stop);
+      void commands.resumeShortcuts().catch(() => {});
     };
   }, [recording]);
 
@@ -157,35 +171,43 @@ export function SettingsWindow() {
   return (
     <div className="settings-page">
       <h2>Shortcuts</h2>
-      {SHORTCUTS.map(({ key, label }) => (
-        <div key={key}>
-          <div className="settings-row">
-            <span>{label}</span>
-            <button
-              type="button"
-              ref={recording === key ? recordingButton : undefined}
-              aria-pressed={recording === key}
-              aria-label={
-                recording === key
-                  ? `${label} shortcut: press the keys, or Esc to cancel`
-                  : `${label} shortcut, ${shortcutLabel(settings.shortcuts[key])}. Press to change`
-              }
-              onClick={() => {
-                setRefusal(null);
-                setRecording(key);
-              }}
-              onBlur={() => setRecording(null)}
-            >
-              {recording === key ? "Press the keys… (Esc cancels)" : shortcutLabel(settings.shortcuts[key])}
-            </button>
+      {SHORTCUTS.map(({ key, label }) => {
+        const notice = recording === key ? null : unavailableNotice(settings, key);
+        return (
+          <div key={key}>
+            <div className="settings-row">
+              <span>{label}</span>
+              <button
+                type="button"
+                ref={recording === key ? recordingButton : undefined}
+                aria-pressed={recording === key}
+                aria-label={
+                  recording === key
+                    ? `${label} shortcut: press the keys, or Esc to cancel`
+                    : `${label} shortcut, ${shortcutLabel(settings.shortcuts[key])}. Press to change`
+                }
+                onClick={() => {
+                  setRefusal(null);
+                  setRecording(key);
+                }}
+                onBlur={() => setRecording(null)}
+              >
+                {recording === key ? "Press the keys… (Esc cancels)" : shortcutLabel(settings.shortcuts[key])}
+              </button>
+            </div>
+            {recording === key && refusal && (
+              <p className="settings-problem settings-refusal" role="alert">
+                {refusal}
+              </p>
+            )}
+            {notice && (
+              <p className="settings-problem settings-refusal" role="alert">
+                {notice}
+              </p>
+            )}
           </div>
-          {recording === key && refusal && (
-            <p className="settings-problem settings-refusal" role="alert">
-              {refusal}
-            </p>
-          )}
-        </div>
-      ))}
+        );
+      })}
 
       <h2>Reading</h2>
       <div className="settings-row">

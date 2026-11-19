@@ -1,3 +1,5 @@
+import type { Settings, Shortcuts } from "../tauri";
+
 /** The parts of a key press a shortcut recorder needs (a subset of KeyboardEvent). */
 export interface KeyPress {
   key: string;
@@ -62,6 +64,22 @@ export function recordKey(press: KeyPress): Recorded {
   if (APPS.includes(keys)) return { kind: "refused", reason: `${shortcutLabel(keys)} is already used by apps.` };
   if (MACOS.includes(keys)) return { kind: "refused", reason: `${shortcutLabel(keys)} is already used by macOS.` };
   return { kind: "save", keys };
+}
+
+/** What Settings says under a shortcut's row when it couldn't be registered, as another app has its keys; else null. */
+export function unavailableNotice(settings: Pick<Settings, "shortcuts" | "unavailable">, key: keyof Shortcuts): string | null {
+  if (!settings.unavailable?.includes(key)) return null;
+  return `${shortcutLabel(settings.shortcuts[key])} is used by another app. Choose another shortcut.`;
+}
+
+/** What each shortcut is called on screen. */
+const NAMES: Record<keyof Shortcuts, string> = { readSelection: "Read selection", pickFromScreen: "Pick from screen" };
+
+/** Why `keys` can't be the shortcut for `action`: the other shortcut has them (both would answer one press). While
+ * recording, both shortcuts are paused, so macOS can't refuse the second one as it did before. */
+export function takenByTheOther(shortcuts: Shortcuts, action: keyof Shortcuts, keys: string): string | null {
+  const other = action === "readSelection" ? "pickFromScreen" : "readSelection";
+  return shortcuts[other] === keys ? `${shortcutLabel(keys)} is already the shortcut for ${NAMES[other]}.` : null;
 }
 
 /** "Alt+Shift+Space" → "⌥⇧Space", for showing a shortcut. */

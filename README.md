@@ -58,6 +58,8 @@ One Rust test runs the real engine (a report built from its log holds nothing it
 
 Launch at login only works with a built app (below); turn it off before going back to `tauri dev`, as a dev build's login item opens blank windows.
 
+Only one copy of Voisynk runs at a time: opening it again opens Settings in the copy that runs. A development copy and an installed Voisynk count as one, so quit an installed Voisynk before `tauri dev` (otherwise `tauri dev` opens its Settings and stops).
+
 macOS asks for Accessibility (to read the selection) and Screen Recording (to read the screen). While developing, it gives them to the app Voisynk was started from, such as Terminal or VS Code. The engine's log, with a header for each reading, is in `~/Library/Logs/Voisynk/engine.log` (`~/Library/Logs/Voisynk Dev/engine.log` under `tauri dev`).
 
 ### Building Voisynk.app

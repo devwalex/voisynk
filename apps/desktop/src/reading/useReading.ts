@@ -15,6 +15,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { commands, message, problemLog, type EngineStatus, type Settings } from "../tauri";
 import { engineRestarted, readingHeader, voiceChange } from "./logbook";
 import { plainAudio, plainEngine } from "./plain";
+import { remakeNow } from "./restart";
 import { UNREACHABLE, type Shown } from "./statusLine";
 
 /** Text to read, how to read it, and where it came from (an app's name, "Clipboard", "Screen", …). */
@@ -50,6 +51,8 @@ export interface Reading {
   open(text: string, format: SourceFormat, source: string): void;
   setVoice(voice: string): void;
   setSpeed(speed: number): void;
+  /** Play, or go on: a reading made by an engine that has since restarted is made again first. */
+  play(): void;
   /** Read from `offset` of the text on show (its source), playing if it isn't: a word clicked in the panel or the app. */
   readFrom(offset: number): void;
 }
@@ -197,16 +200,30 @@ export function useReading(): Reading {
     };
   }, [client]);
 
+  /** The reading on show was made by an engine run that has ended: its audio URLs point at a port nothing answers on. */
+  const stale = () => client !== null && opened.current !== null && opened.current.client !== client;
+
+  /** Make a stale reading again on the new engine, from the same word, keeping play or pause. */
+  function remake() {
+    if (stale() && opened.current && settings) speak(opened.current.choice, settings.voice, "restart");
+  }
+  // The same, once the window has said whether it shows: with what's current then.
+  const remakeOnceShown = useEffectEvent(() => remake());
+
   // Once there are both a client and settings: read what waited for the engine, or, after a restart, make the
-  // current reading again on the new engine (the old one's audio URLs point at a port nothing answers on).
+  // current reading again if it's the one being listened to (playing in a window that shows); any other is made
+  // again when play is pressed, so the engine serves the one being listened to first.
   const catchUp = useEffectEvent(() => {
     if (!client || !settings) return;
     const choice = waiting.current;
     if (choice) {
       waiting.current = null;
       speak(choice, settings.voice, "new");
-    } else if (opened.current && opened.current.client !== client) {
-      speak(opened.current.choice, settings.voice, "restart");
+    } else if (stale() && remakeNow(reader.getState().status, true)) {
+      void getCurrentWindow()
+        .isVisible()
+        .catch(() => true)
+        .then((showing) => remakeNow(reader.getState().status, showing) && remakeOnceShown());
     }
   });
   const hasSettings = settings !== null;
@@ -251,13 +268,23 @@ export function useReading(): Reading {
       reader.setSpeed(speed);
       save({ speed });
     },
+    play() {
+      // During the replace, play decides how the new speech starts.
+      remake();
+      reader.play();
+    },
     readFrom(offset) {
       const document = reader.getState().document;
       if (!document || reader.getState().status === "loading") return;
       // seekTo lands on the first word at or after the offset.
       reader.seekTo(spokenOffsetOf(document.speakable, offset));
       const status = reader.getState().status;
-      if (status !== "playing" && status !== "buffering") reader.play(); // clicking a word means "read from here"
+      if (stale()) {
+        // Made by an engine that has since restarted: made again from the clicked word (a replace keeps the place the
+        // Reader is on its way to), and played.
+        remake();
+        reader.play();
+      } else if (status !== "playing" && status !== "buffering") reader.play(); // clicking a word means "read from here"
     },
   };
 }

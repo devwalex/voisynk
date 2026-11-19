@@ -7,6 +7,7 @@
 // Exit codes: 0 success; 2 a permission is missing ({"error", "code"}); 1 any other failure ({"error"}).
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import ScreenCaptureKit
 import VoisynkMacCore
 
@@ -53,9 +54,9 @@ func selection() throws -> SelectionResult {
     let name = app?.localizedName ?? ""
     let accessible = app.flatMap { selectedText(pid: $0.processIdentifier) }
     let bounds = accessible?.0.isEmpty == false ? accessible?.1 : nil
-    // Accessibility saw a selection, so a copy is coming: give a slow app longer to answer.
-    let wait = accessible?.0.isEmpty == false ? expectedCopyWait : unexpectedCopyWait
-    let copied = copySelection(waitingUpTo: wait)
+    let selected = accessible?.0
+    let copied = shouldCopy(app: app?.bundleIdentifier, selected: selected)
+        ? copySelection(waitingUpTo: copyWait(selected: selected)) : ""
     if !copied.isEmpty {
         return SelectionResult(text: copied, bounds: bounds, app: name, pid: app?.processIdentifier, method: "copy")
     }
@@ -94,21 +95,18 @@ func selectedText(pid: pid_t) -> (String, Bounds?)? {
     return (text, bounds)
 }
 
-/// How long to wait for the app's copy when Accessibility reported a selection (a copy is expected).
-let expectedCopyWait: TimeInterval = 1.5
-/// How long to wait when Accessibility saw no selection (the copy may never come).
-let unexpectedCopyWait: TimeInterval = 0.5
 /// How often to check the clipboard while waiting.
 let copyPollInterval: TimeInterval = 0.02
 
-/// Copy the selection with ⌘C and read it, then put the clipboard back exactly as it was. "" when nothing was copied.
+/// Copy the selection with ⌘C and read it, then put the clipboard back as it was (`putBack`). "" when nothing was
+/// copied.
 func copySelection(waitingUpTo wait: TimeInterval) -> String {
     let pasteboard = NSPasteboard.general
     let saved = snapshot(pasteboard)
     let before = pasteboard.changeCount
 
     let source = CGEventSource(stateID: .combinedSessionState)
-    let keyC: CGKeyCode = 8
+    let keyC = CGKeyCode(copyKey(typing: keysTypedWithCommand()))
     for down in [true, false] {
         let event = CGEvent(keyboardEventSource: source, virtualKey: keyC, keyDown: down)
         event?.flags = .maskCommand
@@ -126,8 +124,31 @@ func copySelection(waitingUpTo wait: TimeInterval) -> String {
         text = pasteboard.string(forType: .string)
     }
 
-    restore(saved, to: pasteboard)
+    restore(putBack(saved), to: pasteboard)
     return text ?? ""
+}
+
+/// What each key of the current keyboard layout types with ⌘ held; empty when the layout can't be read.
+func keysTypedWithCommand() -> [UInt16: String] {
+    guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+          let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
+    else { return [:] }
+    let layoutData = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+    let commandHeld = UInt32((cmdKey >> 8) & 0xFF)
+    var typed: [UInt16: String] = [:]
+    layoutData.withUnsafeBytes { bytes in
+        guard let layout = bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return }
+        for code in UInt16(0)..<128 {
+            var deadKeys: UInt32 = 0
+            var characters = [UniChar](repeating: 0, count: 4)
+            var length = 0
+            let status = UCKeyTranslate(
+                layout, code, UInt16(kUCKeyActionDown), commandHeld, UInt32(LMGetKbdType()),
+                OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeys, characters.count, &length, &characters)
+            if status == noErr, length > 0 { typed[code] = String(utf16CodeUnits: characters, count: length) }
+        }
+    }
+    return typed
 }
 
 // MARK: - capture-text
