@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ReportButton } from "../report/ReportButton";
 import { commands, message, problemOf, type Permissions } from "../tauri";
 import { Button } from "../ui/Button";
@@ -17,17 +17,20 @@ export function PermissionRows() {
   const [problem, setProblem] = useState<string | null>(null);
   const [problemId, setProblemId] = useState<number | null>(null);
 
+  const latest = useRef(0);
+
   useEffect(() => {
     let live = true;
     function refresh() {
+      const ask = ++latest.current;
       commands.permissions().then(
         (next) => {
-          if (!live) return;
+          if (!live || ask !== latest.current) return; // an older answer arriving late
           setPermissions(next);
           setProblem(null);
         },
         (err) => {
-          if (!live) return;
+          if (!live || ask !== latest.current) return;
           setProblem(message(err));
           setProblemId(problemOf(err));
         },
@@ -48,9 +51,9 @@ export function PermissionRows() {
           const allowed = permissions ? granted(permissions) : undefined;
           return (
             <Row key={code} label={label} detail={detail}>
-              {allowed === undefined ? (
+              {allowed === undefined && !problem ? (
                 <span className="soft">Checking…</span>
-              ) : allowed ? (
+              ) : allowed === true ? (
                 <Status tone="ok">Allowed</Status>
               ) : (
                 <Button onClick={() => void commands.openPermissionSettings(code)}>Open Settings</Button>

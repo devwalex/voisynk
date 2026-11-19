@@ -13,7 +13,7 @@ export function TryStep({ engine, shortcut, readings }: { engine: EngineStatus; 
   const ready = engine.state === "ready";
   return (
     <>
-      <h2 id="step-title" tabIndex={-1}>
+      <h2 id="step-title" tabIndex={-1} aria-describedby="step-count">
         Try it
       </h2>
       {ready ? (

@@ -1,9 +1,10 @@
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import { moved, POSITIONS, type Choice } from "./positions";
 
 /** The five places the panel can show, each a tiny screen with the panel drawn where it would be. A radio group:
  * click one, or move with the arrow keys (which choose as they move, as radio buttons do). */
 export function PanelPositionPicker({ value, onChange }: { value: Choice; onChange: (next: Choice) => void }) {
+  const detailId = useId();
   const buttons = useRef(new Map<Choice, HTMLButtonElement>());
   return (
     <div className="positions" role="radiogroup" aria-label="Where the panel shows">
@@ -15,6 +16,7 @@ export function PanelPositionPicker({ value, onChange }: { value: Choice; onChan
             type="button"
             role="radio"
             aria-checked={on}
+            aria-describedby={position.detail ? `${detailId}-${position.value}` : undefined}
             tabIndex={on ? 0 : -1}
             className={on ? "position on" : "position"}
             ref={(button) => {
@@ -23,6 +25,7 @@ export function PanelPositionPicker({ value, onChange }: { value: Choice; onChan
             }}
             onClick={() => onChange(position.value)}
             onKeyDown={(event) => {
+              if (event.metaKey || event.altKey || event.ctrlKey) return;
               const next = moved(position.value, event.key);
               if (!next) return;
               event.preventDefault();
@@ -42,7 +45,7 @@ export function PanelPositionPicker({ value, onChange }: { value: Choice; onChan
               <span className="mini-panel" />
             </span>
             <span className="position-name">{position.label}</span>
-            {position.detail && <span className="position-detail">{position.detail}</span>}
+            {position.detail && <span className="position-detail" id={`${detailId}-${position.value}`}>{position.detail}</span>}
           </button>
         );
       })}

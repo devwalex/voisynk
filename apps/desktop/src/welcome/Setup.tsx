@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
-import { commands } from "../tauri";
+import { commands, logDetail, message } from "../tauri";
 import { Button } from "../ui/Button";
 import { PanelStep } from "./PanelStep";
 import { PermissionsStep } from "./PermissionsStep";
@@ -14,7 +14,7 @@ import { WelcomeStep } from "./WelcomeStep";
  * every step. Finish or Done marks it finished (it won't show at the next launch) and hides the window; the close
  * button only hides it, so it shows again, from Welcome, at the next launch. */
 export function Setup() {
-  const { engine, settings, setSettings, problem, readings } = useSetup();
+  const { engine, settings, savePanelPosition, saveProblem, problem, readings } = useSetup();
   const [index, setIndex] = useState(0);
   const { back, forward } = footer(index, engine);
   const step = STEPS[index];
@@ -32,17 +32,17 @@ export function Setup() {
   const finish = () => {
     void commands
       .finishSetup()
-      .catch(() => {}) // logged by Rust; setup then shows again next launch
+      .catch((err) => logDetail(`Couldn't mark setup finished: ${message(err)}`)) // setup may then show again at the next launch
       .finally(() => void getCurrentWindow().hide());
   };
 
   return (
     <div className="setup-page">
       <main className="setup-step">
-        {index > 0 && <p className="step-count">{stepCount(index)}</p>}
+        {index > 0 && <p className="step-count" id="step-count">{stepCount(index)}</p>}
         {step === "welcome" && <WelcomeStep />}
         {step === "permissions" && <PermissionsStep />}
-        {step === "panel" && <PanelStep settings={settings} onSaved={setSettings} />}
+        {step === "panel" && <PanelStep settings={settings} save={savePanelPosition} problem={saveProblem} />}
         {step === "try" && <TryStep engine={engine} shortcut={settings?.shortcuts.readSelection ?? null} readings={readings} />}
       </main>
       <footer className="setup-footer">

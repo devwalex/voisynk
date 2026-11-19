@@ -86,4 +86,11 @@ describe("PanelPositionPicker", () => {
     expect(html.match(/tabindex="-1"/g)).toHaveLength(4);
     expect(html).toContain("Just below what you selected");
   });
+
+  it("names each picture by its label and describes it by its detail", () => {
+    const html = renderToStaticMarkup(<PanelPositionPicker value="top-right" onChange={() => {}} />);
+    const described = html.match(/aria-describedby="([^"]+)"/);
+    expect(described).not.toBeNull();
+    expect(html).toMatch(new RegExp(`id="${described![1]}">Just below what you selected`));
+  });
 });
