@@ -895,14 +895,11 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
     let (previous, saved, problem) = change_settings(&state.settings, |previous| {
         let mut saved = next.clone();
         let mut problem = None;
-        // The other shortcut's keys: Settings refuses them while recording, and this is the backstop (with both
-        // registered, macOS refused the second; while recording they're paused, so it can't).
-        if next.shortcuts.same_keys() && !previous.shortcuts.same_keys() {
-            for action in Action::BOTH {
-                if previous.shortcuts.keys(action) != next.shortcuts.keys(action) {
-                    saved.shortcuts.set(action, previous.shortcuts.keys(action).to_string());
-                }
-            }
+        // The other shortcut's keys (with both registered, macOS refused the second; while recording they're paused,
+        // so it can't).
+        let (shortcuts, refused) = settings::without_same_keys(&previous.shortcuts, &next.shortcuts);
+        saved.shortcuts = shortcuts;
+        if refused {
             problem = Some(("Both shortcuts can't be the same. Choose another one.".to_string(), None));
         }
         {

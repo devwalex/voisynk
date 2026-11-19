@@ -51,6 +51,17 @@ impl Shortcuts {
     }
 }
 
+/// The shortcuts to keep when `next` follows `previous`, and whether `next` was refused: a change that leaves both with
+/// the same keys (one press would answer to both) keeps `previous`. Settings refuses those keys while recording; this
+/// is the backstop.
+pub fn without_same_keys(previous: &Shortcuts, next: &Shortcuts) -> (Shortcuts, bool) {
+    if next.same_keys() && next != previous {
+        (previous.clone(), true)
+    } else {
+        (next.clone(), false)
+    }
+}
+
 /// How the spoken word is drawn on the app's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -158,6 +169,53 @@ mod tests {
         assert!(!shortcuts.same_keys());
         shortcuts.set(Action::ReadSelection, "Alt+Shift+Space".into());
         assert!(shortcuts.same_keys());
+    }
+
+    fn keys(read_selection: &str, pick_from_screen: &str) -> Shortcuts {
+        Shortcuts { read_selection: read_selection.into(), pick_from_screen: pick_from_screen.into() }
+    }
+
+    #[test]
+    fn a_shortcut_given_the_others_keys_is_refused() {
+        let previous = keys("Alt+Space", "Alt+Shift+Space");
+        let next = keys("Alt+Shift+Space", "Alt+Shift+Space");
+        assert_eq!(without_same_keys(&previous, &next), (previous, true));
+    }
+
+    #[test]
+    fn both_given_the_same_new_keys_are_refused() {
+        let previous = keys("Alt+Space", "Alt+Shift+Space");
+        let next = keys("Alt+R", "Alt+R");
+        assert_eq!(without_same_keys(&previous, &next), (previous, true));
+    }
+
+    #[test]
+    fn a_change_to_the_same_keys_is_refused_even_when_they_already_were() {
+        // A settings file edited by hand can hold the same keys for both: a change keeping them so is still refused.
+        let previous = keys("Alt+Space", "Alt+Space");
+        let next = keys("Alt+R", "Alt+R");
+        assert_eq!(without_same_keys(&previous, &next), (previous, true));
+    }
+
+    #[test]
+    fn swapping_the_two_shortcuts_is_kept() {
+        let previous = keys("Alt+Space", "Alt+Shift+Space");
+        let next = keys("Alt+Shift+Space", "Alt+Space");
+        assert_eq!(without_same_keys(&previous, &next), (next, false));
+    }
+
+    #[test]
+    fn same_keys_left_unchanged_are_kept() {
+        // Another setting changed (autoplay, say): the shortcuts as they are aren't a change to refuse.
+        let previous = keys("Alt+Space", "Alt+Space");
+        assert_eq!(without_same_keys(&previous, &previous.clone()), (previous, false));
+    }
+
+    #[test]
+    fn an_ordinary_change_is_kept() {
+        let previous = keys("Alt+Space", "Alt+Shift+Space");
+        let next = keys("Alt+R", "Alt+Shift+Space");
+        assert_eq!(without_same_keys(&previous, &next), (next, false));
     }
 
     #[test]
