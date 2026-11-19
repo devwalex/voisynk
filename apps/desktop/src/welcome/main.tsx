@@ -1,4 +1,4 @@
 import { createRoot } from "react-dom/client";
-import { Welcome } from "./Welcome";
+import { Setup } from "./Setup";
 
-createRoot(document.getElementById("root")!).render(<Welcome />);
+createRoot(document.getElementById("root")!).render(<Setup />);

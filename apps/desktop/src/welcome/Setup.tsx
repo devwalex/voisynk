@@ -1,0 +1,62 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useEffect, useRef, useState } from "react";
+import { commands } from "../tauri";
+import { Button } from "../ui/Button";
+import { PanelStep } from "./PanelStep";
+import { PermissionsStep } from "./PermissionsStep";
+import { footer, STEPS, stepCount } from "./steps";
+import { TryStep } from "./TryStep";
+import { useSetup } from "./useSetup";
+import { VoiceStrip } from "./VoiceStrip";
+import { WelcomeStep } from "./WelcomeStep";
+
+/** Setup, one step at a time: Welcome, Permissions, Panel, Try it; the voice strip, the dots and the buttons under
+ * every step. Finish or Done marks it finished (it won't show at the next launch) and hides the window; the close
+ * button only hides it, so it shows again, from Welcome, at the next launch. */
+export function Setup() {
+  const { engine, settings, setSettings, problem, readings } = useSetup();
+  const [index, setIndex] = useState(0);
+  const { back, forward } = footer(index, engine);
+  const step = STEPS[index];
+
+  // A new step's heading takes the focus, so a screen reader starts there (not at the first launch's Welcome).
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    document.getElementById("step-title")?.focus();
+  }, [index]);
+
+  const finish = () => {
+    void commands
+      .finishSetup()
+      .catch(() => {}) // logged by Rust; setup then shows again next launch
+      .finally(() => void getCurrentWindow().hide());
+  };
+
+  return (
+    <div className="setup-page">
+      <main className="setup-step">
+        {index > 0 && <p className="step-count">{stepCount(index)}</p>}
+        {step === "welcome" && <WelcomeStep />}
+        {step === "permissions" && <PermissionsStep />}
+        {step === "panel" && <PanelStep settings={settings} onSaved={setSettings} />}
+        {step === "try" && <TryStep engine={engine} shortcut={settings?.shortcuts.readSelection ?? null} readings={readings} />}
+      </main>
+      <footer className="setup-footer">
+        <VoiceStrip engine={engine} problem={problem} />
+        <div className="dots" aria-hidden="true">
+          {STEPS.map((id, i) => (
+            <i key={id} className={i === index ? "on" : undefined} />
+          ))}
+        </div>
+        {back && <Button onClick={() => setIndex(index - 1)}>Back</Button>}
+        <Button variant="primary" onClick={forward === "Continue" ? () => setIndex(index + 1) : finish}>
+          {forward}
+        </Button>
+      </footer>
+    </div>
+  );
+}
