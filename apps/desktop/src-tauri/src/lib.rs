@@ -1138,13 +1138,9 @@ fn install_update(app: AppHandle, state: State<AppState>) {
     tauri::async_runtime::spawn(async move { updates::install(&app, &bundle, paths, engine).await });
 }
 
-/// The panel or the reader started or stopped reading aloud (an installed update waits for both to stop). The panel
-/// starting tells setup's Try it step that a reading started.
+/// The panel or the reader started or stopped reading aloud (an installed update waits for both to stop).
 #[tauri::command]
 fn set_playing(app: AppHandle, window: WebviewWindow, playing: bool) {
-    if playing && window.label() == "panel" {
-        let _ = app.emit_to("welcome", "reading-started", ());
-    }
     updates::set_playing(&app, window.label(), playing);
 }
 
@@ -1168,7 +1164,9 @@ fn setup_shows(app: &AppHandle, first_run: bool) -> bool {
     let (shows, write) = settings::setup_at_launch(stored.as_ref(), first_run);
     if let (Some(store), Some(value)) = (store, write) {
         store.set(settings::SETUP_KEY, value);
-        let _ = store.save();
+        if let Err(err) = store.save() {
+            log_detail(app, &format!("Couldn't save setup's state at launch: {err}"));
+        }
     }
     shows
 }

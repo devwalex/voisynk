@@ -167,7 +167,7 @@ impl Engine {
         }
     }
 
-    /// Whether the engine has never been set up here: the first launch, which shows the Welcome window.
+    /// Whether the engine has never been set up here: the voice was never installed.
     pub fn first_run(&self) -> bool {
         self.install.as_ref().is_ok_and(|install| !install.ever_installed())
     }
