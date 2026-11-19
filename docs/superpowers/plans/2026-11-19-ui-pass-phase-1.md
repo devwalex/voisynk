@@ -4,7 +4,7 @@
 
 **Goal:** One Native Mac look (named colours and a few shared React parts), the Welcome window turned into a four-step guided setup that shows until it's finished, a coloured dot on the menu bar icon with a line at the top of its menu, and the Report window in the new look.
 
-**Architecture:** New colour names in `app.css` and small presentational parts in `src/ui/` (Lucide icons through one `Icon`). Setup's decisions (which buttons, what the voice strip says, which picture an arrow key moves to) are pure functions in `welcome/steps.ts` and `ui/positions.ts`, tested with Vitest; the step components only draw them. Rust gets a `setup` key beside `settings` in the settings file (`settings::setup_at_launch`, pure and tested), a `finish_setup` command, a `reading-started` event to the welcome window, a pure `tray_status.rs` (engine + update + Accessibility → dot and top line, tested), and a macOS-only `menu_dot.rs` that draws the dot as a Core Animation layer on the status item's button.
+**Architecture:** New colour names in `app.css` and small presentational parts in `src/ui/` (Lucide icons through one `Icon`). Setup's decisions (which buttons, what the voice strip says, which picture an arrow key moves to) are pure functions in `welcome/steps.ts` and `ui/positions.ts`, tested with Vitest; the step components only draw them. Rust gets a `setup` key beside `settings` in the settings file (`settings::setup_at_launch`, pure and tested), a `finish_setup` command (setup hears a reading start from the panel's existing `reading-started` event), a pure `tray_status.rs` (engine + update + Accessibility → dot and top line, tested), and a macOS-only `menu_dot.rs` that draws the dot as a Core Animation layer on the status item's button.
 
 **Tech Stack:** React 19 + TypeScript (Vitest, `react-dom/server` for markup tests), `lucide-react` (ISC), Rust (Tauri 2.12, tray-icon 0.25; `objc2` 0.6 and its AppKit, Foundation, QuartzCore and CoreFoundation crates at 0.3, which the app already builds through Tauri).
 
@@ -28,6 +28,8 @@ Each is the smallest change that keeps the spec's intent, found while planning.
 6. **Markup tests use `react-dom/server`'s `renderToStaticMarkup`.** No DOM testing library is added. Behaviour lives in pure functions that are tested directly.
 7. **A successful read of a selection marks Accessibility as allowed,** so an orange dot from a missing permission goes away as soon as the shortcut works, without opening a window.
 8. **`finish_setup` has no unit test:** it only writes the store. Mac checks 4 and 6 cover it.
+9. **No new `reading-started` event from Rust** (found in review of Task 2): the panel already emits `reading-started` with its label to every window (`useReading.ts`), and a Rust event of that name with no payload reached the panel's own listener, which paused the reading. Setup listens for the existing one, with payload `"panel"`. Task 2's `set_playing` change was reverted.
+10. **Darker green and orange in light mode** (found in review of Task 1): `--ok` `#1e7b34` and `--warn` `#c93400`, so "Allowed" and "Voice ready" reach at least 4.5:1 on white and on `--bg` (about 5.3 and 4.9). The spec's `#28a745` and `#c77700` were about 3:1.
 
 ---
 
@@ -58,7 +60,7 @@ Each is the smallest change that keeps the spec's intent, found while planning.
 | `apps/desktop/src-tauri/src/settings.rs` | `SETUP_KEY`, `setup_at_launch` (pure) and its tests. |
 | `apps/desktop/src-tauri/src/tray_status.rs` | Engine + update + Accessibility → dot and top line. Pure and tested. |
 | `apps/desktop/src-tauri/src/menu_dot.rs` | Draws the dot on the status item's button (macOS), and breathes it unless Reduce Motion is on. |
-| `apps/desktop/src-tauri/src/lib.rs` | `setup_shows` at launch, `finish_setup`, `reading-started`, the menu's top line, tooltip and dot, and permissions feeding the dot. |
+| `apps/desktop/src-tauri/src/lib.rs` | `setup_shows` at launch, `finish_setup`, the menu's top line, tooltip and dot, and permissions feeding the dot. |
 | `apps/desktop/src-tauri/src/engine.rs` | `menu_label` and its test removed (replaced by `tray_status`). |
 | `apps/desktop/src-tauri/build.rs`, `capabilities/welcome.json` | `finish_setup` declared; the welcome window may call `finish_setup` and `update_settings`. |
 | `apps/desktop/src-tauri/Cargo.toml` | `objc2`, `objc2-foundation`, `objc2-quartz-core`, `objc2-core-foundation` for the dot (macOS only). |
@@ -1068,7 +1070,8 @@ export function useSetup(): SetupState {
         setStatusProblem(null);
       }),
       listen<Settings>("settings-changed", (event) => setSettings(event.payload)),
-      listen("reading-started", () => setReadings((count) => count + 1)),
+      // The panel says so itself (useReading emits it with its window's label to every window).
+      listen<string>("reading-started", (event) => event.payload === "panel" && setReadings((count) => count + 1)),
     ];
     // Listen first, then ask: a change in between is then heard rather than lost.
     void Promise.all(stops)

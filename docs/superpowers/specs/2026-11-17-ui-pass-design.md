@@ -47,8 +47,8 @@ Mockup: `1-style.html`.
 | `--text` | `#1d1d1f` | `#f5f5f7` | text |
 | `--text-soft` | `#6e6e73` | `#98989d` | secondary text |
 | `--accent` | `#007aff` | `#0a84ff` | main buttons, progress, focus, recording |
-| `--ok` | `#28a745` | `#32d74b` | "Allowed", "Ready" |
-| `--warn` | `#c77700` | `#ffb340` | needs attention |
+| `--ok` | `#1e7b34` | `#32d74b` | "Allowed", "Ready" |
+| `--warn` | `#c93400` | `#ffb340` | needs attention |
 | `--problem` | `#d70015` | `#ff6961` | problems |
 | `--button` | `#ffffff` | `#3a3a3d` | plain buttons, key caps |
 | `--button-line` | `rgba(0,0,0,0.14)` | `rgba(255,255,255,0.1)` | their borders |
@@ -102,7 +102,7 @@ Each shows `Status` ("Allowed"), or "Open Settings" when it isn't allowed; check
 - While the voice isn't ready: "Almost there: the voice is still being set up. This step starts by itself when it's ready.", the sample sentence greyed out, and the note **"You can finish now and start using Voisynk: anything you ask it to read starts as soon as the voice is ready. The dot on Voisynk's menu bar icon goes away when it's ready."** Button: **Finish**.
 - When it's ready: "Select the sentence below, then press `⌥ Space`." (the person's own shortcut, as `Keys`), and the sentence "Voisynk reads any text you select, in any app, and highlights each word as it speaks." When a reading starts, a green line: "That's it. Do the same in any app." Button: **Done**.
 
-The reading goes through the real shortcut and panel: selecting text in Voisynk's own window and pressing the shortcut is already handled (`give_front_back` skips Voisynk's own process). **Checked first on the Mac:** that the helper reads a selection in the setup window. If it doesn't, the setup window answers the shortcut itself: Rust tells it the shortcut was pressed while it had focus, and it reads its own selection through the path Read clipboard uses. Setup learns a reading started from the panel's existing `set_playing` signal (a new event, `reading-started`, emitted to the `welcome` window).
+The reading goes through the real shortcut and panel: selecting text in Voisynk's own window and pressing the shortcut is already handled (`give_front_back` skips Voisynk's own process). **Checked first on the Mac:** that the helper reads a selection in the setup window. If it doesn't, the setup window answers the shortcut itself: Rust tells it the shortcut was pressed while it had focus, and it reads its own selection through the path Read clipboard uses. Setup learns a reading started from the panel's existing `reading-started` event (which the panel sends with its label).
 
 **Finishing.** Finish or Done marks setup finished and hides the window. Closing it with the window's close button doesn't; it shows again at the next launch, from Welcome.
 
