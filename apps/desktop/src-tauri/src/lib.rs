@@ -487,7 +487,7 @@ fn read_selection(app: AppHandle) {
 /// macOS doesn't grant it then, but holds it, and grants it the first time Voisynk shows a window while the app that
 /// launched it is in front: with `tauri dev` in VS Code's terminal, the first reading in VS Code brought Voisynk to the
 /// front, and VS Code lost its selection. Showing the panel unseen for a moment now spends it at launch, and the front
-/// goes back to the app that had it. Not on the first launch, when the Welcome window comes to the front anyway.
+/// goes back to the app that had it. Not while setup shows: its window comes to the front anyway.
 #[cfg(target_os = "macos")]
 fn spend_launch_activation(app: &AppHandle) {
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWindow, NSWorkspace};
@@ -971,10 +971,11 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
 
 /// Which permissions the helper has, telling the menu-bar icon whether Accessibility is allowed.
 fn check_permissions(app: &AppHandle) -> Result<Permissions, HelperFailure> {
-    let permissions = run_helper::<Permissions>(app, &["permissions"], helper::PERMISSIONS_FAILED, Kind::HelperPermissions)?;
-    let allowed = permissions.accessibility;
-    change_tray(app, |inputs| inputs.accessibility = Some(allowed));
-    Ok(permissions)
+    let checked = run_helper::<Permissions>(app, &["permissions"], helper::PERMISSIONS_FAILED, Kind::HelperPermissions);
+    // Not checked: no permission state shown.
+    let allowed = checked.as_ref().ok().map(|permissions| permissions.accessibility);
+    change_tray(app, |inputs| inputs.accessibility = allowed);
+    checked
 }
 
 /// Which permissions the helper has (async: it runs the helper, off the main thread).
@@ -1189,7 +1190,7 @@ fn setup_shows(app: &AppHandle, first_run: bool) -> bool {
 }
 
 /// Finish or Done in setup: it doesn't show at the next launch. If that can't be saved, it's logged, and setup shows
-/// again next time.
+/// again next time. Either way it's over for this run, so a missing Accessibility now turns the icon's dot orange.
 #[tauri::command]
 fn finish_setup(app: AppHandle) {
     match app.store(settings::FILE) {
@@ -1201,6 +1202,7 @@ fn finish_setup(app: AppHandle) {
         }
         Err(err) => log_detail(&app, &format!("Couldn't open the settings file to save that setup is finished: {err}")),
     }
+    change_tray(&app, |inputs| inputs.setup_finished = true);
 }
 
 /// The menu's top line and the separator under it: in the menu only while tray_status gives a line.
@@ -1216,8 +1218,12 @@ struct TrayInputs {
     /// None until the engine's first status.
     engine: Option<EngineStatus>,
     update: UpdateState,
-    /// None until the helper has said.
+    /// None until the helper has said, or when it couldn't.
     accessibility: Option<bool>,
+    /// Whether setup is finished: until then Accessibility doesn't count, since setup's Permissions step asks for it.
+    /// False until the launch's setup decision (setup_shows), true after it when setup doesn't show, or once it's
+    /// finished (finish_setup).
+    setup_finished: bool,
     shown: TrayStatus,
 }
 
@@ -1229,7 +1235,8 @@ fn change_tray(app: &AppHandle, change: impl FnOnce(&mut TrayInputs)) {
     let Some(state) = app.try_state::<Mutex<TrayInputs>>() else { return };
     let mut inputs = state.lock().unwrap();
     change(&mut inputs);
-    let next = tray_status::tray_status(inputs.engine.as_ref().unwrap_or(&EngineStatus::Starting), &inputs.update, inputs.accessibility);
+    let engine = inputs.engine.as_ref().unwrap_or(&EngineStatus::Starting);
+    let next = tray_status::tray_status(engine, &inputs.update, inputs.accessibility, inputs.setup_finished);
     if next == inputs.shown {
         return;
     }
@@ -1473,7 +1480,10 @@ pub fn run() {
             }
             // Setup (the welcome window) shows at each launch until it's finished; the voice's setup starts with the
             // engine either way.
-            if setup_shows(&handle, engine.first_run()) {
+            let setup_showing = setup_shows(&handle, engine.first_run());
+            // Before the engine starts: the icon goes by it from the voice's first status.
+            change_tray(&handle, |inputs| inputs.setup_finished = !setup_showing);
+            if setup_showing {
                 show_and_focus(&handle, "welcome");
             } else {
                 spend_launch_activation(&handle);

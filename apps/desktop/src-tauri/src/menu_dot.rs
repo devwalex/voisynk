@@ -43,20 +43,30 @@ mod mac {
     const INSET: f64 = 2.0;
     const BREATHING: &str = "breathing";
 
-    thread_local! {
-        /// The dot's layer, made the first time (main thread only).
-        static DOT: RefCell<Option<Retained<CALayer>>> = const { RefCell::new(None) };
+    /// The dot's layer, and the dot it shows.
+    struct Shown {
+        layer: Retained<CALayer>,
+        /// None until it's first shown (Some(None): no dot).
+        dot: Option<Option<Dot>>,
     }
 
-    /// False when the button has no layer to put the dot on.
+    thread_local! {
+        /// Made the first time (main thread only).
+        static DOT: RefCell<Option<Shown>> = const { RefCell::new(None) };
+    }
+
+    /// False when the button has no layer to put the dot on. The same dot again only moves it into place: its colour
+    /// stays, and blue keeps breathing without starting over (the top line changes several times a second while the
+    /// voice downloads).
     pub fn show(button: &NSStatusBarButton, dot: Option<Dot>) -> bool {
         DOT.with(|cell| {
             let mut slot = cell.borrow_mut();
-            let layer = slot.get_or_insert_with(|| {
+            let shown = slot.get_or_insert_with(|| {
                 let layer = CALayer::new();
                 layer.setCornerRadius(SIZE / 2.0);
-                layer
+                Shown { layer, dot: None }
             });
+            let layer = &shown.layer;
             // On the button's layer: tried again each time until it's there, in case the button had none yet.
             if layer.superlayer().is_none() {
                 button.setWantsLayer(true);
@@ -69,6 +79,11 @@ mod mac {
             let bounds = button.bounds();
             let y = if button.isFlipped() { bounds.size.height - SIZE - INSET } else { INSET };
             layer.setFrame(CGRect::new(CGPoint::new(bounds.size.width - SIZE - INSET, y), CGSize::new(SIZE, SIZE)));
+            if shown.dot == Some(dot) {
+                return true;
+            }
+            shown.dot = Some(dot);
+            let layer = &shown.layer;
             layer.removeAnimationForKey(&NSString::from_str(BREATHING));
             let Some(dot) = dot else {
                 layer.setHidden(true);

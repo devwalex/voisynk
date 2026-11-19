@@ -1,5 +1,5 @@
 //! What the menu-bar icon says: a coloured dot on the icon and a line at the top of its menu, worked out from the
-//! engine, the update and the Accessibility permission. Pure: lib.rs listens for the changes and shows the answer.
+//! engine, the update, the Accessibility permission and whether setup is finished. Pure: lib.rs listens for the changes and shows the answer.
 
 use crate::engine::EngineStatus;
 use crate::setup::Step;
@@ -49,14 +49,16 @@ impl TrayStatus {
 
 /// What the icon says, the most urgent first: a problem (red), something to do (orange), setting up (blue), then an
 /// update (green, said by the menu's Install item). `accessibility`: whether it's allowed, None until the helper said.
-pub fn tray_status(engine: &EngineStatus, update: &UpdateState, accessibility: Option<bool>) -> TrayStatus {
+/// It counts only once setup is finished (`setup_finished`): until then setup's own Permissions step asks for it, and
+/// the dot shows the voice's progress.
+pub fn tray_status(engine: &EngineStatus, update: &UpdateState, accessibility: Option<bool>, setup_finished: bool) -> TrayStatus {
     let says = |dot, text: &str, action| TrayStatus { dot: Some(dot), line: Some(Line { text: text.into(), action }) };
     match engine {
         EngineStatus::InstallFailed { .. } => return says(Dot::Problem, "Setup failed. Open Settings…", LineAction::OpenSettings),
         EngineStatus::Stopped | EngineStatus::Failed { .. } => return says(Dot::Problem, "The voice stopped. Restart", LineAction::Restart),
         _ => {}
     }
-    if accessibility == Some(false) {
+    if setup_finished && accessibility == Some(false) {
         return says(Dot::Attention, "Accessibility isn't allowed. Open Settings…", LineAction::OpenSettings);
     }
     match engine {
@@ -100,17 +102,17 @@ mod tests {
 
     #[test]
     fn says_nothing_when_all_is_well() {
-        let status = tray_status(&ready(), &UpdateState::UpToDate, Some(true));
+        let status = tray_status(&ready(), &UpdateState::UpToDate, Some(true), true);
         assert_eq!(status, TrayStatus::default());
         assert_eq!(status.tooltip(), "Voisynk");
         // Before the helper has said, Accessibility doesn't count as missing.
-        assert_eq!(tray_status(&ready(), &UpdateState::Unknown, None), TrayStatus::default());
+        assert_eq!(tray_status(&ready(), &UpdateState::Unknown, None, true), TrayStatus::default());
     }
 
     #[test]
     fn breathes_blue_while_setting_up() {
         let at = |engine: EngineStatus| {
-            let status = tray_status(&engine, &UpdateState::Unknown, Some(true));
+            let status = tray_status(&engine, &UpdateState::Unknown, Some(true), true);
             assert_eq!(status.dot, Some(Dot::SettingUp), "{engine:?}");
             status.line.expect("a line")
         };
@@ -126,10 +128,10 @@ mod tests {
 
     #[test]
     fn turns_orange_for_something_to_do_or_wait_for() {
-        let waiting = tray_status(&EngineStatus::WaitingForInternet { update: false }, &UpdateState::Unknown, Some(true));
+        let waiting = tray_status(&EngineStatus::WaitingForInternet { update: false }, &UpdateState::Unknown, Some(true), true);
         assert_eq!(waiting.dot, Some(Dot::Attention));
         assert_eq!(line(&waiting), Some(("Waiting for the internet…", LineAction::None)));
-        let denied = tray_status(&ready(), &UpdateState::Unknown, Some(false));
+        let denied = tray_status(&ready(), &UpdateState::Unknown, Some(false), true);
         assert_eq!(denied.dot, Some(Dot::Attention));
         assert_eq!(line(&denied), Some(("Accessibility isn't allowed. Open Settings…", LineAction::OpenSettings)));
         assert_eq!(denied.tooltip(), "Accessibility isn't allowed. Open Settings…");
@@ -137,11 +139,11 @@ mod tests {
 
     #[test]
     fn turns_red_for_a_problem() {
-        let failed_setup = tray_status(&EngineStatus::InstallFailed { error: "x".into(), problem: None }, &UpdateState::Unknown, Some(true));
+        let failed_setup = tray_status(&EngineStatus::InstallFailed { error: "x".into(), problem: None }, &UpdateState::Unknown, Some(true), true);
         assert_eq!(failed_setup.dot, Some(Dot::Problem));
         assert_eq!(line(&failed_setup), Some(("Setup failed. Open Settings…", LineAction::OpenSettings)));
         for stopped in [EngineStatus::Stopped, EngineStatus::Failed { error: "x".into(), problem: None }] {
-            let status = tray_status(&stopped, &UpdateState::Unknown, Some(true));
+            let status = tray_status(&stopped, &UpdateState::Unknown, Some(true), true);
             assert_eq!(status.dot, Some(Dot::Problem), "{stopped:?}");
             assert_eq!(line(&status), Some(("The voice stopped. Restart", LineAction::Restart)));
         }
@@ -149,20 +151,33 @@ mod tests {
 
     #[test]
     fn turns_green_for_an_update_without_a_line_of_its_own() {
-        let status = tray_status(&ready(), &available(), Some(true));
+        let status = tray_status(&ready(), &available(), Some(true), true);
         assert_eq!(status.dot, Some(Dot::Update));
         assert_eq!(status.line, None); // the menu's Install item says it
         // Installed and waiting for the reading to end: nothing left to click.
-        assert_eq!(tray_status(&ready(), &UpdateState::WaitingForReading { version: "0.2.0".into() }, Some(true)).dot, None);
+        assert_eq!(tray_status(&ready(), &UpdateState::WaitingForReading { version: "0.2.0".into() }, Some(true), true).dot, None);
     }
 
     #[test]
     fn the_most_urgent_wins() {
-        assert_eq!(tray_status(&EngineStatus::Stopped, &available(), Some(false)).dot, Some(Dot::Problem));
-        assert_eq!(tray_status(&EngineStatus::Starting, &available(), Some(false)).dot, Some(Dot::Attention));
-        assert_eq!(tray_status(&EngineStatus::Starting, &available(), Some(true)).dot, Some(Dot::SettingUp));
+        assert_eq!(tray_status(&EngineStatus::Stopped, &available(), Some(false), true).dot, Some(Dot::Problem));
+        assert_eq!(tray_status(&EngineStatus::Starting, &available(), Some(false), true).dot, Some(Dot::Attention));
+        assert_eq!(tray_status(&EngineStatus::Starting, &available(), Some(true), true).dot, Some(Dot::SettingUp));
         // Two orange things: Accessibility, which needs the person, over the internet, which comes back by itself.
-        let both = tray_status(&EngineStatus::WaitingForInternet { update: false }, &UpdateState::Unknown, Some(false));
+        let both = tray_status(&EngineStatus::WaitingForInternet { update: false }, &UpdateState::Unknown, Some(false), true);
         assert_eq!(line(&both).map(|(text, _)| text), Some("Accessibility isn't allowed. Open Settings…"));
+    }
+
+    #[test]
+    fn stays_blue_without_accessibility_until_setup_is_finished() {
+        // Setup's own Permissions step asks for Accessibility: meanwhile the dot shows the voice's progress.
+        let status = tray_status(&installing(Step::Files, 124, false), &UpdateState::Unknown, Some(false), false);
+        assert_eq!(status.dot, Some(Dot::SettingUp));
+        assert_eq!(line(&status), Some(("Setting up the voice · 62%", LineAction::None)));
+    }
+
+    #[test]
+    fn says_nothing_without_accessibility_until_setup_is_finished() {
+        assert_eq!(tray_status(&ready(), &UpdateState::Unknown, Some(false), false), TrayStatus::default());
     }
 }
