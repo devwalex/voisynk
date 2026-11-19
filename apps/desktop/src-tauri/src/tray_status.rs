@@ -64,7 +64,7 @@ pub fn tray_status(engine: &EngineStatus, update: &UpdateState, accessibility: O
         EngineStatus::Installing { step, done, total, update } => {
             let doing = if *update { "Updating the voice" } else { "Setting up the voice" };
             let text = match step {
-                Step::Files if *total > 0 => format!("{doing} · {}%", done * 100 / total),
+                Step::Files if *total > 0 => format!("{doing} · {}%", (*done).min(*total) * 100 / total),
                 _ => format!("{doing}…"),
             };
             return says(Dot::SettingUp, &text, LineAction::None);
@@ -117,6 +117,7 @@ mod tests {
         assert_eq!(at(installing(Step::Environment, 0, false)).text, "Setting up the voice…");
         assert_eq!(at(installing(Step::Files, 124, false)).text, "Setting up the voice · 62%");
         assert_eq!(at(installing(Step::Files, 80, true)).text, "Updating the voice · 40%");
+        assert_eq!(at(installing(Step::Files, 250, false)).text, "Setting up the voice · 100%");
         assert_eq!(at(EngineStatus::Installing { step: Step::Files, done: 0, total: 0, update: false }).text, "Setting up the voice…");
         let starting = at(EngineStatus::Starting);
         assert_eq!(starting.text, "Starting the voice…");

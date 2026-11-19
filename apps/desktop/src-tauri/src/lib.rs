@@ -1220,8 +1220,10 @@ struct TrayInputs {
     shown: TrayStatus,
 }
 
-/// Change the icon's inputs with `change`, and show what it then says if that's different. Posted to the main thread
-/// while the inputs are locked, so two changes are shown in the order they were made.
+/// Change the icon's inputs with `change`, and show what it then says if that's different. The task posted to the
+/// main thread shows the newest status when it runs, not the one worked out here, so the order tasks run in doesn't
+/// matter: the last one leaves the newest status showing. The lock is let go before posting, since posting from the
+/// main thread runs the task at once and it takes the lock again.
 fn change_tray(app: &AppHandle, change: impl FnOnce(&mut TrayInputs)) {
     let Some(state) = app.try_state::<Mutex<TrayInputs>>() else { return };
     let mut inputs = state.lock().unwrap();
@@ -1230,9 +1232,13 @@ fn change_tray(app: &AppHandle, change: impl FnOnce(&mut TrayInputs)) {
     if next == inputs.shown {
         return;
     }
-    inputs.shown = next.clone();
+    inputs.shown = next;
+    drop(inputs);
     let handle = app.clone();
-    let _ = app.run_on_main_thread(move || show_tray_status(&handle, &next));
+    let _ = app.run_on_main_thread(move || {
+        let latest = handle.state::<Mutex<TrayInputs>>().lock().unwrap().shown.clone();
+        show_tray_status(&handle, &latest);
+    });
 }
 
 /// Show `status`: the menu's top line (added at the top, or removed), the icon's tooltip, and its dot. Main thread.
@@ -1258,7 +1264,8 @@ fn show_tray_status(app: &AppHandle, status: &TrayStatus) {
     }
 }
 
-/// The top line clicked: what it offers (tray_status's LineAction).
+/// The top line clicked: what it offers (tray_status's LineAction), going by the newest worked-out state (`shown`),
+/// which may be newer than the line on screen if a change hasn't been shown yet.
 fn top_line_clicked(app: &AppHandle) {
     let action = app.state::<Mutex<TrayInputs>>().lock().unwrap().shown.line.as_ref().map(|line| line.action);
     match action {
@@ -1301,10 +1308,11 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
             match state.menu_label() {
                 Some(label) => {
                     let _ = item.set_text(label);
-                    if !shown {
-                        // Just above Settings…, wherever that is (the top line moves it down while it shows).
-                        let at = menu.items().ok().and_then(|items| items.iter().position(|item| item.id().as_ref() == "open-settings"));
-                        let _ = menu.insert(&item, at.unwrap_or(0));
+                    if let (false, Ok(items)) = (shown, menu.items()) {
+                        // Just above Settings…, wherever that is (the top line moves it down while it shows); at the
+                        // end if it isn't there.
+                        let at = items.iter().position(|item| item.id().as_ref() == "open-settings").unwrap_or(items.len());
+                        let _ = menu.insert(&item, at);
                     }
                 }
                 None if shown => {
@@ -1449,11 +1457,14 @@ pub fn run() {
             }
 
             register_shortcuts(&handle);
-            // Whether Accessibility is allowed, for the menu-bar icon: the helper says, off the main thread.
-            let check = handle.clone();
-            thread::spawn(move || {
-                let _ = check_permissions(&check);
-            });
+            // Whether Accessibility is allowed, for the menu-bar icon: the helper says, off the main thread (unless
+            // it's missing, already noted above).
+            if handle.state::<AppState>().paths.helper.is_ok() {
+                let check = handle.clone();
+                thread::spawn(move || {
+                    let _ = check_permissions(&check);
+                });
+            }
             // Setup (the welcome window) shows at each launch until it's finished; the voice's setup starts with the
             // engine either way.
             if setup_shows(&handle, engine.first_run()) {

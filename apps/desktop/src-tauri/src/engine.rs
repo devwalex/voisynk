@@ -204,7 +204,8 @@ impl Engine {
 
     /// Emit "engine-status" for `change`. Call it with `inner` unlocked. Two threads can race between unlocking
     /// and emitting, so a change older than one already emitted is dropped: the windows end on the newest status.
-    /// Nothing else is locked under `emitted`, and the app's own listener (the menu-bar label) doesn't wait.
+    /// Nothing else is locked under `emitted`: the app's own listener (lib.rs change_tray, for the menu-bar icon)
+    /// takes its own TrayInputs lock briefly and only posts to the main thread, never waiting on it.
     /// With Tauri's `tracing` feature on, emitting to a window (eval_script) waits for the main thread, which would
     /// deadlock a publish under `lifecycle` against quit (shutdown waits for `lifecycle` there); the feature is off.
     fn publish(&self, change: Change) {
