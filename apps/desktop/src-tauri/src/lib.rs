@@ -7,6 +7,7 @@ mod download;
 mod engine;
 mod helper;
 mod highlight;
+mod menu_dot;
 mod paths;
 mod placement;
 mod prepare;
@@ -1261,6 +1262,11 @@ fn show_tray_status(app: &AppHandle, status: &TrayStatus) {
     }
     if let Some(tray) = app.tray_by_id("voisynk") {
         let _ = tray.set_tooltip(Some(status.tooltip()));
+        // No status item (or button layer) for the dot: the top line still says it. Logged once.
+        static DOT_MISSING: AtomicBool = AtomicBool::new(false);
+        if !menu_dot::show(&tray, status.dot) && status.dot.is_some() && !DOT_MISSING.swap(true, Ordering::SeqCst) {
+            log_detail(app, "Couldn't put the dot on the menu bar icon: it has no status item, or its button no layer");
+        }
     }
 }
 
