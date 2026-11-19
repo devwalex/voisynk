@@ -14,6 +14,7 @@ mod report;
 mod settings;
 mod setup;
 mod shortcuts;
+mod tray_status;
 mod updates;
 
 use std::cell::Cell;
