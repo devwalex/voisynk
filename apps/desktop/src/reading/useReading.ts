@@ -188,6 +188,16 @@ export function useReading(): Reading {
     [client, reader, autoplayOnce],
   );
 
+  // Once the engine is back on a new run, "isn't answering" from the old run is no longer true, so it goes; the reading
+  // itself is made again when play is pressed (see catchUp). A reading the failure dropped keeps it: with no text left
+  // the line is all the panel shows.
+  useEffect(() => {
+    if (!client) return;
+    setError((shown) => (shown === UNREACHABLE ? null : shown));
+    const now = reader.getState();
+    if (now.error === UNREACHABLE && now.document !== null) reader.clearError();
+  }, [client, reader]);
+
   useEffect(() => {
     if (!client) return;
     let live = true;

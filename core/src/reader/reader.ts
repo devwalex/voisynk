@@ -482,6 +482,10 @@ export function createReader(audio: AudioPort): Reader {
     set({ status: "empty", document: null, currentWord: null, currentSentence: null, error: null });
   }
 
+  function clearError(): void {
+    if (!disposed && state.error !== null) set({ error: null });
+  }
+
   function dispose(): void {
     if (disposed) return;
     disposed = true;
@@ -512,6 +516,7 @@ export function createReader(audio: AudioPort): Reader {
     nextSentence,
     setSpeed,
     unload,
+    clearError,
     dispose,
   };
 }
