@@ -75,6 +75,8 @@ export function SettingsWindow() {
   }, []);
 
   useEffect(() => {
+    setProblem(null); // a failed save belongs to the tab it was made on
+    setProblemId(null);
     void getCurrentWindow()
       .setTitle(tabTitle(tab))
       .catch(() => {});

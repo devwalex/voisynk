@@ -46,7 +46,14 @@ export function Setup() {
         {step === "permissions" && <PermissionsStep />}
         {step === "panel" && <PanelStep settings={settings} save={(next) => save("panel", { panelPosition: next })} problem={saveProblem} />}
         {step === "shortcuts" && <ShortcutsStep settings={settings} save={(next) => save("shortcuts", { shortcuts: next })} problem={saveProblem} />}
-        {step === "try" && <TryStep engine={engine} shortcut={settings?.shortcuts.readSelection ?? null} readings={readings} />}
+        {step === "try" && (
+          <TryStep
+            engine={engine}
+            shortcut={settings?.shortcuts.readSelection ?? null}
+            taken={settings?.unavailable?.includes("readSelection") ?? false}
+            readings={readings}
+          />
+        )}
       </main>
       <footer className="setup-footer">
         <VoiceStrip engine={engine} problem={problem} />

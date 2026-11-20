@@ -881,8 +881,8 @@ fn show_shortcuts(app: &AppHandle, shown: &Shown) {
     });
 }
 
-/// Register the shortcuts that aren't: at launch, and when Settings stops recording one. One another app has is
-/// unavailable: the log says why, and the menu and Settings say so. Main thread only (as `update_settings`): it holds
+/// Register the shortcuts that aren't: at launch, when Settings or setup stops recording one, and when either closes. One another app has is
+/// unavailable: the log says why, and the menu, Settings and setup say so. Main thread only (as `update_settings`): it holds
 /// the settings and shortcuts locks while the shortcut plugin runs on the main thread, which elsewhere would wait on them.
 fn register_shortcuts(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else { return };
@@ -903,8 +903,8 @@ fn register_shortcuts(app: &AppHandle) {
     }
 }
 
-/// Settings is recording a shortcut: both are unregistered, so pressing one is recorded rather than run. They come
-/// back with resume_shortcuts, or when the Settings window hides.
+/// Settings or setup is recording a shortcut: both are unregistered, so pressing one is recorded rather than run. They
+/// come back with resume_shortcuts when it stops, or when Settings or setup closes.
 #[tauri::command]
 fn pause_shortcuts(app: AppHandle, state: State<AppState>) {
     state.shortcuts.lock().unwrap().pause(&GlobalKeys(&app));
@@ -963,7 +963,7 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
                 }
                 if let Err(err) = registry.change(action, new, &GlobalKeys(&app)) {
                     log_detail(&app, &format!("Couldn't register the shortcut {new}: {err}"));
-                    problem = Some((format!("Couldn't use {new} as a shortcut. Another app may already use it."), None));
+                    problem = Some((shortcuts::taken_by_another_app(new), None));
                     saved.shortcuts.set(action, old.to_string());
                 }
             }
@@ -1589,6 +1589,16 @@ mod tests {
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
         }
+    }
+
+    #[test]
+    fn closing_settings_or_setup_brings_the_shortcuts_back() {
+        // A recording the window closed on never sends resume_shortcuts: the close brings them back.
+        let source = include_str!("lib.rs");
+        let events = &source[source.find(".on_window_event(").expect("on_window_event")..];
+        let events = &events[..events.find(".build(").unwrap()];
+        let at = events.find("\"settings\" | \"welcome\"").expect("settings and welcome");
+        assert!(events[at..].contains("register_shortcuts(window.app_handle())"), "{events}");
     }
 
     #[test]
