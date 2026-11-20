@@ -1,6 +1,6 @@
 // Settings' changes reach Rust one at a time: two quick changes sent together could each be built on what was there
 // before the other, and the one answered last would undo the first.
-import type { Settings } from "../tauri";
+import { message, type Settings } from "../tauri";
 
 export interface Saves {
   /** Save `changes` made on top of `current` (what Settings shows): sent at once when no save is on its way; otherwise
@@ -16,6 +16,11 @@ function kept(err: unknown): Settings | null {
     return err.settings as Settings;
   }
   return null;
+}
+
+/** What Rust said when it refused a save (update_settings' Refusal, in plain words), or null for any other failure. */
+export function refusal(err: unknown): string | null {
+  return kept(err) ? message(err) : null;
 }
 
 /**

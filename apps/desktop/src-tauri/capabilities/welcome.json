@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "welcome",
-  "description": "The setup window: the voice's progress and controls, the permissions, where the panel shows, and finishing setup.",
+  "description": "The setup window: the voice's progress and controls, the permissions, where the panel shows, the shortcuts, and finishing setup.",
   "windows": [
     "welcome"
   ],
@@ -19,6 +19,8 @@
     "allow-permissions",
     "allow-open-permission-settings",
     "allow-finish-setup",
-    "allow-update-settings"
+    "allow-update-settings",
+    "allow-pause-shortcuts",
+    "allow-resume-shortcuts"
   ]
 }

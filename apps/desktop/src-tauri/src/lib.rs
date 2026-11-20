@@ -1443,8 +1443,8 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // A pause outlives no window: Settings closing while it records a shortcut brings them back.
-            if window.label() == "settings" && matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
+            // A pause outlives no window: Settings or setup closing while it records a shortcut brings them back.
+            if matches!(window.label(), "settings" | "welcome") && matches!(event, WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed) {
                 register_shortcuts(window.app_handle());
             }
             // Closing a window hides it: the app keeps running in the menu bar.
@@ -1555,9 +1555,11 @@ mod tests {
                 "log_problem",
                 "open_permission_settings",
                 "open_report",
+                "pause_shortcuts",
                 "permissions",
                 "repair_engine",
                 "restart_engine",
+                "resume_shortcuts",
                 "show_log",
                 "update_settings"
             ]

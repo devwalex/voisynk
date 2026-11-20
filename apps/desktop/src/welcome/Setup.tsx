@@ -5,16 +5,17 @@ import { Button } from "../ui/Button";
 import { PanelStep } from "./PanelStep";
 import { PermissionsStep } from "./PermissionsStep";
 import { footer, STEPS, stepCount } from "./steps";
+import { ShortcutsStep } from "./ShortcutsStep";
 import { TryStep } from "./TryStep";
 import { useSetup } from "./useSetup";
 import { VoiceStrip } from "./VoiceStrip";
 import { WelcomeStep } from "./WelcomeStep";
 
-/** Setup, one step at a time: Welcome, Permissions, Panel, Try it; the voice strip, the dots and the buttons under
+/** Setup, one step at a time: Welcome, Permissions, Panel, Shortcuts, Try it; the voice strip, the dots and the buttons under
  * every step. Finish or Done marks it finished (it won't show at the next launch) and hides the window; the close
  * button only hides it, so it shows again, from Welcome, at the next launch. */
 export function Setup() {
-  const { engine, settings, savePanelPosition, saveProblem, problem, readings } = useSetup();
+  const { engine, settings, save, clearSaveProblem, saveProblem, problem, readings } = useSetup();
   const [index, setIndex] = useState(0);
   const { back, forward } = footer(index, engine);
   const step = STEPS[index];
@@ -22,6 +23,7 @@ export function Setup() {
   // A new step's heading takes the focus, so a screen reader starts there (not at the first launch's Welcome).
   const first = useRef(true);
   useEffect(() => {
+    clearSaveProblem(); // a failed save belongs to the step it was made on
     if (first.current) {
       first.current = false;
       return;
@@ -42,7 +44,8 @@ export function Setup() {
         {index > 0 && <p className="step-count" id="step-count">{stepCount(index)}</p>}
         {step === "welcome" && <WelcomeStep />}
         {step === "permissions" && <PermissionsStep />}
-        {step === "panel" && <PanelStep settings={settings} save={savePanelPosition} problem={saveProblem} />}
+        {step === "panel" && <PanelStep settings={settings} save={(next) => save("panel", { panelPosition: next })} problem={saveProblem} />}
+        {step === "shortcuts" && <ShortcutsStep settings={settings} save={(next) => save("shortcuts", { shortcuts: next })} problem={saveProblem} />}
         {step === "try" && <TryStep engine={engine} shortcut={settings?.shortcuts.readSelection ?? null} readings={readings} />}
       </main>
       <footer className="setup-footer">
