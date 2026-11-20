@@ -240,3 +240,13 @@ button:disabled, button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
   .screen .mini-panel { background: #636366; border-color: rgba(255, 255, 255, 0.18); }
   .screen .text-line { background: rgba(255, 255, 255, 0.25); }
 }
+
+.highlight-preview { margin: 0; padding: 14px 16px; background: var(--group); border: 1px solid var(--line); border-radius: 9px; font-size: 17px; line-height: 1.6; }
+.model-menu { position: relative; }
+.menu-button { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px 3px 10px; background: var(--button); border: 1px solid var(--button-line); border-radius: 6px; }
+.menu-button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 1; min-width: 200px; margin: 0; padding: 4px; list-style: none; background: var(--group); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18); }
+.menu-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 8px; border-radius: 5px; cursor: default; }
+.menu-list li.active { background: var(--accent); color: #fff; }
+.menu-note { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-soft); }
+.menu-list li.active .menu-note { color: inherit; }

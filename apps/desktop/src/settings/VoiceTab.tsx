@@ -5,6 +5,8 @@ import type { EngineStatus, Settings } from "../tauri";
 import { Group, Row } from "../ui/Group";
 import { Status } from "../ui/Status";
 import { CacheRow } from "./CacheRow";
+import { ModelMenu } from "./ModelMenu";
+import { MODELS, modelLine } from "./models";
 import type { TabProps } from "./tabs";
 import { engineHeadline, engineTone } from "./voice";
 
@@ -36,6 +38,12 @@ export function VoiceTab({ settings, save, engine }: TabProps & { engine: Engine
       </Group>
       <h2 className="group-title">Saved speech</h2>
       <CacheRow engine={engine} />
+      <h2 className="group-title">Speech model</h2>
+      <Group>
+        <Row label="Model" detail={modelLine(MODELS[0])}>
+          <ModelMenu models={MODELS} value={MODELS[0].id} onChoose={() => {}} />
+        </Row>
+      </Group>
     </>
   );
 }

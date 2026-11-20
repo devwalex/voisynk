@@ -1,6 +1,7 @@
 import type { HighlightStyle } from "../tauri";
 import { Group, Row } from "../ui/Group";
 import { Switch } from "../ui/Switch";
+import { HighlightPreview } from "./HighlightPreview";
 import type { HighlightTabProps } from "./tabs";
 
 const STYLES: { value: HighlightStyle; label: string }[] = [
@@ -41,6 +42,8 @@ export function HighlightTab({ settings, saveHighlight, color, setColor }: Highl
           />
         </Row>
       </Group>
+      <h2 className="group-title">Preview</h2>
+      <HighlightPreview highlight={{ ...highlight, color: color ?? highlight.color }} />
     </>
   );
 }
