@@ -272,6 +272,45 @@ fn show_and_focus(app: &AppHandle, label: &str) {
     }
 }
 
+/// Show setup (the welcome window), with a Dock icon while it shows (setup_window_shown).
+fn show_setup(app: &AppHandle) {
+    setup_window_shown(app, true);
+    show_and_focus(app, "welcome");
+}
+
+/// Voisynk lives in the menu bar, with no Dock icon, except while setup shows: clicked away, the setup window is
+/// then easy to find again (a click on the Dock icon brings it back: open_voisynk). Called as setup shows
+/// (show_setup) and as it hides (its close button in on_window_event, Finish or Done in finish_setup). Back in the
+/// menu bar, another Voisynk window that's showing (Settings, the reader, a report) keeps the focus.
+fn setup_window_shown(app: &AppHandle, shown: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let policy = if shown { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory };
+        if let Err(err) = app.set_activation_policy(policy) {
+            log_detail(app, &format!("Couldn't {} the Dock icon: {err}", if shown { "show" } else { "hide" }));
+        }
+        if !shown {
+            let showing = ["settings", "reader", "report"].into_iter().filter_map(|label| window(app, label)).find(|w| w.is_visible().unwrap_or(false));
+            if let Some(w) = showing {
+                let _ = w.set_focus();
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, shown);
+}
+
+/// Voisynk opened again (its Dock icon clicked, or opened from Finder or Spotlight while it runs): setup while it isn't
+/// finished, Settings once it is.
+fn open_voisynk(app: &AppHandle) {
+    let setup_finished = app.try_state::<Mutex<TrayInputs>>().is_none_or(|inputs| inputs.lock().unwrap().setup_finished);
+    if setup_finished {
+        show_and_focus(app, "settings");
+    } else {
+        show_setup(app);
+    }
+}
+
 /// The display holding point (x, y), in logical points: its whole area, and its usable area (without the menu
 /// bar and Dock). The first display if none holds the point.
 fn display_at(app: &AppHandle, x: f64, y: f64) -> (Rect, Rect) {
@@ -1190,7 +1229,8 @@ fn setup_shows(app: &AppHandle, first_run: bool) -> bool {
 }
 
 /// Finish or Done in setup: it doesn't show at the next launch. If that can't be saved, it's logged, and setup shows
-/// again next time. Either way it's over for this run, so a missing Accessibility now turns the icon's dot orange.
+/// again next time. Either way it's over for this run, so a missing Accessibility now turns the icon's dot orange, and
+/// the window hides, with its Dock icon (setup_window_shown).
 #[tauri::command]
 fn finish_setup(app: AppHandle) {
     match app.store(settings::FILE) {
@@ -1203,6 +1243,10 @@ fn finish_setup(app: AppHandle) {
         Err(err) => log_detail(&app, &format!("Couldn't open the settings file to save that setup is finished: {err}")),
     }
     change_tray(&app, |inputs| inputs.setup_finished = true);
+    if let Some(w) = window(&app, "welcome") {
+        let _ = w.hide();
+    }
+    setup_window_shown(&app, false);
 }
 
 /// The menu's top line and the separator under it: in the menu only while tray_status gives a line.
@@ -1371,9 +1415,9 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
 pub fn run() {
     tauri::Builder::default()
         // First: launched while Voisynk runs (from Finder, Spotlight or the login item), this copy tells the running
-        // one, which opens Settings, and quits before it writes its running note, opens the log or starts an engine.
+        // one, which opens setup or Settings (open_voisynk), and quits before it writes its running note, opens the log or starts an engine.
         // If it can't reach the running copy, it starts as usual.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_and_focus(app, "settings")))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_voisynk(app)))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(on_shortcut).build())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -1484,7 +1528,7 @@ pub fn run() {
             // Before the engine starts: the icon goes by it from the voice's first status.
             change_tray(&handle, |inputs| inputs.setup_finished = !setup_showing);
             if setup_showing {
-                show_and_focus(&handle, "welcome");
+                show_setup(&handle);
             } else {
                 spend_launch_activation(&handle);
             }
@@ -1505,6 +1549,9 @@ pub fn run() {
                 if window.label() == "panel" {
                     end_highlight(window.app_handle());
                 }
+                if window.label() == "welcome" {
+                    setup_window_shown(window.app_handle(), false);
+                }
                 if window.label() == "picker" {
                     // A closed picker ends its reading, as cancelling does.
                     if let Some(state) = window.try_state::<AppState>() {
@@ -1518,9 +1565,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Voisynk")
         .run(|app, event| match event {
-            // Opened again from Finder or Spotlight: macOS tells the running copy instead of starting another.
+            // Its Dock icon clicked, or opened again from Finder or Spotlight: macOS tells the running copy instead of
+            // starting another.
             #[cfg(target_os = "macos")]
-            RunEvent::Reopen { .. } => show_and_focus(app, "settings"),
+            RunEvent::Reopen { .. } => open_voisynk(app),
             RunEvent::Exit => {
                 app.state::<AppState>().running.end(); // a normal quit: the next launch won't ask about a crash
                 updates::cancel(app); // first: stopping the engine can take seconds
@@ -1691,11 +1739,34 @@ mod tests {
     }
 
     #[test]
-    fn opening_voisynk_again_opens_settings() {
-        // Opened again from Finder or Spotlight, macOS doesn't start a second copy: it tells the running one (Reopen).
+    fn opening_voisynk_again_opens_setup_until_it_is_finished_then_settings() {
+        // Opened again from Finder or Spotlight, or its Dock icon clicked, macOS doesn't start a second copy: it tells
+        // the running one (Reopen).
         let source = include_str!("lib.rs");
         let run = &source[source.find(".run(|app, event|").expect("the run loop")..];
-        assert!(run.contains("RunEvent::Reopen { .. } => show_and_focus(app, \"settings\")"), "{}", &run[..300]);
+        assert!(run.contains("RunEvent::Reopen { .. } => open_voisynk(app)"), "{}", &run[..300]);
+        let open = &source[source.find("fn open_voisynk(").expect("open_voisynk")..];
+        let open = &open[..open.find("\n}\n").expect("its end")];
+        assert!(open.contains("setup_finished"), "{open}");
+        assert!(open.contains("show_and_focus(app, \"settings\")"), "{open}");
+        assert!(open.contains("show_setup(app)"), "{open}");
+    }
+
+    #[test]
+    fn setup_has_a_dock_icon_while_it_shows() {
+        // On at launch and whenever setup shows again; off at its close button and at Finish or Done.
+        let source = include_str!("lib.rs");
+        let show = &source[source.find("fn show_setup(").expect("show_setup")..];
+        assert!(show[..show.find("\n}\n").unwrap()].contains("setup_window_shown(app, true)"));
+        let finish = &source[source.find("fn finish_setup(").expect("finish_setup")..];
+        assert!(finish[..finish.find("\n}\n").unwrap()].contains("setup_window_shown(&app, false)"));
+        let events = &source[source.find(".on_window_event(").expect("on_window_event")..];
+        let events = &events[..events.find(".build(").unwrap()];
+        assert!(events.contains("setup_window_shown(window.app_handle(), false)"), "{events}");
+        let run = &source[source.find("pub fn run() {").expect("run")..];
+        let run = &run[..run.find("#[cfg(test)]").expect("the tests")];
+        assert!(run.contains("show_setup(&handle)"));
+        assert!(!run.contains("show_and_focus(&handle, \"welcome\")"));
     }
 
     #[test]

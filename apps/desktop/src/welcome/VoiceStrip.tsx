@@ -16,15 +16,19 @@ export function VoiceStrip({ engine, problem }: { engine: EngineStatus; problem:
       {problem && (
         <p className="strip-line problem" role="alert">
           <Icon name="alert" />
-          {problem.shown} <ReportButton problem={problem.problem} />
+          <span className="strip-text">
+            {problem.shown} <ReportButton problem={problem.problem} />
+          </span>
         </p>
       )}
       <div className={`strip-line ${strip.kind}`}>
         {strip.kind === "ready" && <Icon name="ok" />}
         {(strip.kind === "warn" || strip.kind === "problem") && <Icon name="alert" />}
-        {/* Always there, so a screen reader says each new line; the count is outside it (it changes four times a second). */}
-        <span role="status">{strip.line}</span>
-        {strip.kind === "busy" && strip.count && <span> · {strip.count}</span>}
+        <span className="strip-text">
+          {/* Always there, so a screen reader says each new line; the count is outside it (it changes four times a second). */}
+          <span role="status">{strip.line}</span>
+          {strip.kind === "busy" && strip.count && <span> · {strip.count}</span>}
+        </span>
       </div>
       {strip.kind === "busy" && (
         <Progress
