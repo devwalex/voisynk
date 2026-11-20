@@ -2,7 +2,7 @@ import { voiceLabel } from "@voisynk/browser";
 import type { Range as TextRange } from "@voisynk/core";
 import { useEffect, useRef, useState } from "react";
 import { EngineActions } from "./EngineActions";
-import { engineActions, reportFor, statusLine } from "./statusLine";
+import { engineActions, reportFor, startingAgain, statusLine } from "./statusLine";
 import { caretAt, clickedOffset, wordAround } from "./text";
 import type { Reading } from "./useReading";
 
@@ -63,7 +63,9 @@ export function ReadingView({
   // Speech is on its way: the engine is starting (or being set up) with text to read, the first words are being made, or the
   // reading moved ahead of what's ready.
   const startingUp = (engine.state === "starting" || engine.state === "installing") && reading.pending !== null;
-  const waiting = startingUp || state.status === "loading" || state.status === "buffering";
+  // The voice stopped and is starting again (by itself, or Restart pressed): the line says so, and play shows the ring.
+  const healing = startingAgain(reading);
+  const waiting = startingUp || healing || state.status === "loading" || state.status === "buffering";
   const slow = useSlow(waiting, SLOW_AFTER_MS);
 
   useEffect(() => setClicked(null), [state.document]);
@@ -120,7 +122,7 @@ export function ReadingView({
   const status = statusLine(reading, slow);
   const playing = state.status === "playing" || state.status === "buffering";
   const engineDown = engine.state === "failed" || engine.state === "stopped" || engine.state === "installFailed" || engine.state === "waitingForInternet";
-  const problem = engineDown || reading.error !== null || state.error !== null;
+  const problem = engineDown || (!healing && (reading.error !== null || state.error !== null));
   return (
     <div className={`reading${compact ? " compact" : ""}`}>
       <div className="reading-text" ref={textBox} style={{ maxHeight: maxTextHeight }} hidden={compact} onClick={onTextClick}>
@@ -128,7 +130,7 @@ export function ReadingView({
       </div>
       {/* Always there (empty when all is well), so a screen reader announces what appears in it. */}
       <div role="status">
-        {status && (!compact || problem) && (
+        {status && (!compact || problem || healing) && (
           <p className={`reading-status${problem ? " problem" : ""}`}>
             {status}
             <EngineActions actions={engineActions(reading)} problem={reportFor(reading)} />

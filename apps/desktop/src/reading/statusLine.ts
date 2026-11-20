@@ -5,6 +5,9 @@ import type { Reading } from "./useReading";
 /** What the app says when the engine reports ready but doesn't answer (instead of the experiment's "start it by hand"). */
 export const UNREACHABLE = "The speech engine isn't answering. Restart it below.";
 
+/** What the app says while the voice starts again after it stopped: by itself, or Restart pressed. */
+export const STARTING_AGAIN = "Starting the voice again…";
+
 /** What the app says while setup waits for the internet (`update`: an earlier install existed). */
 export function waitingForInternet(update: boolean): string {
   return update
@@ -26,6 +29,15 @@ export interface Shown {
  * a problem (`problem`). */
 type Seen = Pick<Reading, "engine" | "error"> & { state: Pick<ReaderState, "error">; problem?: Shown | null };
 
+/**
+ * Whether the voice is starting again after the run that ended failed the reading: the Reader's failure (each of its
+ * failures comes from the engine or its audio) or the voices' "isn't answering", which the new run makes untrue. Not a
+ * problem with the text (e.g. "Nothing to read."), which a restart doesn't change.
+ */
+export function startingAgain({ engine, error, state }: Seen): boolean {
+  return engine.state === "starting" && (error === null ? state.error !== null : error === UNREACHABLE);
+}
+
 /** The status line: setup and problems (the engine first, then the text, then the Reader), else a word on a slow wait. */
 export function statusLine(reading: Seen, slow: boolean): string | null {
   const { engine, state, error } = reading;
@@ -37,6 +49,7 @@ export function statusLine(reading: Seen, slow: boolean): string | null {
   if (engine.state === "waitingForInternet") return waitingForInternet(engine.update);
   if (engine.state === "stopped") return "The speech engine is stopped.";
   if (engine.state === "failed") return engine.error;
+  if (startingAgain(reading)) return STARTING_AGAIN;
   if (error) return error;
   if (state.error) return state.error;
   if (slow) return engine.state === "starting" ? "Getting the voice ready…" : "Almost ready…";
@@ -45,9 +58,11 @@ export function statusLine(reading: Seen, slow: boolean): string | null {
 
 /** The problem behind the status line, which Report sends: the engine's failure's, else the reading's last failure
  * while the line shows it. Null when what's shown can't be reported. */
-export function reportFor({ engine, error, state, problem }: Seen): number | null {
+export function reportFor(seen: Seen): number | null {
+  const { engine, error, state, problem } = seen;
   if (engine.state === "installFailed" || engine.state === "failed") return engine.problem ?? null;
   if (engine.state === "installing" || engine.state === "waitingForInternet" || engine.state === "stopped") return null;
+  if (startingAgain(seen)) return null; // the line says the voice is starting again, not the failure
   const line = error ?? state.error;
   return line !== null && problem?.shown === line ? problem.problem : null;
 }
@@ -57,6 +72,7 @@ export function reportFor({ engine, error, state, problem }: Seen): number | nul
  * Settings, which offers it. */
 export function engineActions(seen: Seen): EngineAction[] {
   const { engine, error, state } = seen;
+  if (startingAgain(seen)) return []; // already on its way back
   const report: EngineAction[] = reportFor(seen) === null ? [] : ["report"];
   if (engine.state === "installFailed" || engine.state === "waitingForInternet") return ["retry", ...report];
   if (engine.state === "failed") return ["restart", "repair", ...report];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { engineActions, reportFor, settingsActions, statusLine, UNREACHABLE } from "./statusLine";
+import { engineActions, reportFor, settingsActions, STARTING_AGAIN, startingAgain, statusLine, UNREACHABLE } from "./statusLine";
 
 const ready = { state: "ready", url: "http://127.0.0.1:9000" } as const;
 const fine = { engine: ready, error: null, state: { error: null } };
@@ -113,5 +113,41 @@ describe("Report", () => {
     expect(reportFor({ ...fine, state: { error: problem.shown }, problem: { ...problem, problem: null } })).toBeNull();
     // The engine's state comes first, as on the line.
     expect(reportFor({ ...fine, engine: { state: "stopped" }, state: { error: problem.shown }, problem })).toBeNull();
+  });
+});
+
+describe("while the voice starts again (by itself, or after Restart)", () => {
+  const starting = { state: "starting" } as const;
+
+  it("says so in place of the old run's failure, without Restart or Report", () => {
+    for (const seen of [
+      { engine: starting, error: null, state: { error: UNREACHABLE } },
+      { engine: starting, error: UNREACHABLE, state: { error: null } },
+      { engine: starting, error: null, state: { error: "Couldn't play the speech. Try again." } },
+    ]) {
+      expect(startingAgain(seen)).toBe(true);
+      expect(statusLine(seen, false)).toBe(STARTING_AGAIN);
+      expect(engineActions({ ...seen, problem: { shown: seen.error ?? seen.state.error!, problem: 7 } })).toEqual([]);
+      expect(reportFor({ ...seen, problem: { shown: seen.error ?? seen.state.error!, problem: 7 } })).toBeNull();
+    }
+  });
+
+  it("keeps a problem with the text, which a restart doesn't change", () => {
+    const seen = { engine: starting, error: "Nothing to read.", state: { error: null } };
+    expect(startingAgain(seen)).toBe(false);
+    expect(statusLine(seen, false)).toBe("Nothing to read.");
+  });
+
+  it("isn't said when nothing failed: the first start", () => {
+    const seen = { engine: starting, error: null, state: { error: null } };
+    expect(startingAgain(seen)).toBe(false);
+    expect(statusLine(seen, false)).toBeNull();
+  });
+
+  it("isn't said once the voice is ready: what fails then is true", () => {
+    const seen = { engine: ready, error: null, state: { error: UNREACHABLE } };
+    expect(startingAgain(seen)).toBe(false);
+    expect(statusLine(seen, false)).toBe(UNREACHABLE);
+    expect(engineActions(seen)).toEqual(["restart"]);
   });
 });
