@@ -115,6 +115,8 @@ export interface Reader {
   setSpeed(rate: number): void;
   /** Forget the loaded speech: back to "empty" (keeping the speed), cancelling any pending load or replace. */
   unload(): void;
+  /** Forget the last failure (e.g. the engine it came from has since come back), changing nothing else. */
+  clearError(): void;
   /** Release the audio. Later commands do nothing, and getState() keeps the last snapshot (possibly "loading"). */
   dispose(): void;
 }

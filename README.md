@@ -42,7 +42,7 @@ uv run python -m unittest                    # the engine's tests (no model need
 
 ### The desktop app (macOS 15.2 or later)
 
-It needs [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Xcode's Swift. The app sets the speech engine up and starts it itself. Its first start downloads Python, the engine's packages and the Kokoro model (about 1.2 GB) into `~/Library/Application Support/Voisynk Dev`, with a Welcome window showing the progress; later starts need no network.
+It needs [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Xcode's Swift. The app sets the speech engine up and starts it itself. Its first start downloads Python, the engine's packages and the Kokoro model (about 1.2 GB) into `~/Library/Application Support/Voisynk Dev`, with a step-by-step setup window showing the progress (and a coloured dot on the menu bar icon while it sets up); later starts need no network. Setup shows at each launch until it is finished: to see it again, quit Voisynk and set `"setup": "started"` in `~/Library/Application Support/dev.voisynk.desktop/settings.json`.
 
 ```bash
 (cd adapters/macos && swift build -c release)   # the macOS helper; swift test runs its tests

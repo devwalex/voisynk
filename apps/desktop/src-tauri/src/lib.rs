@@ -7,6 +7,7 @@ mod download;
 mod engine;
 mod helper;
 mod highlight;
+mod menu_dot;
 mod paths;
 mod placement;
 mod prepare;
@@ -14,6 +15,7 @@ mod report;
 mod settings;
 mod setup;
 mod shortcuts;
+mod tray_status;
 mod updates;
 
 use std::cell::Cell;
@@ -44,6 +46,7 @@ use placement::{place, Rect};
 use report::{Kind, Outbox, ProblemId, Reports, Versions};
 use settings::{Action, HighlightSettings, Settings, Shown};
 use shortcuts::Registry;
+use tray_status::{LineAction, TrayStatus};
 use setup::Install;
 use updates::{UpdateState, Updates};
 
@@ -269,6 +272,45 @@ fn show_and_focus(app: &AppHandle, label: &str) {
     }
 }
 
+/// Show setup (the welcome window), with a Dock icon while it shows (setup_window_shown).
+fn show_setup(app: &AppHandle) {
+    setup_window_shown(app, true);
+    show_and_focus(app, "welcome");
+}
+
+/// Voisynk lives in the menu bar, with no Dock icon, except while setup shows: clicked away, the setup window is
+/// then easy to find again (a click on the Dock icon brings it back: open_voisynk). Called as setup shows
+/// (show_setup) and as it hides (its close button in on_window_event, Finish or Done in finish_setup). Back in the
+/// menu bar, another Voisynk window that's showing (Settings, the reader, a report) keeps the focus.
+fn setup_window_shown(app: &AppHandle, shown: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let policy = if shown { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory };
+        if let Err(err) = app.set_activation_policy(policy) {
+            log_detail(app, &format!("Couldn't {} the Dock icon: {err}", if shown { "show" } else { "hide" }));
+        }
+        if !shown {
+            let showing = ["settings", "reader", "report"].into_iter().filter_map(|label| window(app, label)).find(|w| w.is_visible().unwrap_or(false));
+            if let Some(w) = showing {
+                let _ = w.set_focus();
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, shown);
+}
+
+/// Voisynk opened again (its Dock icon clicked, or opened from Finder or Spotlight while it runs): setup while it isn't
+/// finished, Settings once it is.
+fn open_voisynk(app: &AppHandle) {
+    let setup_finished = app.try_state::<Mutex<TrayInputs>>().is_none_or(|inputs| inputs.lock().unwrap().setup_finished);
+    if setup_finished {
+        show_and_focus(app, "settings");
+    } else {
+        show_setup(app);
+    }
+}
+
 /// The display holding point (x, y), in logical points: its whole area, and its usable area (without the menu
 /// bar and Dock). The first display if none holds the point.
 fn display_at(app: &AppHandle, x: f64, y: f64) -> (Rect, Rect) {
@@ -377,6 +419,10 @@ fn run_helper<T: for<'de> serde::Deserialize<'de>>(app: &AppHandle, args: &[&str
 
 /// A helper failure, shown in the panel: a missing permission offers to open System Settings.
 fn report(app: &AppHandle, error: HelperFailure) {
+    // A reading that failed for lack of Accessibility: the icon says so too.
+    if matches!(&error.error, HelperError::Permission { code, .. } if code == "accessibility") {
+        change_tray(app, |inputs| inputs.accessibility = Some(false));
+    }
     show_panel(app, None, false);
     let _ = app.emit_to("panel", "helper-error", error);
 }
@@ -458,6 +504,8 @@ fn read_selection(app: AppHandle) {
         }
         match run_helper::<Selection>(&app, &["selection"], helper::SELECTION_FAILED, Kind::HelperSelection) {
             Ok(selection) => {
+                // Reading a selection worked, so Accessibility is allowed (an orange dot for it goes).
+                change_tray(&app, |inputs| inputs.accessibility = Some(true));
                 let text = selection.text.clone();
                 let session = new_highlight(&app, &text);
                 read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected", session);
@@ -478,7 +526,7 @@ fn read_selection(app: AppHandle) {
 /// macOS doesn't grant it then, but holds it, and grants it the first time Voisynk shows a window while the app that
 /// launched it is in front: with `tauri dev` in VS Code's terminal, the first reading in VS Code brought Voisynk to the
 /// front, and VS Code lost its selection. Showing the panel unseen for a moment now spends it at launch, and the front
-/// goes back to the app that had it. Not on the first launch, when the Welcome window comes to the front anyway.
+/// goes back to the app that had it. Not while setup shows: its window comes to the front anyway.
 #[cfg(target_os = "macos")]
 fn spend_launch_activation(app: &AppHandle) {
     use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWindow, NSWorkspace};
@@ -960,10 +1008,19 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
     }
 }
 
+/// Which permissions the helper has, telling the menu-bar icon whether Accessibility is allowed.
+fn check_permissions(app: &AppHandle) -> Result<Permissions, HelperFailure> {
+    let checked = run_helper::<Permissions>(app, &["permissions"], helper::PERMISSIONS_FAILED, Kind::HelperPermissions);
+    // Not checked: no permission state shown.
+    let allowed = checked.as_ref().ok().map(|permissions| permissions.accessibility);
+    change_tray(app, |inputs| inputs.accessibility = allowed);
+    checked
+}
+
 /// Which permissions the helper has (async: it runs the helper, off the main thread).
 #[tauri::command(async)]
 fn permissions(app: AppHandle) -> Result<Permissions, HelperFailure> {
-    run_helper::<Permissions>(&app, &["permissions"], helper::PERMISSIONS_FAILED, Kind::HelperPermissions)
+    check_permissions(&app)
 }
 
 /// Open System Settings at the pane for `code` ("accessibility" or "screen-recording").
@@ -1156,33 +1213,163 @@ fn save_settings(app: &AppHandle, settings: &Settings) {
     }
 }
 
+/// Whether setup (the welcome window) shows at this launch: settings::setup_at_launch, writing the setup key the first
+/// time. A settings file that can't be opened counts as no key, so a first launch still shows setup.
+fn setup_shows(app: &AppHandle, first_run: bool) -> bool {
+    let store = app.store(settings::FILE).ok();
+    let stored = store.as_ref().and_then(|store| store.get(settings::SETUP_KEY));
+    let (shows, write) = settings::setup_at_launch(stored.as_ref(), first_run);
+    if let (Some(store), Some(value)) = (store, write) {
+        store.set(settings::SETUP_KEY, value);
+        if let Err(err) = store.save() {
+            log_detail(app, &format!("Couldn't save setup's state at launch: {err}"));
+        }
+    }
+    shows
+}
+
+/// Finish or Done in setup: it doesn't show at the next launch. If that can't be saved, it's logged, and setup shows
+/// again next time. Either way it's over for this run, so a missing Accessibility now turns the icon's dot orange, and
+/// the window hides, with its Dock icon (setup_window_shown).
+#[tauri::command]
+fn finish_setup(app: AppHandle) {
+    match app.store(settings::FILE) {
+        Ok(store) => {
+            store.set(settings::SETUP_KEY, "finished");
+            if let Err(err) = store.save() {
+                log_detail(&app, &format!("Couldn't save that setup is finished: {err}"));
+            }
+        }
+        Err(err) => log_detail(&app, &format!("Couldn't open the settings file to save that setup is finished: {err}")),
+    }
+    change_tray(&app, |inputs| inputs.setup_finished = true);
+    if let Some(w) = window(&app, "welcome") {
+        let _ = w.hide();
+    }
+    setup_window_shown(&app, false);
+}
+
+/// The menu's top line and the separator under it: in the menu only while tray_status gives a line.
+struct TrayMenu {
+    menu: Menu<Wry>,
+    line: MenuItem<Wry>,
+    separator: PredefinedMenuItem<Wry>,
+}
+
+/// What the menu-bar icon's state is worked out from (tray_status), and what it shows now.
+#[derive(Default)]
+struct TrayInputs {
+    /// None until the engine's first status.
+    engine: Option<EngineStatus>,
+    update: UpdateState,
+    /// None until the helper has said, or when it couldn't.
+    accessibility: Option<bool>,
+    /// Whether setup is finished: until then Accessibility doesn't count, since setup's Permissions step asks for it.
+    /// False until the launch's setup decision (setup_shows), true after it when setup doesn't show, or once it's
+    /// finished (finish_setup).
+    setup_finished: bool,
+    shown: TrayStatus,
+}
+
+/// Change the icon's inputs with `change`, and show what it then says if that's different. The task posted to the
+/// main thread shows the newest status when it runs, not the one worked out here, so the order tasks run in doesn't
+/// matter: the last one leaves the newest status showing. The lock is let go before posting, since posting from the
+/// main thread runs the task at once and it takes the lock again.
+fn change_tray(app: &AppHandle, change: impl FnOnce(&mut TrayInputs)) {
+    let Some(state) = app.try_state::<Mutex<TrayInputs>>() else { return };
+    let mut inputs = state.lock().unwrap();
+    change(&mut inputs);
+    let engine = inputs.engine.as_ref().unwrap_or(&EngineStatus::Starting);
+    let next = tray_status::tray_status(engine, &inputs.update, inputs.accessibility, inputs.setup_finished);
+    if next == inputs.shown {
+        return;
+    }
+    inputs.shown = next;
+    drop(inputs);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let latest = handle.state::<Mutex<TrayInputs>>().lock().unwrap().shown.clone();
+        show_tray_status(&handle, &latest);
+    });
+}
+
+/// Show `status`: the menu's top line (added at the top, or removed), the icon's tooltip, and its dot. Main thread.
+fn show_tray_status(app: &AppHandle, status: &TrayStatus) {
+    let Some(tray_menu) = app.try_state::<TrayMenu>() else { return };
+    let shown = tray_menu.menu.get("status-line").is_some();
+    match &status.line {
+        Some(line) => {
+            let _ = tray_menu.line.set_text(&line.text);
+            let _ = tray_menu.line.set_enabled(line.action != LineAction::None);
+            if !shown {
+                let _ = tray_menu.menu.insert_items(&[&tray_menu.line, &tray_menu.separator], 0);
+            }
+        }
+        None if shown => {
+            let _ = tray_menu.menu.remove(&tray_menu.line);
+            let _ = tray_menu.menu.remove(&tray_menu.separator);
+        }
+        None => {}
+    }
+    if let Some(tray) = app.tray_by_id("voisynk") {
+        let _ = tray.set_tooltip(Some(status.tooltip()));
+        // No status item (or button layer) for the dot: the top line still says it. Logged once.
+        static DOT_MISSING: AtomicBool = AtomicBool::new(false);
+        if !menu_dot::show(&tray, status.dot) && status.dot.is_some() && !DOT_MISSING.swap(true, Ordering::SeqCst) {
+            log_detail(app, "Couldn't put the dot on the menu bar icon: it has no status item, or its button no layer");
+        }
+    }
+}
+
+/// The top line clicked: what it offers (tray_status's LineAction), going by the newest worked-out state (`shown`),
+/// which may be newer than the line on screen if a change hasn't been shown yet.
+fn top_line_clicked(app: &AppHandle) {
+    let action = app.state::<Mutex<TrayInputs>>().lock().unwrap().shown.line.as_ref().map(|line| line.action);
+    match action {
+        Some(LineAction::OpenSettings) => show_and_focus(app, "settings"),
+        Some(LineAction::Restart) => restart_engine_in_background(app),
+        _ => {}
+    }
+}
+
 /// The menu-bar icon and its menu; returns the two items that show the shortcuts (Read selection, Pick from screen).
+/// What the icon says (its dot, the top line, the tooltip) follows the engine, the update and Accessibility.
 fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(MenuItem<Wry>, MenuItem<Wry>)> {
     let read = MenuItem::with_id(app, "read-selection", "Read selection", true, Some(keys.read_selection.as_str()))?;
     let pick = MenuItem::with_id(app, "pick-from-screen", "Pick from screen", true, Some(keys.pick_from_screen.as_str()))?;
     let clipboard = MenuItem::with_id(app, "read-clipboard", "Read clipboard", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open-reader", "Open Voisynk window…", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "open-settings", "Settings…", true, None::<&str>)?;
-    let status = MenuItem::with_id(app, "engine", "Engine: starting…", false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Voisynk", true, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
-    let menu = Menu::with_items(app, &[&read, &pick, &clipboard, &separator()?, &open, &settings, &separator()?, &status, &quit])?;
+    let menu = Menu::with_items(app, &[&read, &pick, &clipboard, &separator()?, &open, &settings, &separator()?, &quit])?;
     // Only in a test build (VOISYNK_TEST_CRASH set when it's built: build.rs): a way to check the crash report.
     #[cfg(voisynk_test_crash)]
     menu.append(&MenuItem::with_id(app, "test-crash", "Crash Voisynk (test build)", true, None::<&str>)?)?;
+    app.manage(TrayMenu {
+        menu: menu.clone(),
+        line: MenuItem::with_id(app, "status-line", "", false, None::<&str>)?,
+        separator: separator()?,
+    });
+    app.manage(Mutex::new(TrayInputs::default()));
+
     // Shown above Settings… only while there's an update to install.
     let update = MenuItem::with_id(app, "update", "", true, None::<&str>)?;
     let (shown_menu, handle) = (menu.clone(), app.clone());
     app.listen_any("update-state", move |event| {
         let Ok(state) = serde_json::from_str::<UpdateState>(event.payload()) else { return };
+        change_tray(&handle, |inputs| inputs.update = state.clone());
         let (menu, item) = (shown_menu.clone(), update.clone());
         let _ = handle.run_on_main_thread(move || {
             let shown = menu.get("update").is_some();
             match state.menu_label() {
                 Some(label) => {
                     let _ = item.set_text(label);
-                    if !shown {
-                        let _ = menu.insert(&item, 5);
+                    if let (false, Ok(items)) = (shown, menu.items()) {
+                        // Just above Settings…, wherever that is (the top line moves it down while it shows); at the
+                        // end if it isn't there.
+                        let at = items.iter().position(|item| item.id().as_ref() == "open-settings").unwrap_or(items.len());
+                        let _ = menu.insert(&item, at);
                     }
                 }
                 None if shown => {
@@ -1193,24 +1380,20 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
         });
     });
 
-    let (status_item, handle) = (status.clone(), app.clone());
+    let handle = app.clone();
     app.listen_any("engine-status", move |event| {
         if let Ok(status) = serde_json::from_str::<EngineStatus>(event.payload()) {
-            let label = engine::menu_label(&status);
-            // This runs inside the emit, on the emitting thread, and set_text off the main thread waits for the
-            // main thread: post the change there instead (it runs there and then if this is the main thread).
-            let item = status_item.clone();
-            let _ = handle.run_on_main_thread(move || {
-                let _ = item.set_text(label);
-            });
+            change_tray(&handle, |inputs| inputs.engine = Some(status));
         }
     });
 
     TrayIconBuilder::with_id("voisynk")
         .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
         .icon_as_template(true)
+        .tooltip("Voisynk")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "status-line" => top_line_clicked(app),
             "read-selection" => read_selection(app.clone()),
             "pick-from-screen" => pick_from_screen(app),
             "read-clipboard" => read_clipboard(app),
@@ -1232,9 +1415,9 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
 pub fn run() {
     tauri::Builder::default()
         // First: launched while Voisynk runs (from Finder, Spotlight or the login item), this copy tells the running
-        // one, which opens Settings, and quits before it writes its running note, opens the log or starts an engine.
+        // one, which opens setup or Settings (open_voisynk), and quits before it writes its running note, opens the log or starts an engine.
         // If it can't reach the running copy, it starts as usual.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_and_focus(app, "settings")))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| open_voisynk(app)))
         .plugin(tauri_plugin_global_shortcut::Builder::new().with_handler(on_shortcut).build())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -1266,6 +1449,7 @@ pub fn run() {
             check_for_updates,
             install_update,
             set_playing,
+            finish_setup,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -1330,9 +1514,21 @@ pub fn run() {
             }
 
             register_shortcuts(&handle);
-            // The first launch: setup starts with the engine, and the Welcome window shows it and the permissions.
-            if engine.first_run() {
-                show_and_focus(&handle, "welcome");
+            // Whether Accessibility is allowed, for the menu-bar icon: the helper says, off the main thread (unless
+            // it's missing, already noted above).
+            if handle.state::<AppState>().paths.helper.is_ok() {
+                let check = handle.clone();
+                thread::spawn(move || {
+                    let _ = check_permissions(&check);
+                });
+            }
+            // Setup (the welcome window) shows at each launch until it's finished; the voice's setup starts with the
+            // engine either way.
+            let setup_showing = setup_shows(&handle, engine.first_run());
+            // Before the engine starts: the icon goes by it from the voice's first status.
+            change_tray(&handle, |inputs| inputs.setup_finished = !setup_showing);
+            if setup_showing {
+                show_setup(&handle);
             } else {
                 spend_launch_activation(&handle);
             }
@@ -1353,6 +1549,9 @@ pub fn run() {
                 if window.label() == "panel" {
                     end_highlight(window.app_handle());
                 }
+                if window.label() == "welcome" {
+                    setup_window_shown(window.app_handle(), false);
+                }
                 if window.label() == "picker" {
                     // A closed picker ends its reading, as cancelling does.
                     if let Some(state) = window.try_state::<AppState>() {
@@ -1366,9 +1565,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Voisynk")
         .run(|app, event| match event {
-            // Opened again from Finder or Spotlight: macOS tells the running copy instead of starting another.
+            // Its Dock icon clicked, or opened again from Finder or Spotlight: macOS tells the running copy instead of
+            // starting another.
             #[cfg(target_os = "macos")]
-            RunEvent::Reopen { .. } => show_and_focus(app, "settings"),
+            RunEvent::Reopen { .. } => open_voisynk(app),
             RunEvent::Exit => {
                 app.state::<AppState>().running.end(); // a normal quit: the next launch won't ask about a crash
                 updates::cancel(app); // first: stopping the engine can take seconds
@@ -1487,6 +1687,7 @@ mod tests {
             allowed(welcome),
             [
                 "engine_status",
+                "finish_setup",
                 "get_settings",
                 "log_note",
                 "log_problem",
@@ -1495,7 +1696,8 @@ mod tests {
                 "permissions",
                 "repair_engine",
                 "restart_engine",
-                "show_log"
+                "show_log",
+                "update_settings"
             ]
         );
         assert_eq!(allowed(report), ["report_preview", "send_report"]);
@@ -1519,7 +1721,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 24, "found: {commands:?}");
+        assert_eq!(commands.len(), 25, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
@@ -1537,11 +1739,34 @@ mod tests {
     }
 
     #[test]
-    fn opening_voisynk_again_opens_settings() {
-        // Opened again from Finder or Spotlight, macOS doesn't start a second copy: it tells the running one (Reopen).
+    fn opening_voisynk_again_opens_setup_until_it_is_finished_then_settings() {
+        // Opened again from Finder or Spotlight, or its Dock icon clicked, macOS doesn't start a second copy: it tells
+        // the running one (Reopen).
         let source = include_str!("lib.rs");
         let run = &source[source.find(".run(|app, event|").expect("the run loop")..];
-        assert!(run.contains("RunEvent::Reopen { .. } => show_and_focus(app, \"settings\")"), "{}", &run[..300]);
+        assert!(run.contains("RunEvent::Reopen { .. } => open_voisynk(app)"), "{}", &run[..300]);
+        let open = &source[source.find("fn open_voisynk(").expect("open_voisynk")..];
+        let open = &open[..open.find("\n}\n").expect("its end")];
+        assert!(open.contains("setup_finished"), "{open}");
+        assert!(open.contains("show_and_focus(app, \"settings\")"), "{open}");
+        assert!(open.contains("show_setup(app)"), "{open}");
+    }
+
+    #[test]
+    fn setup_has_a_dock_icon_while_it_shows() {
+        // On at launch and whenever setup shows again; off at its close button and at Finish or Done.
+        let source = include_str!("lib.rs");
+        let show = &source[source.find("fn show_setup(").expect("show_setup")..];
+        assert!(show[..show.find("\n}\n").unwrap()].contains("setup_window_shown(app, true)"));
+        let finish = &source[source.find("fn finish_setup(").expect("finish_setup")..];
+        assert!(finish[..finish.find("\n}\n").unwrap()].contains("setup_window_shown(&app, false)"));
+        let events = &source[source.find(".on_window_event(").expect("on_window_event")..];
+        let events = &events[..events.find(".build(").unwrap()];
+        assert!(events.contains("setup_window_shown(window.app_handle(), false)"), "{events}");
+        let run = &source[source.find("pub fn run() {").expect("run")..];
+        let run = &run[..run.find("#[cfg(test)]").expect("the tests")];
+        assert!(run.contains("show_setup(&handle)"));
+        assert!(!run.contains("show_and_focus(&handle, \"welcome\")"));
     }
 
     #[test]

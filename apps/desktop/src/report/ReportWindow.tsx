@@ -2,6 +2,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { commands } from "../tauri";
+import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
 import { buttons, CLOSE_AFTER, opened, reportText, send, SENT, typed, type ReportView } from "./report";
 
 /** Report this problem: the problem's message, an optional note, what will be sent, and Send. One window at a time: a
@@ -38,14 +40,20 @@ export function ReportWindow() {
   if (view.state === "loading") return null;
   if (view.state === "sent") {
     return (
-      <div className="settings-page report-page">
-        <p role="status">{SENT}</p>
+      <div className="report-page sent">
+        <p role="status">
+          <Icon name="ok" />
+          {SENT}
+        </p>
       </div>
     );
   }
   return (
-    <div className="settings-page report-page">
-      <p className="report-message">{view.message}</p>
+    <div className="report-page">
+      <div className="group report-message">
+        <Icon name="warning" />
+        <p>{view.message}</p>
+      </div>
       {view.state === "open" && (
         <>
           <label htmlFor="report-note">What were you doing? (optional)</label>
@@ -55,24 +63,28 @@ export function ReportWindow() {
             onChange={(event) => setView((current) => typed(current, event.target.value))}
           />
           <details>
-            <summary>What will be sent</summary>
+            <summary>
+              <Icon name="chevron" className="disclosure" />
+              What will be sent
+            </summary>
             <pre className="report-text">{reportText(view.text, view.note)}</pre>
           </details>
-          <p className="settings-soft">Nothing you've read is included.</p>
+          <p className="report-private">
+            <Icon name="lock" />
+            Nothing you've read is included.
+          </p>
           {view.error && (
-            <p className="settings-problem" role="alert">
+            <p className="report-problem" role="alert">
               {view.error}
             </p>
           )}
         </>
       )}
       <div className="report-buttons">
-        <button type="button" onClick={close}>
-          {dismiss}
-        </button>
+        <Button onClick={close}>{dismiss}</Button>
         {canSend && view.state === "open" && (
-          <button
-            type="button"
+          <Button
+            variant="primary"
             aria-disabled={view.sending}
             onClick={() => {
               if (view.sending) return;
@@ -84,7 +96,7 @@ export function ReportWindow() {
             }}
           >
             Send
-          </button>
+          </Button>
         )}
       </div>
     </div>

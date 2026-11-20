@@ -200,6 +200,8 @@ export const commands = {
   installUpdate: () => invoke<void>("install_update"),
   /** This window started or stopped reading aloud. */
   setPlaying: (playing: boolean) => invoke<void>("set_playing", { playing }),
+  /** Setup was finished (Finish or Done): it doesn't show at the next launch. */
+  finishSetup: () => invoke<void>("finish_setup"),
 };
 
 /** A failure's own words (the engine's, the audio's), for the engine log: the windows say it plainly. */

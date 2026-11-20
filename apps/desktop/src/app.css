@@ -1,27 +1,40 @@
+/* The look (spec §1): named values, light and dark. The spoken word stays yellow in both: it matches the highlight
+   drawn over the word in other apps. */
 :root {
-  --bg: #ffffff;
-  --bg-soft: #f1f3f5;
-  --border: #dee2e6;
+  --bg: #f5f5f7;
+  --group: #ffffff;
+  --line: rgba(0, 0, 0, 0.08);
   --text: #1d1d1f;
-  --text-soft: #6c757d;
-  --problem: #c92a2a;
+  --text-soft: #6e6e73;
+  --accent: #007aff;
+  --ok: #1e7b34;
+  --warn: #c93400;
+  --problem: #d70015;
+  --button: #ffffff;
+  --button-line: rgba(0, 0, 0, 0.14);
   --word: #ffe066;
   --word-text: #1d1d1f;
-  --sentence: #f1f3f5;
-  --accent: #339af0;
+  --sentence: rgba(0, 122, 255, 0.08);
+  /* Today's names, until phase 2 moves every window over: the old windows get the new colours, not the new layout. */
+  --bg-soft: var(--group);
+  --border: var(--button-line);
   color-scheme: light dark;
   font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1d1d1f;
-    --bg-soft: #2c2c2e;
-    --border: #3a3a3c;
+    --bg: #1e1e20;
+    --group: #2a2a2d;
+    --line: rgba(255, 255, 255, 0.08);
     --text: #f5f5f7;
-    --text-soft: #a1a1a6;
-    --problem: #ff6b6b;
-    --sentence: #2f3640;
-    --accent: #74c0fc;
+    --text-soft: #98989d;
+    --accent: #0a84ff;
+    --ok: #32d74b;
+    --warn: #ffb340;
+    --problem: #ff6961;
+    --button: #3a3a3d;
+    --button-line: rgba(255, 255, 255, 0.1);
+    --sentence: rgba(10, 132, 255, 0.14);
   }
 }
 * { box-sizing: border-box; }
@@ -29,6 +42,35 @@ body { margin: 0; background: var(--bg); color: var(--text); }
 button, select, textarea { font: inherit; color: inherit; }
 button { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
 select { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+
+/* The shared parts (src/ui) */
+.icon { width: 1em; height: 1em; flex: none; vertical-align: -0.125em; }
+.soft { color: var(--text-soft); }
+.group { background: var(--group); border: 1px solid var(--line); border-radius: 9px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; min-height: 42px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row-label { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.row-label small { color: var(--text-soft); font-size: 12px; }
+.row-control { display: flex; align-items: center; gap: 8px; flex: none; }
+.button { border-radius: 6px; padding: 3px 12px; font-size: 13px; white-space: nowrap; }
+.button.plain { background: var(--button); border: 1px solid var(--button-line); }
+.button.primary { background: var(--accent); border: 1px solid transparent; color: #fff; }
+.button.link { background: none; border: none; padding: 0; color: var(--accent); }
+.button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.status { display: inline-flex; align-items: center; gap: 5px; }
+.status.ok { color: var(--ok); }
+.status.warn { color: var(--warn); }
+.status.problem { color: var(--problem); }
+.keys { display: inline-flex; gap: 3px; vertical-align: 1px; }
+.keys kbd { font: inherit; font-size: 12px; background: var(--button); border: 1px solid var(--button-line); border-bottom-width: 2px; border-radius: 4px; padding: 0 6px; }
+.problem-line { font-size: 12px; color: var(--problem); }
+.progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.progress span { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.progress.turning span { width: 30%; animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) {
+  .progress.turning span { animation: none; width: 100%; opacity: 0.4; }
+}
 
 /* The reading view */
 .reading-text { font-size: 17px; line-height: 1.6; white-space: pre-wrap; overflow-y: auto; cursor: pointer; }
@@ -65,6 +107,7 @@ body.panel { background: transparent; }
 .panel-box .arrows { display: block; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: square; }
 .reading.compact { flex: 1; min-width: 0; }
 .reading.compact .reading-controls { margin-top: 0; flex-wrap: nowrap; }
+.reading.compact .reading-status { margin-bottom: 8px; }
 .reading.compact select { max-width: 9em; }
 .panel-box [hidden] { display: none; }
 
@@ -91,18 +134,90 @@ body.picker { background: transparent; }
 .settings-hint { margin: -4px 0 8px; text-align: right; color: var(--text-soft); font-size: 13px; }
 .settings-soft { color: var(--text-soft); }
 
-/* Welcome */
-.welcome-page h1 { font-size: 20px; margin: 4px 0 6px; }
-.welcome-page progress { width: 100%; }
+/* Setup (the welcome window) */
+body.setup { background: var(--bg); }
+.setup-page { display: flex; flex-direction: column; height: 100vh; font-size: 13px; }
+.setup-step { flex: 1; overflow-y: auto; padding: 14px 28px 12px; }
+.setup-step h1 { font-size: 20px; margin: 0 0 4px; }
+.setup-step h2 { font-size: 15px; margin: 0 0 4px; }
+.setup-step [tabindex="-1"]:focus { outline: none; }
+.setup-step p { margin: 0 0 8px; line-height: 1.45; }
+.setup-step .group { margin: 14px 0 8px; }
+.step-count { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-soft); margin: 4px 0; }
+.setup-hero { display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 15px; background: linear-gradient(180deg, #3d9bff, var(--accent)); color: #fff; font-size: 34px; margin: 18px 0 14px; }
+.setup-features { list-style: none; padding: 0; margin: 18px 0 0; display: flex; flex-direction: column; gap: 14px; }
+.setup-features li { display: flex; gap: 12px; align-items: flex-start; line-height: 1.4; }
+.setup-features .icon { color: var(--accent); font-size: 18px; margin-top: 1px; }
+.setup-features b { display: block; font-weight: 600; }
+.setup-note { font-size: 12px; color: var(--text-soft); }
+.setup-problem { font-size: 12px; color: var(--problem); }
+.setup-sample { background: var(--group); border: 1px solid var(--line); border-radius: 9px; padding: 14px 16px; font-size: 17px; line-height: 1.55; margin: 12px 0; }
+.setup-sample.waiting { opacity: 0.45; -webkit-user-select: none; user-select: none; }
+.setup-done { display: flex; align-items: center; gap: 6px; color: var(--ok); min-height: 1.45em; }
+.setup-footer { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-top: 1px solid var(--line); }
+.voice-strip { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-soft); }
+.voice-strip p { margin: 0; }
+/* The icon beside the text's first line; the text (with the busy line's count, and a problem's Report button) wraps
+   beside it. 12px text at 1.35 is a 16px line: the 12px icon sits 2px down, in its middle. */
+.strip-line { display: flex; align-items: flex-start; gap: 5px; flex-wrap: nowrap; line-height: 1.35; }
+.strip-line .icon { margin-top: 2px; }
+.strip-text { flex: 1; min-width: 0; }
+.strip-line.ready { color: var(--ok); }
+.strip-line.warn { color: var(--warn); }
+.strip-line.problem { color: var(--problem); }
+.strip-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.voice-strip button { font-size: 12px; padding: 1px 8px; background: var(--button); border: 1px solid var(--button-line); }
+.dots { display: flex; gap: 6px; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--text-soft) 35%, transparent); }
+.dots i.on { background: var(--accent); }
 .engine-actions { display: flex; gap: 8px; }
-.welcome-done { display: flex; justify-content: flex-end; margin-top: 18px; }
 button:disabled, button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 
 /* Report this problem */
-.report-page { display: flex; flex-direction: column; gap: 8px; height: 100vh; }
-.report-page .report-message { margin: 0; font-weight: 600; }
-.report-page textarea { width: 100%; min-height: 64px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; resize: none; }
-.report-page details { min-height: 0; display: flex; flex-direction: column; }
-.report-page .report-text { margin: 6px 0 0; max-height: 150px; overflow: auto; white-space: pre-wrap; font-size: 11px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+.report-page { display: flex; flex-direction: column; gap: 8px; height: 100vh; padding: 16px 20px; font-size: 13px; }
 .report-page p { margin: 0; }
+.report-message { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; }
+.report-message .icon { color: var(--warn); font-size: 18px; margin-top: 1px; }
+.report-message p { font-weight: 600; line-height: 1.4; }
+.report-page label { margin-top: 4px; }
+.report-page textarea { width: 100%; min-height: 64px; background: var(--group); border: 1px solid var(--button-line); border-radius: 9px; padding: 8px 10px; resize: none; }
+.report-page textarea:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 0; }
+.report-page details { min-height: 0; display: flex; flex-direction: column; }
+.report-page summary { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; list-style: none; color: var(--text-soft); }
+.report-page summary::-webkit-details-marker { display: none; }
+.report-page .disclosure { transition: transform 0.15s; }
+.report-page details[open] .disclosure { transform: rotate(90deg); }
+.report-page .report-text { margin: 6px 0 0; max-height: 150px; overflow: auto; white-space: pre-wrap; font-size: 11px; background: var(--group); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.report-private { display: flex; align-items: center; gap: 6px; color: var(--text-soft); }
+.report-problem { color: var(--problem); }
 .report-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; }
+.report-page.sent { align-items: center; justify-content: center; }
+.report-page.sent p { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.report-page.sent .icon { color: var(--ok); font-size: 22px; }
+@media (prefers-reduced-motion: reduce) { .report-page .disclosure { transition: none; } }
+
+/* The panel positions (src/ui/PanelPositionPicker): a tiny screen each, the panel drawn where it would show */
+.positions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0 8px; }
+.position { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px; background: var(--group); border: 1px solid var(--line); border-radius: 9px; text-align: left; font-size: 12px; }
+.position.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.position:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.position-name { font-weight: 600; }
+.position-detail { color: var(--text-soft); font-size: 11px; }
+.screen { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 4px; overflow: hidden; margin-bottom: 5px; background: linear-gradient(135deg, #d6e0ec, #eef0f3); }
+.screen .menubar { position: absolute; top: 0; left: 0; right: 0; height: 7%; background: rgba(255, 255, 255, 0.75); }
+.screen .mini-panel { position: absolute; width: 40%; height: 20%; border-radius: 2px; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); border: 1px solid rgba(0, 0, 0, 0.18); }
+.screen.at-top-left .mini-panel { left: 5%; top: 13%; }
+.screen.at-top-right .mini-panel { right: 5%; top: 13%; }
+.screen.at-bottom-left .mini-panel { left: 5%; bottom: 6%; }
+.screen.at-bottom-right .mini-panel { right: 5%; bottom: 6%; }
+.screen.at-text .mini-panel { left: 14%; top: 58%; }
+.screen .text-line { position: absolute; left: 14%; height: 5%; width: 62%; border-radius: 1px; background: rgba(0, 0, 0, 0.2); }
+.screen .text-line.one { top: 22%; }
+.screen .text-line.two { top: 33%; background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.screen .text-line.three { top: 44%; width: 40%; }
+@media (prefers-color-scheme: dark) {
+  .screen { background: linear-gradient(135deg, #3a4150, #2a2d33); }
+  .screen .menubar { background: rgba(0, 0, 0, 0.35); }
+  .screen .mini-panel { background: #636366; border-color: rgba(255, 255, 255, 0.18); }
+  .screen .text-line { background: rgba(255, 255, 255, 0.25); }
+}

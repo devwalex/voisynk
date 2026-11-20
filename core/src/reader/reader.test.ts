@@ -1115,6 +1115,28 @@ describe("unload", () => {
   });
 });
 
+describe("clearError", () => {
+  it("forgets the last failure and keeps everything else", async () => {
+    const { reader, audio, calls } = await loaded();
+    audio.failNextPlay = new Error("gone");
+    reader.play();
+    await flush();
+    calls();
+    const before = reader.getState();
+    expect(before.error).toBe("gone");
+    reader.clearError();
+    expect(reader.getState()).toEqual({ ...before, error: null });
+    expect(calls()).toEqual([]);
+  });
+
+  it("makes no new snapshot when there's no failure", async () => {
+    const { reader, states } = await loaded();
+    states.length = 0;
+    reader.clearError();
+    expect(states).toEqual([]);
+  });
+});
+
 describe("subscribe and dispose", () => {
   it("doesn't call a new listener until something changes, and unsubscribes", async () => {
     const { reader } = await loaded();

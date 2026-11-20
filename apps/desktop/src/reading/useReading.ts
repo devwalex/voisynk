@@ -15,7 +15,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { commands, message, problemLog, type EngineStatus, type Settings } from "../tauri";
 import { engineRestarted, readingHeader, voiceChange } from "./logbook";
 import { plainAudio, plainEngine } from "./plain";
-import { remakeNow } from "./restart";
+import { afterOldRunFailed, remakeNow } from "./restart";
 import { UNREACHABLE, type Shown } from "./statusLine";
 
 /** Text to read, how to read it, and where it came from (an app's name, "Clipboard", "Screen", …). */
@@ -75,6 +75,8 @@ export function useReading(): Reading {
   /** What the Reader holds (a voice change or an engine restart speaks it again), and what waits for the engine. */
   const opened = useRef<Opened | null>(null);
   const waiting = useRef<Choice | null>(null);
+  /** Where the last word read starts in the speakable text: a reading a failure dropped is made again from there. */
+  const place = useRef<number | null>(null);
   /** Another window started reading since the last open here: autoplay mustn't then play over it. */
   const startedElsewhere = useRef(false);
   /** A new reading's first load hasn't landed yet: when it does, autoplay decides whether to play. */
@@ -96,6 +98,7 @@ export function useReading(): Reading {
     let active = false;
     return reader.subscribe((next) => {
       setState(next);
+      if (next.currentWord?.spoken) place.current = next.currentWord.spoken.start;
       const now = next.status === "playing" || next.status === "buffering";
       if (now && !active) void emit("reading-started", label);
       if (now !== active) void commands.setPlaying(now).catch(() => {});
@@ -155,9 +158,16 @@ export function useReading(): Reading {
     [reader],
   );
 
+  /**
+   * Speak `choice` in `voice`. A remake (`why` "restart") of a reading a failure dropped (the Reader is empty) has no
+   * place to keep: it lands at the last word read, paused, and then plays if `play`.
+   */
   const speak = useCallback(
-    (choice: Choice, voice: string, why: Why) => {
+    (choice: Choice, voice: string, why: Why, play = false) => {
       if (!client) return;
+      const dropped = why === "restart" && reader.getState().status === "empty";
+      const resumeAt = dropped ? place.current : null;
+      if (why === "new") place.current = null;
       setError(null);
       setPending(null);
       let speech: SpeechDocument;
@@ -182,11 +192,23 @@ export function useReading(): Reading {
         void reader.load(speech).then(() => autoplayOnce(speech));
       } else {
         // Same place, same play/pause. A replace during the first load becomes that load: autoplay as it would have.
-        void reader.replace(speech).then(() => autoplayOnce(speech));
+        void reader.replace(speech).then(() => {
+          autoplayOnce(speech);
+          const now = reader.getState();
+          if (!dropped || now.document !== speech || now.status === "loading") return; // not dropped, or replaced since
+          if (resumeAt !== null) reader.seekTo(resumeAt);
+          if (play) reader.play();
+        });
       }
     },
     [client, reader, autoplayOnce],
   );
+
+  // Once the engine is back on a new run, the voices' "isn't answering" from the old run is no longer true (they're
+  // asked of the new run below).
+  useEffect(() => {
+    if (client) setError((shown) => (shown === UNREACHABLE ? null : shown));
+  }, [client]);
 
   useEffect(() => {
     if (!client) return;
@@ -203,9 +225,10 @@ export function useReading(): Reading {
   /** The reading on show was made by an engine run that has ended: its audio URLs point at a port nothing answers on. */
   const stale = () => client !== null && opened.current !== null && opened.current.client !== client;
 
-  /** Make a stale reading again on the new engine, from the same word, keeping play or pause. */
-  function remake() {
-    if (stale() && opened.current && settings) speak(opened.current.choice, settings.voice, "restart");
+  /** Make a stale reading again on the new engine, from the same word, keeping play or pause (`play`: then play, for a
+   * reading a failure dropped, which has no play or pause to keep). */
+  function remake(play = false) {
+    if (stale() && opened.current && settings) speak(opened.current.choice, settings.voice, "restart", play);
   }
   // The same, once the window has said whether it shows: with what's current then.
   const remakeOnceShown = useEffectEvent(() => remake());
@@ -230,6 +253,24 @@ export function useReading(): Reading {
   useEffect(() => {
     if (client && hasSettings) catchUp();
   }, [client, hasSettings]);
+
+  // A failure the reading on show got from the engine run that ended (its next piece's audio, at the old address, or
+  // the old run not answering) isn't true once a new run is ready: a reading still held forgets it, and one it dropped
+  // is made again now where it was, in a window that shows. The old run's failure can land before the new run is ready
+  // or after it, so whichever comes last does this.
+  const afterRestart = useEffectEvent(() => {
+    const todo = afterOldRunFailed(stale(), reader.getState());
+    if (todo === "forget") reader.clearError();
+    else if (todo === "remake") {
+      void getCurrentWindow()
+        .isVisible()
+        .catch(() => true)
+        .then((showing) => showing && remakeOnceShown());
+    }
+  });
+  useEffect(() => {
+    if (client && hasSettings) afterRestart();
+  }, [client, hasSettings, state.error]);
 
   const save = useCallback(
     (changes: Partial<Settings>) => {
@@ -269,8 +310,8 @@ export function useReading(): Reading {
       save({ speed });
     },
     play() {
-      // During the replace, play decides how the new speech starts.
-      remake();
+      // During the replace, play decides how the new speech starts (a dropped reading plays once it lands).
+      remake(true);
       reader.play();
     },
     readFrom(offset) {

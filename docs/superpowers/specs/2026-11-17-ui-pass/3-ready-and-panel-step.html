@@ -1,0 +1,84 @@
+<h2>Two additions to setup</h2>
+
+<style>
+  .mb { background: rgba(236,236,240,0.95); border-radius: 8px 8px 0 0; height: 24px; display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 12px; font-family: -apple-system, system-ui, sans-serif; font-size: 12px; color: #1d1d1f; }
+  .mb svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+  .mbi { position: relative; display: inline-flex; padding: 2px 4px; border-radius: 4px; }
+  .mbi.on { background: rgba(0,0,0,0.12); }
+  .badge { position: absolute; right: 0; bottom: 0; width: 7px; height: 7px; border-radius: 50%; background: #1d1d1f; border: 1.5px solid rgba(236,236,240,1); }
+  .menu { width: 230px; margin: 2px 0 0 auto; background: rgba(246,246,248,0.97); border: 1px solid rgba(0,0,0,0.12); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.18); padding: 4px; font-family: -apple-system, system-ui, sans-serif; font-size: 12px; text-align: left; color: #1d1d1f; }
+  .menu div { padding: 3px 9px; border-radius: 4px; display: flex; justify-content: space-between; }
+  .menu .dis { color: #8e8e93; }
+  .menu hr { border: none; border-top: 1px solid rgba(0,0,0,0.1); margin: 4px 6px; }
+  .menu .k { color: #8e8e93; }
+  .scr { background: linear-gradient(135deg,#cfd9e6,#e7ecf2); border-radius: 0 0 8px 8px; padding: 10px; }
+
+  .pos { --t:#1d1d1f; font-family: -apple-system, system-ui, sans-serif; }
+  .screen { position: relative; width: 100%; height: 100%; min-height: 92px; background: linear-gradient(135deg,#dfe7f1,#eef1f5); border: 1px solid rgba(0,0,0,0.1); border-radius: 6px; overflow: hidden; }
+  .screen .bar { position: absolute; top: 0; left: 0; right: 0; height: 7px; background: rgba(255,255,255,0.7); }
+  .screen .app { position: absolute; left: 14%; top: 22%; width: 60%; height: 64%; background: #fff; border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.15); }
+  .screen .ln { position: absolute; left: 20%; height: 3px; background: #d1d1d6; border-radius: 2px; }
+  .screen .sel { position: absolute; left: 20%; top: 44%; width: 30%; height: 4px; background: #8fc0ff; border-radius: 2px; }
+  .screen .pnl { position: absolute; width: 34%; height: 22%; background: #fff; border: 1.5px solid #007aff; border-radius: 4px; box-shadow: 0 2px 6px rgba(0,122,255,0.3); }
+  .screen .ptr { position: absolute; width: 0; height: 0; border-left: 5px solid #1d1d1f; border-top: 3px solid transparent; border-bottom: 3px solid transparent; transform: rotate(-60deg); }
+  .pos .card-body h3 { font-size: 14px; }
+</style>
+
+<div class="section">
+  <h3>1 · How people learn the voice is ready</h3>
+  <p class="subtitle">Today the only sign is a greyed-out line inside the menu ("Engine: starting…"), which nobody sees unless they open the menu. Proposal, no new permissions needed:</p>
+  <div class="split">
+    <div class="mockup">
+      <div class="mockup-header">While the voice is downloading</div>
+      <div class="mockup-body" style="padding:0">
+        <div class="mb"><span>Wi-Fi</span><span class="mbi on"><svg viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg><span class="badge"></span></span><span>Mon 17 Nov 10:42</span></div>
+        <div class="scr">
+          <div class="menu">
+            <div class="dis">Setting up the voice · 62%</div>
+            <hr>
+            <div>Read selection <span class="k">⌥Space</span></div>
+            <div>Pick from screen <span class="k">⌥⇧Space</span></div>
+            <div>Read clipboard</div>
+            <hr>
+            <div>Open Voisynk window…</div>
+            <div>Settings…</div>
+            <hr>
+            <div>Quit Voisynk</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="mockup">
+      <div class="mockup-header">Once it's ready</div>
+      <div class="mockup-body" style="padding:0">
+        <div class="mb"><span>Wi-Fi</span><span class="mbi"><svg viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg></span><span>Mon 17 Nov 10:44</span></div>
+        <div class="scr" style="text-align:left;font-family:-apple-system,system-ui,sans-serif;font-size:12px;color:#3a3a3c;line-height:1.5;padding:14px">
+          The dot on the icon goes away.<br>The menu's top line goes away (it only shows while something is wrong or still setting up).<br><br>
+          <b>And the shortcut already works early:</b> pressing ⌥Space while the voice downloads opens the panel, which says it's getting the voice ready and starts reading as soon as it is. (It works this way today.)
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="subtitle" style="margin-top:10px">So screen 4's note becomes: <i>"You can finish now and start using Voisynk: anything you ask it to read starts as soon as the voice is ready. The dot on Voisynk's menu bar icon goes away when it's ready."</i><br>Rejected: a macOS notification (asks for one more permission), and reopening the setup window by itself (pops up in the middle of other work).</p>
+</div>
+
+<div class="section">
+  <h3>2 · New step: where the panel shows</h3>
+  <p class="subtitle">Good catch. Settings already has this ("Show the panel": six choices), but nobody would find it. Proposal: its own step after Permissions, so setup becomes 5 steps: Welcome → Permissions → <b>Panel</b> → Shortcuts → Try it. Click a picture to choose; it's saved at once and can be changed later in Settings. "Next to the text" stays the default.</p>
+
+  <div class="cards pos">
+    <div class="card selected" data-choice="text" onclick="toggleSelect(this)">
+      <div class="card-image" style="padding:8px"><div class="screen"><div class="bar"></div><div class="app"></div><div class="ln" style="top:34%;width:44%"></div><div class="sel"></div><div class="ln" style="top:54%;width:40%"></div><div class="pnl" style="left:22%;top:50%"></div></div></div>
+      <div class="card-body"><h3>Next to the text</h3><p>Just below what you selected (default)</p></div>
+    </div>
+    <div class="card" data-choice="pointer" onclick="toggleSelect(this)">
+      <div class="card-image" style="padding:8px"><div class="screen"><div class="bar"></div><div class="app"></div><div class="ln" style="top:34%;width:44%"></div><div class="sel"></div><div class="ln" style="top:54%;width:40%"></div><div class="ptr" style="left:58%;top:58%"></div><div class="pnl" style="left:61%;top:64%"></div></div></div>
+      <div class="card-body"><h3>Next to the pointer</h3><p>Wherever your mouse is</p></div>
+    </div>
+    <div class="card" data-choice="top-right" onclick="toggleSelect(this)">
+      <div class="card-image" style="padding:8px"><div class="screen"><div class="bar"></div><div class="app"></div><div class="ln" style="top:34%;width:44%"></div><div class="sel"></div><div class="pnl" style="right:4%;top:14%"></div></div></div>
+      <div class="card-body"><h3>Top right</h3><p>Always in the same corner</p></div>
+    </div>
+  </div>
+  <p class="subtitle" style="margin-top:6px">On the real screen, the step shows all six as a 3 × 2 grid of these pictures: next to the text, next to the pointer, and the four corners (top left, top right, bottom left, bottom right). Only three are drawn here to keep the page short.</p>
+</div>

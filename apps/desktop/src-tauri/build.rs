@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "check_for_updates",
     "install_update",
     "set_playing",
+    "finish_setup",
 ];
 
 fn main() {

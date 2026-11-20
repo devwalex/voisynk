@@ -34,7 +34,12 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2 = "0.3"
-objc2-app-kit = { version = "0.3", features = ["NSRunningApplication", "NSResponder", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", features = ["NSRunningApplication", "NSResponder", "NSWindow", "NSWorkspace", "NSAccessibility", "NSButton", "NSColor", "NSControl", "NSStatusBarButton", "NSStatusItem", "NSView", "objc2-core-graphics", "objc2-quartz-core"] }
+# The menu-bar icon's dot (menu_dot.rs): a Core Animation layer on the status item's button.
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-quartz-core = "0.3"
+objc2-core-foundation = "0.3"
 
 # A debug build (tauri dev) hashes the model files (330 MB) at every setup: about 14 s with sha2 unoptimized, 1 s
 # optimized. sha2 does the work itself; optimizing digest or cpufeatures too changes nothing.
