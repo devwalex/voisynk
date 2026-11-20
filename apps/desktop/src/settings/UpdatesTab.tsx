@@ -51,11 +51,11 @@ export function UpdatesTab({ automatic, onAutomatic }: { automatic: boolean; onA
         <Row
           label={<span aria-live="polite">{summary.line}</span>}
           detail={
-            summary.problem && (
-              <span className="problem-text">
-                {summary.problem} {update.state === "failed" && <ReportButton problem={update.problem} />}
-              </span>
-            )
+            // Always there (empty when all is well), so a screen reader says the reason when it appears; Report shows
+            // for any failed update, whatever its words.
+            <span className="problem-text" role="status">
+              {summary.problem} {update.state === "failed" && <ReportButton problem={update.problem} />}
+            </span>
           }
         >
           {summary.action && (

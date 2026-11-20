@@ -145,7 +145,9 @@ body.picker { background: transparent; }
 
 /* Settings */
 .settings-window { display: flex; flex-direction: column; height: 100vh; font-size: 13px; }
-.tab-panel { flex: 1; overflow-y: auto; padding: 8px 20px 20px; font-size: 13px; }
+.tab-panel { flex: 1; overflow-y: auto; padding: 8px 20px 20px; }
+/* The reading windows' buttons (engine actions, Report) inside Settings' rows, as the shared plain button until phase 2b moves them over. */
+.tab-panel .row-control button:not([class]), .tab-panel .row-label button:not([class]) { background: var(--button); border: 1px solid var(--button-line); border-radius: 6px; padding: 3px 12px; font-size: 13px; }
 .tab-intro { margin: 8px 2px 12px; }
 .group-label { margin: 14px 2px 6px; }
 .problem-text { color: var(--problem); }
@@ -188,7 +190,6 @@ body.setup { background: var(--bg); }
 .dots { display: flex; gap: 6px; }
 .dots i { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--text-soft) 35%, transparent); }
 .dots i.on { background: var(--accent); }
-.engine-actions { display: flex; gap: 8px; }
 button:disabled, button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 
 /* Report this problem */

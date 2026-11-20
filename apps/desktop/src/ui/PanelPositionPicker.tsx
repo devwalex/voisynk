@@ -3,11 +3,20 @@ import { moved, POSITIONS, type Choice } from "./positions";
 
 /** The five places the panel can show, each a tiny screen with the panel drawn where it would be. A radio group:
  * click one, or move with the arrow keys (which choose as they move, as radio buttons do). */
-export function PanelPositionPicker({ value, onChange }: { value: Choice; onChange: (next: Choice) => void }) {
+export function PanelPositionPicker({
+  value,
+  onChange,
+  labelledBy,
+}: {
+  value: Choice;
+  onChange: (next: Choice) => void;
+  /** The id of a visible label for the group; without one it's named "Where the panel shows". */
+  labelledBy?: string;
+}) {
   const detailId = useId();
   const buttons = useRef(new Map<Choice, HTMLButtonElement>());
   return (
-    <div className="positions" role="radiogroup" aria-label="Where the panel shows">
+    <div className="positions" role="radiogroup" aria-label={labelledBy ? undefined : "Where the panel shows"} aria-labelledby={labelledBy}>
       {POSITIONS.map((position) => {
         const on = position.value === value;
         return (
