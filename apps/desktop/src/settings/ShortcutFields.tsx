@@ -135,7 +135,13 @@ export function ShortcutFields({
                 label={label}
                 keys={shortcuts[key]}
                 recording={on}
-                fieldRef={on ? (button) => (field.current = button) : undefined}
+                fieldRef={
+                  on
+                    ? (button) => {
+                        field.current = button; // nothing returned: React 19 would take it as the ref's cleanup
+                      }
+                    : undefined
+                }
                 onStart={() => {
                   setRefusal(null);
                   setRecording(key);
