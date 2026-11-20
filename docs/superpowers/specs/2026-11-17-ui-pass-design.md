@@ -1,6 +1,6 @@
 # The UI pass: one look, and a guided setup
 
-> Status: Approved in brainstorming; waiting for the user's review of this spec.
+> Status: Phase 1 built (plan `docs/superpowers/plans/2026-11-19-ui-pass-phase-1.md`, decision log §34); phase 2 next.
 > Date: 2026-11-17
 > Follows the rough-edges spec's (2026-11-16) "Out of scope: the setup screens and the UI design pass (next project)", and its "New users get a live check in the setup screens".
 
