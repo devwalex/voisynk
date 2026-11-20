@@ -1,5 +1,5 @@
 //! What the menu-bar icon says: a coloured dot on the icon and a line at the top of its menu, worked out from the
-//! engine, the update, the Accessibility permission and whether setup is finished. Pure: lib.rs listens for the changes and shows the answer.
+//! engine, the update, the Accessibility permission, the shortcut another app has and whether setup is finished. Pure: lib.rs listens for the changes and shows the answer.
 
 use serde::Serialize;
 

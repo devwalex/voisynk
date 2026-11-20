@@ -170,9 +170,9 @@ export const commands = {
   getSettings: () => invoke<Settings>("get_settings"),
   /** Rejects with { error, problem, settings } when a change couldn't be applied: `settings` is what was saved. */
   updateSettings: (next: Settings) => invoke<Settings>("update_settings", { next }),
-  /** While Settings records a shortcut: both are unregistered, so pressing one is recorded rather than run. */
+  /** While Settings or setup records a shortcut: both are unregistered, so pressing one is recorded rather than run. */
   pauseShortcuts: () => invoke<void>("pause_shortcuts"),
-  /** Registers them again (also done by Rust when the Settings window hides). */
+  /** Registers them again when recording stops (Rust also does it when Settings or setup closes). */
   resumeShortcuts: () => invoke<void>("resume_shortcuts"),
   permissions: () => invoke<Permissions>("permissions"),
   openPermissionSettings: (code: string) => invoke<void>("open_permission_settings", { code }),
