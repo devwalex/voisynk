@@ -107,6 +107,7 @@ body.panel { background: transparent; }
 .panel-box .arrows { display: block; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: square; }
 .reading.compact { flex: 1; min-width: 0; }
 .reading.compact .reading-controls { margin-top: 0; flex-wrap: nowrap; }
+.reading.compact .reading-status { margin-bottom: 8px; }
 .reading.compact select { max-width: 9em; }
 .panel-box [hidden] { display: none; }
 
