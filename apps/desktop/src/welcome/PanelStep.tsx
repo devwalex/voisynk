@@ -2,7 +2,7 @@ import type { Shown } from "../reading/statusLine";
 import { ReportButton } from "../report/ReportButton";
 import type { Settings } from "../tauri";
 import { PanelPositionPicker } from "../ui/PanelPositionPicker";
-import { shown, type Choice } from "../ui/positions";
+import type { Choice } from "../ui/positions";
 
 /** Where the panel shows: a click shows the choice at once and saves it (useSetup keeps the queue: one save at a time,
  * the last click winning). If a save fails, the picture goes back to what's saved and the step says so. */
@@ -29,7 +29,7 @@ export function PanelStep({
   return (
     <>
       {heading}
-      <PanelPositionPicker value={shown(settings.panelPosition)} onChange={(next) => next !== shown(settings.panelPosition) && save(next)} />
+      <PanelPositionPicker value={settings.panelPosition} onChange={(next) => next !== settings.panelPosition && save(next)} />
       {problem ? (
         <p className="setup-problem" role="alert">
           {problem.shown} <ReportButton problem={problem.problem} />

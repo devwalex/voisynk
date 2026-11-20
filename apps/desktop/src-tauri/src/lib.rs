@@ -375,7 +375,7 @@ fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let pointer = pointer(app);
     let position = app.state::<AppState>().settings.lock().unwrap().panel_position;
     let (cx, cy) = anchor.map(|a| (a.x + a.width / 2.0, a.y + a.height / 2.0)).unwrap_or(pointer);
-    // Corners and "next to the pointer" use the screen the pointer is on; "next to the text" the text's screen.
+    // Corners use the screen the pointer is on; "next to the text" the text's screen.
     let (_, work_area) = if position == placement::PanelPosition::Text { display_at(app, cx, cy) } else { display_at(app, pointer.0, pointer.1) };
     let (x, y) = place(position, size, anchor, pointer, work_area);
     app.state::<AppState>().panel_grows_up.store(placement::grows_up(position, y, size.1, anchor), Ordering::SeqCst);

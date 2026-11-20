@@ -24,7 +24,6 @@ import { UpdatesSection } from "./UpdatesSection";
 
 const POSITIONS: { value: PanelPosition; label: string }[] = [
   { value: "text", label: "Next to the text" },
-  { value: "pointer", label: "Next to the pointer" },
   { value: "top-left", label: "Top left" },
   { value: "top-right", label: "Top right" },
   { value: "bottom-left", label: "Bottom left" },

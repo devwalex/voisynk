@@ -1,4 +1,4 @@
-//! Where the floating panel goes: next to the picked text, or next to the mouse pointer.
+//! Where the floating panel goes: next to the picked text, or a corner of the screen.
 //! Everything is in points with a top-left origin, like the helper's bounds and Tauri's logical positions.
 
 use serde::{Deserialize, Serialize};
@@ -25,14 +25,15 @@ impl Rect {
     }
 }
 
-/// Where the panel goes (a setting): next to the picked text, next to the pointer, or a corner of the screen.
+/// Where the panel goes (a setting): next to the picked text, or a corner of the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PanelPosition {
-    /// Next to the picked text; next to the pointer when its position isn't known.
+    /// Next to the picked text; next to the pointer when its position isn't known (Read clipboard). "pointer", a choice
+    /// until the UI pass, reads as this.
     #[default]
+    #[serde(alias = "pointer")]
     Text,
-    Pointer,
     TopLeft,
     TopRight,
     BottomLeft,
@@ -75,7 +76,6 @@ pub fn place(position: PanelPosition, size: (f64, f64), anchor: Option<Rect>, po
     let corner = |x: f64, y: f64| (clamp(x, work_area.x, work_area.right() - width), clamp(y, work_area.y, work_area.bottom() - height));
     match position {
         PanelPosition::Text => place_panel(size, anchor, pointer, work_area),
-        PanelPosition::Pointer => place_panel(size, None, pointer, work_area),
         PanelPosition::TopLeft => corner(left, top),
         PanelPosition::TopRight => corner(right, top),
         PanelPosition::BottomLeft => corner(left, bottom),
@@ -160,15 +160,18 @@ mod tests {
     }
 
     #[test]
-    fn follows_the_text_or_only_the_pointer() {
+    fn follows_the_text() {
         assert_eq!(place(PanelPosition::Text, PANEL, text(100.0, 100.0), (500.0, 300.0), DISPLAY), (100.0, 148.0));
-        assert_eq!(place(PanelPosition::Pointer, PANEL, text(100.0, 100.0), (500.0, 300.0), DISPLAY), (516.0, 316.0));
+        // Without a text position (Read clipboard), next to the pointer.
+        assert_eq!(place(PanelPosition::Text, PANEL, None, (500.0, 300.0), DISPLAY), (516.0, 316.0));
     }
 
     #[test]
     fn names_positions_in_kebab_case() {
         assert_eq!(serde_json::to_value(PanelPosition::BottomRight).unwrap(), serde_json::json!("bottom-right"));
         assert_eq!(serde_json::from_value::<PanelPosition>(serde_json::json!("text")).unwrap(), PanelPosition::Text);
+        assert_eq!(serde_json::from_value::<PanelPosition>(serde_json::json!("pointer")).unwrap(), PanelPosition::Text);
+        assert_eq!(serde_json::to_value(PanelPosition::Text).unwrap(), serde_json::json!("text"));
     }
 
     #[test]
@@ -185,7 +188,6 @@ mod tests {
         assert!(grows_up(PanelPosition::BottomRight, 600.0, 200.0, None));
         assert!(grows_up(PanelPosition::BottomLeft, 600.0, 200.0, None));
         assert!(!grows_up(PanelPosition::TopRight, 41.0, 200.0, None));
-        assert!(!grows_up(PanelPosition::Pointer, 316.0, 200.0, text(100.0, 800.0)));
         // Above the text (no room below), and below it.
         assert!(grows_up(PanelPosition::Text, 592.0, 200.0, text(100.0, 800.0)));
         assert!(!grows_up(PanelPosition::Text, 148.0, 200.0, text(100.0, 100.0)));
