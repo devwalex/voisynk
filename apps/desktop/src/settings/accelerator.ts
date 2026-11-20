@@ -1,5 +1,13 @@
 import type { Settings, Shortcuts } from "../tauri";
 
+/** The shortcuts a new install has (Rust's Settings::default): ↺ puts one back. */
+export const DEFAULT_SHORTCUTS: Shortcuts = { readSelection: "Alt+Space", pickFromScreen: "Alt+Shift+Space" };
+
+/** What ↺ beside `key`'s shortcut says ("Back to ⌥Space"), or null when it is the default already. */
+export function resetLabel(shortcuts: Shortcuts, key: keyof Shortcuts): string | null {
+  return shortcuts[key] === DEFAULT_SHORTCUTS[key] ? null : `Back to ${shortcutLabel(DEFAULT_SHORTCUTS[key])}`;
+}
+
 /** The parts of a key press a shortcut recorder needs (a subset of KeyboardEvent). */
 export interface KeyPress {
   key: string;
@@ -66,10 +74,10 @@ export function recordKey(press: KeyPress): Recorded {
   return { kind: "save", keys };
 }
 
-/** What Settings says under a shortcut's row when it couldn't be registered, as another app has its keys; else null. */
+/** What's said under the shortcuts when one couldn't be registered, as another app has its keys; else null. */
 export function unavailableNotice(settings: Pick<Settings, "shortcuts" | "unavailable">, key: keyof Shortcuts): string | null {
   if (!settings.unavailable?.includes(key)) return null;
-  return `${shortcutLabel(settings.shortcuts[key])} is used by another app. Choose another shortcut.`;
+  return `${shortcutLabel(settings.shortcuts[key])} is used by another app. Click it and choose another shortcut.`;
 }
 
 /** What each shortcut is called on screen. */

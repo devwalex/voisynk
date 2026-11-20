@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recordKey, shortcutLabel, takenByTheOther, unavailableNotice } from "./accelerator";
+import { DEFAULT_SHORTCUTS, recordKey, resetLabel, shortcutLabel, takenByTheOther, unavailableNotice } from "./accelerator";
 
 const press = (code: string, key: string, mods: Partial<Record<"altKey" | "shiftKey" | "metaKey" | "ctrlKey", boolean>> = {}) => ({
   code,
@@ -88,10 +88,10 @@ describe("unavailableNotice", () => {
 
   it("says under a shortcut's row that another app uses its keys", () => {
     const settings = { shortcuts, unavailable: ["readSelection" as const] };
-    expect(unavailableNotice(settings, "readSelection")).toBe("⌥Space is used by another app. Choose another shortcut.");
+    expect(unavailableNotice(settings, "readSelection")).toBe("⌥Space is used by another app. Click it and choose another shortcut.");
     expect(unavailableNotice(settings, "pickFromScreen")).toBeNull();
     expect(unavailableNotice({ shortcuts, unavailable: ["pickFromScreen"] }, "pickFromScreen")).toBe(
-      "⌃⌥P is used by another app. Choose another shortcut.",
+      "⌃⌥P is used by another app. Click it and choose another shortcut.",
     );
   });
 
@@ -112,5 +112,17 @@ describe("takenByTheOther", () => {
   it("takes its own keys again, and any others", () => {
     expect(takenByTheOther(shortcuts, "readSelection", "Alt+Space")).toBeNull();
     expect(takenByTheOther(shortcuts, "readSelection", "Control+Alt+R")).toBeNull();
+  });
+});
+
+describe("the defaults and ↺", () => {
+  it("are ⌥Space and ⌥⇧Space, as Rust's Settings::default", () => {
+    expect(DEFAULT_SHORTCUTS).toEqual({ readSelection: "Alt+Space", pickFromScreen: "Alt+Shift+Space" });
+  });
+
+  it("offer ↺ only for a shortcut that isn't its default, saying what it goes back to", () => {
+    const shortcuts = { readSelection: "Control+Alt+R", pickFromScreen: "Alt+Shift+Space" };
+    expect(resetLabel(shortcuts, "readSelection")).toBe("Back to ⌥Space");
+    expect(resetLabel(shortcuts, "pickFromScreen")).toBeNull();
   });
 });
