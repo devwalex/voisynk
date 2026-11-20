@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 
-export type Tone = "ok" | "warn" | "problem";
+export type Tone = "ok" | "busy" | "warn" | "problem";
 
-const ICON: Record<Tone, IconName> = { ok: "ok", warn: "alert", problem: "alert" };
+const ICON: Record<Tone, IconName> = { ok: "ok", busy: "voice", warn: "alert", problem: "alert" };
 
 /** An icon and words together ("Allowed", "Voice ready"), so colour is never the only sign. */
 export function Status({ tone, children }: { tone: Tone; children: ReactNode }) {

@@ -7,6 +7,8 @@ import { keyCaps, Keys } from "./Keys";
 import { Progress } from "./Progress";
 import { PanelPositionPicker } from "./PanelPositionPicker";
 import { Status } from "./Status";
+import { Switch } from "./Switch";
+import { TabBar } from "./TabBar";
 
 describe("the shared parts", () => {
   it("hides icons from screen readers", () => {
@@ -92,5 +94,28 @@ describe("PanelPositionPicker", () => {
     const described = html.match(/aria-describedby="([^"]+)"/);
     expect(described).not.toBeNull();
     expect(html).toMatch(new RegExp(`id="${described![1]}">Just below what you selected`));
+  });
+
+  it("makes a switch a checkbox with the switch role, named by its text", () => {
+    const html = renderToStaticMarkup(<Switch label="Launch at login" checked onChange={() => {}} />);
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('aria-label="Launch at login"');
+    expect(html).toContain('checked=""');
+  });
+
+  it("makes a tab bar a tab list, the chosen tab selected and the only one in the tab order", () => {
+    const tabs = [
+      { id: "general", label: "General", icon: "settings" },
+      { id: "voice", label: "Voice", icon: "voice" },
+    ] as const;
+    const html = renderToStaticMarkup(<TabBar label="Settings" tabs={tabs} value="voice" onChange={() => {}} panelId="tab-panel" />);
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('id="tab-voice" aria-selected="true" aria-controls="tab-panel" tabindex="0"');
+    expect(html).toContain('id="tab-general" aria-selected="false" aria-controls="tab-panel" tabindex="-1"');
+    expect(html).toContain("General");
+  });
+
+  it("says a busy status in blue words, with an icon", () => {
+    expect(renderToStaticMarkup(<Status tone="busy">Starting</Status>)).toContain('class="status busy"');
   });
 });

@@ -1,11 +1,18 @@
 // The only place Lucide's icons are imported: each by name, so only these are bundled.
 import {
   AudioLines,
+  Check,
+  ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleCheck,
+  Highlighter,
   Lock,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
   ScanText,
+  Settings,
   ShieldCheck,
   TextCursorInput,
   TriangleAlert,
@@ -14,12 +21,19 @@ import {
 
 const ICONS = {
   alert: CircleAlert,
+  check: Check,
   chevron: ChevronRight,
+  chevronDown: ChevronDown,
+  highlight: Highlighter,
   lock: Lock,
   ok: CircleCheck,
+  pencil: Pencil,
   pick: ScanText,
   private: ShieldCheck,
+  reset: RotateCcw,
   select: TextCursorInput,
+  settings: Settings,
+  updates: RefreshCw,
   voice: AudioLines,
   warning: TriangleAlert,
 } satisfies Record<string, LucideIcon>;
