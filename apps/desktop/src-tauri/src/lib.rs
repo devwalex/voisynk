@@ -19,7 +19,6 @@ mod tray_status;
 mod updates;
 
 use std::cell::Cell;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -33,7 +32,6 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Listener, LogicalPosition, LogicalSize, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_clipboard_manager::ClipboardExt;
-use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
 use tauri_plugin_store::StoreExt;
 
@@ -211,8 +209,8 @@ fn float_everywhere(window: &WebviewWindow) {
 fn float_everywhere(_window: &WebviewWindow) {}
 
 fn create_windows(app: &AppHandle) -> tauri::Result<()> {
-    // The panel and the reader take the click that activates them as a click on the page too (macOS gives it only
-    // to the window by default), so pause and play work on the first click.
+    // The panel takes the click that activates it as a click on the page too (macOS gives it only to the window by
+    // default), so pause and play work on the first click.
     let panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
         .title("Voisynk")
         .inner_size(420.0, 220.0)
@@ -226,12 +224,6 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     float_everywhere(&panel);
-    WebviewWindowBuilder::new(app, "reader", WebviewUrl::App("reader.html".into()))
-        .title("Voisynk")
-        .inner_size(760.0, 640.0)
-        .accept_first_mouse(true)
-        .visible(false)
-        .build()?;
     let picker = WebviewWindowBuilder::new(app, "picker", WebviewUrl::App("picker.html".into()))
         .title("Pick from screen")
         .decorations(false)
@@ -281,7 +273,7 @@ fn show_setup(app: &AppHandle) {
 /// Voisynk lives in the menu bar, with no Dock icon, except while setup shows: clicked away, the setup window is
 /// then easy to find again (a click on the Dock icon brings it back: open_voisynk). Called as setup shows
 /// (show_setup) and as it hides (its close button in on_window_event, Finish or Done in finish_setup). Back in the
-/// menu bar, another Voisynk window that's showing (Settings, the reader, a report) keeps the focus.
+/// menu bar, another Voisynk window that's showing (Settings, a report) keeps the focus.
 fn setup_window_shown(app: &AppHandle, shown: bool) {
     #[cfg(target_os = "macos")]
     {
@@ -290,7 +282,7 @@ fn setup_window_shown(app: &AppHandle, shown: bool) {
             log_detail(app, &format!("Couldn't {} the Dock icon: {err}", if shown { "show" } else { "hide" }));
         }
         if !shown {
-            let showing = ["settings", "reader", "report"].into_iter().filter_map(|label| window(app, label)).find(|w| w.is_visible().unwrap_or(false));
+            let showing = ["settings", "report"].into_iter().filter_map(|label| window(app, label)).find(|w| w.is_visible().unwrap_or(false));
             if let Some(w) = showing {
                 let _ = w.set_focus();
             }
@@ -1074,100 +1066,6 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
     });
 }
 
-/// The biggest file the reader opens: 5 MB.
-const TEXT_FILE_LIMIT: u64 = 5 * 1024 * 1024;
-
-/// Whether `path` names a file the reader opens: plain text or Markdown (.txt, .md, .markdown, any case).
-fn is_text_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| ["txt", "md", "markdown"].iter().any(|ok| extension.eq_ignore_ascii_case(ok)))
-}
-
-/// "markdown" for a .md or .markdown file, else "text".
-fn text_format(path: &Path) -> &'static str {
-    let markdown = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("markdown"));
-    if markdown { "markdown" } else { "text" }
-}
-
-/// The name of the file at `path`, for the windows (its folders stay out of them; the log has them).
-fn file_name(path: &Path) -> String {
-    path.file_name().map_or_else(|| "that file".into(), |name| name.to_string_lossy().into_owned())
-}
-
-/// Why the file at `path` couldn't be read: by its name, in plain words, for the windows; the path and the io error
-/// for the log.
-fn couldnt_open(path: &Path, err: &std::io::Error) -> Failure {
-    let name = file_name(path);
-    let shown = match err.kind() {
-        std::io::ErrorKind::PermissionDenied => format!("Voisynk isn't allowed to open {name}."),
-        std::io::ErrorKind::NotFound => format!("{name} is no longer there."),
-        std::io::ErrorKind::InvalidData => format!("{name} isn't plain text."),
-        _ => format!("Couldn't open {name}."),
-    };
-    Failure::new(&shown, format!("Couldn't read {}: {err}", marked_path(path)))
-}
-
-/// `path` for the log, marked «…»: a file's name, and its folders' names, can say what was read, and a report leaves
-/// out what's marked. On one line (a name can hold a line break, whose second half would be outside the mark), its own
-/// « and » swapped.
-fn marked_path(path: &Path) -> String {
-    let flat: String = path.to_string_lossy().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    format!("«{}»", flat.split_whitespace().collect::<Vec<_>>().join(" ").replace('«', "‹").replace('»', "›"))
-}
-
-/// A text or Markdown file for the reader (an alias is followed first, so its target must be one too), up to 5 MB.
-/// Returns its text and its format, decided by the file it resolves to.
-fn read_text_file(path: &Path) -> Result<(String, &'static str), Failure> {
-    let shown = file_name(path);
-    let couldnt = |err: std::io::Error| couldnt_open(path, &err);
-    let real = std::fs::canonicalize(path).map_err(couldnt)?;
-    if !is_text_file(&real) {
-        let is_alias = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
-        let points = if is_alias { format!(" (it points to {})", file_name(&real)) } else { String::new() };
-        let shown = format!("Voisynk opens .txt, .md and .markdown files, so it can't open {shown}{points}.");
-        return Err(Failure::new(&shown, format!("Not a text file: {}", marked_path(&real))));
-    }
-    let file = std::fs::File::open(&real).map_err(couldnt)?;
-    let size = file.metadata().map_err(couldnt)?.len();
-    if size > TEXT_FILE_LIMIT {
-        let shown = format!("{shown} is too big to open: {:.1} MB, and the limit is 5 MB.", size as f64 / 1024.0 / 1024.0);
-        return Err(Failure::new(&shown, format!("Too big to open ({size} bytes): {}", marked_path(&real))));
-    }
-    let mut text = String::new();
-    file.take(TEXT_FILE_LIMIT).read_to_string(&mut text).map_err(couldnt)?;
-    Ok((text, text_format(&real)))
-}
-
-/// The file the user picked in the reader's Open… dialog.
-#[derive(Serialize)]
-struct OpenedFile {
-    name: String,
-    text: String,
-    format: &'static str,
-}
-
-/// Show the Open… dialog for a text or Markdown file and read the one picked (None when cancelled). A window never
-/// names a path itself, so it can read only a file the user picked.
-#[tauri::command(async)]
-fn open_text_file(window: WebviewWindow) -> Result<Option<OpenedFile>, String> {
-    let picked = window.dialog().file().set_parent(&window).set_title("Open a text or Markdown file").add_filter("Text", &["txt", "md", "markdown"]).blocking_pick_file();
-    let Some(picked) = picked else { return Ok(None) };
-    let app = window.app_handle();
-    let path = picked.into_path().map_err(|err| {
-        log_detail(app, &format!("Couldn't open the file picked: {err}"));
-        "Couldn't open that file.".to_string()
-    })?;
-    let (text, format) = read_text_file(&path).map_err(|failure| {
-        log_detail(app, &failure.detail);
-        failure.shown
-    })?;
-    Ok(Some(OpenedFile { name: file_name(&path), text, format }))
-}
-
 // MARK: - start-up
 
 /// What Settings shows about updates; "update-state" events bring the changes.
@@ -1338,11 +1236,10 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
     let read = MenuItem::with_id(app, "read-selection", "Read selection", true, Some(keys.read_selection.as_str()))?;
     let pick = MenuItem::with_id(app, "pick-from-screen", "Pick from screen", true, Some(keys.pick_from_screen.as_str()))?;
     let clipboard = MenuItem::with_id(app, "read-clipboard", "Read clipboard", true, None::<&str>)?;
-    let open = MenuItem::with_id(app, "open-reader", "Open Voisynk window…", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "open-settings", "Settings…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Voisynk", true, None::<&str>)?;
     let separator = || PredefinedMenuItem::separator(app);
-    let menu = Menu::with_items(app, &[&read, &pick, &clipboard, &separator()?, &open, &settings, &separator()?, &quit])?;
+    let menu = Menu::with_items(app, &[&read, &pick, &clipboard, &separator()?, &settings, &separator()?, &quit])?;
     // Only in a test build (VOISYNK_TEST_CRASH set when it's built: build.rs): a way to check the crash report.
     #[cfg(voisynk_test_crash)]
     menu.append(&MenuItem::with_id(app, "test-crash", "Crash Voisynk (test build)", true, None::<&str>)?)?;
@@ -1397,7 +1294,6 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
             "read-selection" => read_selection(app.clone()),
             "pick-from-screen" => pick_from_screen(app),
             "read-clipboard" => read_clipboard(app),
-            "open-reader" => show_and_focus(app, "reader"),
             "open-settings" => show_and_focus(app, "settings"),
             "update" => {
                 show_and_focus(app, "settings");
@@ -1422,7 +1318,6 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             engine_status,
@@ -1441,7 +1336,6 @@ pub fn run() {
             permissions,
             open_permission_settings,
             picker_done,
-            open_text_file,
             highlight_word,
             highlight_end,
             fit_panel,
@@ -1584,47 +1478,6 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    #[test]
-    fn reads_a_picked_text_file_but_nothing_else() {
-        let dir = std::env::temp_dir().join(format!("voisynk-open-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("notes.md"), "# Hi").unwrap();
-        assert_eq!(read_text_file(&dir.join("notes.md")).unwrap(), ("# Hi".to_string(), "markdown"));
-        std::fs::write(dir.join("plain.txt"), "Hi").unwrap();
-        assert_eq!(read_text_file(&dir.join("plain.txt")).unwrap(), ("Hi".to_string(), "text"));
-        std::fs::write(dir.join("big.txt"), vec![b'a'; TEXT_FILE_LIMIT as usize + 1]).unwrap();
-        let shown = |file: &str| read_text_file(&dir.join(file)).unwrap_err().shown;
-        assert!(shown("big.txt").contains("too big to open"));
-        std::fs::write(dir.join("secret.key"), "x").unwrap();
-        assert!(shown("secret.key").contains("opens .txt, .md and .markdown"));
-        assert!(!shown("secret.key").contains("points to"));
-        // An alias named like a text file is followed to what it points at.
-        std::os::unix::fs::symlink(dir.join("secret.key"), dir.join("looks.txt")).unwrap();
-        assert_eq!(shown("looks.txt"), "Voisynk opens .txt, .md and .markdown files, so it can't open looks.txt (it points to secret.key).");
-        // The file's name on screen, never its folders nor the os error; the log has both.
-        assert_eq!(shown("big.txt"), "big.txt is too big to open: 5.0 MB, and the limit is 5 MB.");
-        let gone = read_text_file(&dir.join("gone.txt")).unwrap_err();
-        assert_eq!(gone.shown, "gone.txt is no longer there.");
-        // A file's name can say what was read: marked, as the text is, so a report leaves it out.
-        // A file's name, and its folders' (~/Documents/Divorce 2026), can say what was read: the whole path is marked.
-        assert!(gone.detail.starts_with(&format!("Couldn't read «{}/gone.txt»: ", dir.display())), "{}", gone.detail);
-        assert_eq!(marked_path(Path::new("/x/a\nb «c».txt")), "«/x/a b ‹c›.txt»", "on one line, its own « » swapped");
-        assert_eq!(report::clean_in(&gone.detail, "/nowhere").unwrap(), "Couldn't read [text]: No such file or directory (os error 2)");
-        std::fs::write(dir.join("latin1.txt"), [b'c', b'a', b'f', 0xe9]).unwrap();
-        assert_eq!(shown("latin1.txt"), "latin1.txt isn't plain text.");
-        std::fs::write(dir.join("locked.txt"), "x").unwrap();
-        std::fs::set_permissions(dir.join("locked.txt"), std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
-        // root reads any file: the check only means something for anyone else (the owner of a file just made is us).
-        let root = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(dir.join("locked.txt")).unwrap()) == 0;
-        if !root {
-            assert_eq!(shown("locked.txt"), "Voisynk isn't allowed to open locked.txt.");
-        }
-        assert_eq!(couldnt_open(&dir.join("notes.md"), &std::io::Error::other("disk on fire")).shown, "Couldn't open notes.md.");
-        assert_eq!(couldnt_open(Path::new("/"), &std::io::Error::other("x")).shown, "Couldn't open that file.", "never the path");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     /// The permissions of a capability that `keep` accepts, sorted.
     fn permissions_of(capability: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
         let json: serde_json::Value = serde_json::from_str(capability).unwrap();
@@ -1654,13 +1507,11 @@ mod tests {
             all
         };
         let panel = include_str!("../capabilities/panel.json");
-        let reader = include_str!("../capabilities/reader.json");
         let picker = include_str!("../capabilities/picker.json");
         let settings = include_str!("../capabilities/settings.json");
         let welcome = include_str!("../capabilities/welcome.json");
         let report = include_str!("../capabilities/report.json");
         assert_eq!(allowed(panel), with(&["fit_panel", "highlight_end", "highlight_word", "open_permission_settings", "set_playing"]));
-        assert_eq!(allowed(reader), with(&["open_text_file", "set_playing"]));
         assert_eq!(allowed(picker), ["picker_done"]);
         assert_eq!(
             allowed(settings),
@@ -1705,7 +1556,7 @@ mod tests {
         assert_eq!(window_permissions(panel), ["core:window:allow-hide", "core:window:allow-start-dragging"]);
         assert_eq!(window_permissions(welcome), ["core:window:allow-hide"]);
         assert_eq!(window_permissions(report), ["core:window:allow-hide"]);
-        for none in [reader, picker, settings] {
+        for none in [picker, settings] {
             assert!(window_permissions(none).is_empty());
         }
     }
@@ -1721,7 +1572,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 25, "found: {commands:?}");
+        assert_eq!(commands.len(), 24, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
@@ -1851,16 +1702,6 @@ mod tests {
         let answer = change_settings(&settings, |current| (Settings { autoplay: false, ..current.clone() }, current.autoplay));
         assert!(answer);
         assert!(!settings.lock().unwrap().autoplay);
-    }
-
-    #[test]
-    fn opens_only_text_and_markdown_files() {
-        for path in ["/Users/x/notes.txt", "README.md", "/a/b/Guide.Markdown", "SHOUT.TXT", "x.MD"] {
-            assert!(is_text_file(Path::new(path)), "{path}");
-        }
-        for path in ["/etc/passwd", "/Users/x/.ssh/id_ed25519", "notes.txt.app", "doc.pdf", ".md", "/Users/x/"] {
-            assert!(!is_text_file(Path::new(path)), "{path}");
-        }
     }
 
     #[test]

@@ -135,13 +135,6 @@ export interface ReadPayload {
   highlight: number | null;
 }
 
-/** The file picked in the reader's Open… dialog. */
-export interface OpenedFile {
-  name: string;
-  text: string;
-  format: "text" | "markdown";
-}
-
 /** What the report window shows (report_preview): the report as it will be sent, without the note; that the problem is
  * too old to report; or nothing asked for yet. `crash`: it's about the last run quitting unexpectedly. */
 export type Preview =
@@ -184,8 +177,6 @@ export const commands = {
   permissions: () => invoke<Permissions>("permissions"),
   openPermissionSettings: (code: string) => invoke<void>("open_permission_settings", { code }),
   pickerDone: (rect: Rect | null) => invoke<void>("picker_done", { rect }),
-  /** Shows the Open… dialog; null when cancelled. */
-  openTextFile: () => invoke<OpenedFile | null>("open_text_file"),
   /** The spoken word and its sentence, for highlight session `session`; null hides that part. */
   highlightWord: (session: number, word: Span | null, sentence: Span | null) =>
     invoke<void>("highlight_word", { session, word, sentence }),

@@ -111,12 +111,6 @@ body.panel { background: transparent; }
 .reading.compact select { max-width: 9em; }
 .panel-box [hidden] { display: none; }
 
-/* The reader window */
-.reader-page { padding: 16px 20px; }
-.reader-page textarea { width: 100%; min-height: 110px; background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
-.reader-actions { display: flex; gap: 8px; align-items: center; margin: 8px 0 16px; }
-.reader-page .reading { border-top: 1px solid var(--border); padding-top: 14px; }
-
 /* The picker overlay */
 body.picker { background: transparent; }
 .picker-surface { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.18); cursor: crosshair; }
