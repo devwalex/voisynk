@@ -1,5 +1,5 @@
-//! The two global shortcuts: registered at launch, paused while Settings records a new one, and which couldn't be
-//! registered because another app has their keys (the menu and Settings say so).
+//! The two global shortcuts: registered at launch, paused while Settings or setup records a new one, and which couldn't
+//! be registered because another app has their keys (the menu, Settings and setup say so).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -47,7 +47,7 @@ impl Registry {
         lines
     }
 
-    /// Unregister both, so that Settings can record them as keys (register_all brings them back).
+    /// Unregister both, so that Settings or setup can record them as keys (register_all brings them back).
     pub fn pause(&mut self, keys: &impl Keys) {
         for (_, old) in std::mem::take(&mut self.registered) {
             keys.unregister(&old);
@@ -97,7 +97,54 @@ pub fn label(keys: &str) -> String {
             other => other,
         })
         .collect();
-    format!("{modifiers}{key}")
+    format!("{modifiers}{}", key_name(key))
+}
+
+/// A key as shown on screen: "BracketLeft" → "[", "ArrowUp" → "↑", "Numpad5" → "Keypad 5" (accelerator.ts keyName).
+fn key_name(key: &str) -> String {
+    let name = match key {
+        "Backquote" => "`",
+        "Minus" => "-",
+        "Equal" => "=",
+        "BracketLeft" => "[",
+        "BracketRight" => "]",
+        "Backslash" => "\\",
+        "Semicolon" => ";",
+        "Quote" => "'",
+        "Comma" => ",",
+        "Period" => ".",
+        "Slash" => "/",
+        "ArrowUp" => "↑",
+        "ArrowDown" => "↓",
+        "ArrowLeft" => "←",
+        "ArrowRight" => "→",
+        "Enter" => "↩",
+        "Tab" => "⇥",
+        "Backspace" => "⌫",
+        "Delete" => "⌦",
+        "Home" => "↖",
+        "End" => "↘",
+        "PageUp" => "⇞",
+        "PageDown" => "⇟",
+        "NumpadAdd" => "Keypad +",
+        "NumpadSubtract" => "Keypad -",
+        "NumpadMultiply" => "Keypad *",
+        "NumpadDivide" => "Keypad /",
+        "NumpadDecimal" => "Keypad .",
+        "NumpadEnter" => "Keypad ↩",
+        "NumpadEqual" => "Keypad =",
+        "NumLock" => "Clear",
+        other => match other.strip_prefix("Numpad") {
+            Some(digit) if digit.len() == 1 && digit.chars().all(|c| c.is_ascii_digit()) => return format!("Keypad {digit}"),
+            _ => other,
+        },
+    };
+    name.to_string()
+}
+
+/// What Settings says when another app has `keys`: in plain words, with the shortcut as the windows show it.
+pub fn taken_by_another_app(keys: &str) -> String {
+    format!("{} is used by another app. Choose another shortcut.", label(keys))
 }
 
 #[cfg(test)]
@@ -110,6 +157,25 @@ mod tests {
         assert_eq!(label("Alt+Space"), "⌥Space");
         assert_eq!(label("Control+Alt+Shift+Command+R"), "⌃⌥⇧⌘R");
         assert_eq!(label("F5"), "F5");
+    }
+
+    #[test]
+    fn labels_keys_as_symbols_never_as_code_names() {
+        assert_eq!(label("Alt+BracketLeft"), "⌥[");
+        assert_eq!(label("Control+Alt+ArrowUp"), "⌃⌥↑");
+        assert_eq!(label("Alt+Numpad5"), "⌥Keypad 5");
+        assert_eq!(label("Alt+NumpadEnter"), "⌥Keypad ↩");
+        assert_eq!(label("Alt+Backslash"), "⌥\\");
+        assert_eq!(label("Alt+NumLock"), "⌥Clear");
+        assert_eq!(label("Alt+Insert"), "⌥Insert");
+        assert_eq!(label("Alt+R"), "⌥R");
+    }
+
+    #[test]
+    fn a_shortcut_another_app_has_is_refused_in_plain_words() {
+        let said = taken_by_another_app("Control+Alt+R");
+        assert_eq!(said, "⌃⌥R is used by another app. Choose another shortcut.");
+        assert!(!said.contains('+'));
     }
 
     /// Global shortcuts as the tests see them: the keys registered, in order, and the keys another app has.

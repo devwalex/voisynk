@@ -63,6 +63,8 @@ describe("the shared parts", () => {
     expect(keyCaps("⌥⇧Space")).toEqual(["⌥", "⇧", "Space"]);
     expect(keyCaps("⌃⌥R")).toEqual(["⌃", "⌥", "R"]);
     expect(keyCaps("F5")).toEqual(["F5"]);
+    expect(keyCaps("⌥Keypad 5")).toEqual(["⌥", "Keypad 5"]);
+    expect(keyCaps("⌃⌥↑")).toEqual(["⌃", "⌥", "↑"]);
     expect(renderToStaticMarkup(<Keys accelerator="Alt+Space" />)).toBe('<span class="keys"><kbd>⌥</kbd><kbd>Space</kbd></span>');
   });
 

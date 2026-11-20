@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SHORTCUTS, recordKey, resetLabel, shortcutLabel, takenByTheOther, unavailableNotice } from "./accelerator";
+import { DEFAULT_SHORTCUTS, keyName, recordKey, resetLabel, shortcutLabel, takenByTheOther, unavailableNotice } from "./accelerator";
 
 const press = (code: string, key: string, mods: Partial<Record<"altKey" | "shiftKey" | "metaKey" | "ctrlKey", boolean>> = {}) => ({
   code,
@@ -80,6 +80,39 @@ describe("shortcutLabel", () => {
   it("shows modifiers as symbols", () => {
     expect(shortcutLabel("Alt+Shift+Space")).toBe("⌥⇧Space");
     expect(shortcutLabel("Control+Command+R")).toBe("⌃⌘R");
+  });
+
+  it("shows keys as symbols, never their code names", () => {
+    expect(shortcutLabel("Alt+BracketLeft")).toBe("⌥[");
+    expect(shortcutLabel("Control+Alt+ArrowUp")).toBe("⌃⌥↑");
+    expect(shortcutLabel("Alt+Numpad5")).toBe("⌥Keypad 5");
+    expect(shortcutLabel("Alt+NumpadEnter")).toBe("⌥Keypad ↩");
+    expect(shortcutLabel("Alt+NumLock")).toBe("⌥Clear");
+  });
+});
+
+describe("keyName", () => {
+  it("maps punctuation, arrows, editing and keypad keys, and leaves the rest", () => {
+    const names: Record<string, string> = {
+      Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";", Quote: "'",
+      Comma: ",", Period: ".", Slash: "/", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Enter: "↩", Tab: "⇥",
+      Backspace: "⌫", Delete: "⌦", Home: "↖", End: "↘", PageUp: "⇞", PageDown: "⇟", Numpad0: "Keypad 0", Numpad9: "Keypad 9",
+      NumpadAdd: "Keypad +", NumpadSubtract: "Keypad -", NumpadMultiply: "Keypad *", NumpadDivide: "Keypad /",
+      NumpadDecimal: "Keypad .", NumpadEnter: "Keypad ↩", NumpadEqual: "Keypad =", NumLock: "Clear",
+    };
+    for (const [code, name] of Object.entries(names)) expect(keyName(code)).toBe(name);
+    for (const same of ["R", "5", "Space", "F12", "Insert"]) expect(keyName(same)).toBe(same);
+  });
+
+  it("is used in the recorder's refusals", () => {
+    expect(recordKey(press("BracketLeft", "["))).toEqual({
+      kind: "refused",
+      reason: "[ alone would take it from every app. Add ⌃, ⌥ or ⌘.",
+    });
+    expect(recordKey(press("ArrowUp", "ArrowUp", { shiftKey: true }))).toEqual({
+      kind: "refused",
+      reason: "⇧ alone would take ↑ from every app. Add ⌃, ⌥ or ⌘.",
+    });
   });
 });
 

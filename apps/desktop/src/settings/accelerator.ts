@@ -65,9 +65,9 @@ export function recordKey(press: KeyPress): Recorded {
   const functionKey = /^F([1-9]|1[0-9]|2[0-4])$/.test(key);
   if (!press.ctrlKey && !press.altKey && !press.metaKey) {
     if (!press.shiftKey) {
-      return { kind: "refused", reason: `${key} alone would take it from every app. Add ${functionKey ? "⇧, " : ""}⌃, ⌥ or ⌘.` };
+      return { kind: "refused", reason: `${keyName(key)} alone would take it from every app. Add ${functionKey ? "⇧, " : ""}⌃, ⌥ or ⌘.` };
     }
-    if (!functionKey) return { kind: "refused", reason: `⇧ alone would take ${key} from every app. Add ⌃, ⌥ or ⌘.` };
+    if (!functionKey) return { kind: "refused", reason: `⇧ alone would take ${keyName(key)} from every app. Add ⌃, ⌥ or ⌘.` };
   }
   if (APPS.includes(keys)) return { kind: "refused", reason: `${shortcutLabel(keys)} is already used by apps.` };
   if (MACOS.includes(keys)) return { kind: "refused", reason: `${shortcutLabel(keys)} is already used by macOS.` };
@@ -90,10 +90,25 @@ export function takenByTheOther(shortcuts: Shortcuts, action: keyof Shortcuts, k
   return shortcuts[other] === keys ? `${shortcutLabel(keys)} is already the shortcut for ${NAMES[other]}.` : null;
 }
 
+const KEY_NAMES: Record<string, string> = {
+  Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";", Quote: "'",
+  Comma: ",", Period: ".", Slash: "/", ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Enter: "↩", Tab: "⇥",
+  Backspace: "⌫", Delete: "⌦", Home: "↖", End: "↘", PageUp: "⇞", PageDown: "⇟",
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`Numpad${i}`, `Keypad ${i}`])),
+  NumpadAdd: "Keypad +", NumpadSubtract: "Keypad -", NumpadMultiply: "Keypad *", NumpadDivide: "Keypad /", NumpadDecimal: "Keypad .",
+  NumpadEnter: "Keypad ↩", NumpadEqual: "Keypad =", NumLock: "Clear",
+};
+
+/** A key as shown on screen: "BracketLeft" → "[", "ArrowUp" → "↑", "Numpad5" → "Keypad 5"; letters, digits, Space and F-keys as they are.
+ * (shortcuts.rs has the same names.) */
+export function keyName(key: string): string {
+  return KEY_NAMES[key] ?? key;
+}
+
 /** "Alt+Shift+Space" → "⌥⇧Space", for showing a shortcut. */
 export function shortcutLabel(accelerator: string): string {
   const symbols: Record<string, string> = { Control: "⌃", Alt: "⌥", Shift: "⇧", Command: "⌘", CommandOrControl: "⌘" };
   const parts = accelerator.split("+");
   const key = parts.pop() ?? "";
-  return parts.map((part) => symbols[part] ?? part).join("") + key;
+  return parts.map((part) => symbols[part] ?? part).join("") + keyName(key);
 }
