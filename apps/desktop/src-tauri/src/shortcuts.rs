@@ -83,10 +83,34 @@ pub fn menu_item(action: Action, shortcuts: &Shortcuts, unavailable: &[Action]) 
     }
 }
 
+/// "Alt+Shift+Space" → "⌥⇧Space": a shortcut as the windows show it (accelerator.ts shortcutLabel).
+pub fn label(keys: &str) -> String {
+    let mut parts: Vec<&str> = keys.split('+').collect();
+    let key = parts.pop().unwrap_or_default();
+    let modifiers: String = parts
+        .iter()
+        .map(|part| match *part {
+            "Control" => "⌃",
+            "Alt" => "⌥",
+            "Shift" => "⇧",
+            "Command" | "CommandOrControl" => "⌘",
+            other => other,
+        })
+        .collect();
+    format!("{modifiers}{key}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn labels_a_shortcut_as_the_windows_do() {
+        assert_eq!(label("Alt+Space"), "⌥Space");
+        assert_eq!(label("Control+Alt+Shift+Command+R"), "⌃⌥⇧⌘R");
+        assert_eq!(label("F5"), "F5");
+    }
 
     /// Global shortcuts as the tests see them: the keys registered, in order, and the keys another app has.
     #[derive(Default)]

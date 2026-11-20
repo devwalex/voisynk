@@ -44,7 +44,7 @@ use placement::{place, Rect};
 use report::{Kind, Outbox, ProblemId, Reports, Versions};
 use settings::{Action, HighlightSettings, Settings, Shown};
 use shortcuts::Registry;
-use tray_status::{LineAction, TrayStatus};
+use tray_status::{LineAction, SettingsTab, TrayStatus};
 use setup::Install;
 use updates::{UpdateState, Updates};
 
@@ -262,6 +262,15 @@ fn show_and_focus(app: &AppHandle, label: &str) {
         let _ = w.show();
         let _ = w.set_focus();
     }
+}
+
+/// Show Settings; at `tab` when it's opened for a reason (the menu's top line, an update). Without one it keeps the
+/// tab it was on.
+fn open_settings(app: &AppHandle, tab: Option<SettingsTab>) {
+    if let Some(tab) = tab {
+        let _ = app.emit_to("settings", "show-tab", tab);
+    }
+    show_and_focus(app, "settings");
 }
 
 /// Show setup (the welcome window), with a Dock icon while it shows (setup_window_shown).
@@ -858,6 +867,9 @@ fn shown(state: &AppState, settings: Settings) -> Shown {
 /// The menu-bar items for the two shortcuts: each with its keys, or saying it's unavailable. Posted to the main thread
 /// (run there and then if this is it), with no lock held.
 fn show_shortcuts(app: &AppHandle, shown: &Shown) {
+    // The menu bar icon says so too when another app has a shortcut's keys.
+    let taken = shown.unavailable.first().map(|action| shortcuts::label(shown.settings.shortcuts.keys(*action)));
+    change_tray(app, |inputs| inputs.unavailable = taken);
     let state = app.state::<AppState>();
     let items = [(state.read_item.clone(), Action::ReadSelection), (state.pick_item.clone(), Action::PickFromScreen)]
         .map(|(item, action)| (item, shortcuts::menu_item(action, &shown.settings.shortcuts, &shown.unavailable)));
@@ -1162,6 +1174,8 @@ struct TrayInputs {
     update: UpdateState,
     /// None until the helper has said, or when it couldn't.
     accessibility: Option<bool>,
+    /// The label of a shortcut another app has the keys of (the first, if both), or None.
+    unavailable: Option<String>,
     /// Whether setup is finished: until then Accessibility doesn't count, since setup's Permissions step asks for it.
     /// False until the launch's setup decision (setup_shows), true after it when setup doesn't show, or once it's
     /// finished (finish_setup).
@@ -1178,7 +1192,7 @@ fn change_tray(app: &AppHandle, change: impl FnOnce(&mut TrayInputs)) {
     let mut inputs = state.lock().unwrap();
     change(&mut inputs);
     let engine = inputs.engine.as_ref().unwrap_or(&EngineStatus::Starting);
-    let next = tray_status::tray_status(engine, &inputs.update, inputs.accessibility, inputs.setup_finished);
+    let next = tray_status::tray_status(engine, &inputs.update, inputs.accessibility, inputs.unavailable.as_deref(), inputs.setup_finished);
     if next == inputs.shown {
         return;
     }
@@ -1224,7 +1238,7 @@ fn show_tray_status(app: &AppHandle, status: &TrayStatus) {
 fn top_line_clicked(app: &AppHandle) {
     let action = app.state::<Mutex<TrayInputs>>().lock().unwrap().shown.line.as_ref().map(|line| line.action);
     match action {
-        Some(LineAction::OpenSettings) => show_and_focus(app, "settings"),
+        Some(LineAction::OpenSettings(tab)) => open_settings(app, Some(tab)),
         Some(LineAction::Restart) => restart_engine_in_background(app),
         _ => {}
     }
@@ -1294,11 +1308,8 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
             "read-selection" => read_selection(app.clone()),
             "pick-from-screen" => pick_from_screen(app),
             "read-clipboard" => read_clipboard(app),
-            "open-settings" => show_and_focus(app, "settings"),
-            "update" => {
-                show_and_focus(app, "settings");
-                let _ = app.emit_to("settings", "show-updates", ());
-            }
+            "open-settings" => open_settings(app, None),
+            "update" => open_settings(app, Some(SettingsTab::Updates)),
             "quit" => app.exit(0),
             #[cfg(voisynk_test_crash)]
             "test-crash" => panic!("A test crash, asked for from the menu"),
