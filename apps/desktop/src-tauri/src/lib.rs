@@ -1567,9 +1567,8 @@ mod tests {
         assert_eq!(window_permissions(panel), ["core:window:allow-hide", "core:window:allow-start-dragging"]);
         assert_eq!(window_permissions(welcome), ["core:window:allow-hide"]);
         assert_eq!(window_permissions(report), ["core:window:allow-hide"]);
-        for none in [picker, settings] {
-            assert!(window_permissions(none).is_empty());
-        }
+        assert_eq!(window_permissions(settings), ["core:window:allow-set-title"]);
+        assert!(window_permissions(picker).is_empty());
     }
 
     #[test]
