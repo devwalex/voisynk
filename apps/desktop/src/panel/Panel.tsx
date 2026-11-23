@@ -4,10 +4,10 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { highlightNote } from "../reading/logbook";
 import { ReadingView } from "../reading/ReadingView";
 import { useReading } from "../reading/useReading";
-import { ReportButton } from "../report/ReportButton";
 import { commands, type HelperError, type HighlightEvent, type ReadPayload } from "../tauri";
 import { Icon } from "../ui/Icon";
 import { IconButton } from "../ui/IconButton";
+import { PanelNotice, PanelProblem } from "./PanelMessage";
 import { closeAfterEnd, finish, onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
 
 const MAX_HEIGHT = 480;
@@ -173,18 +173,8 @@ export function Panel() {
         {!notice && !problem && <IconButton icon="shrink" label="Shrink to the bar" onClick={() => setHighlight(shrink)} />}
         <IconButton icon="close" label="Close" shortcut="Esc" onClick={close} />
       </div>
-      {notice && <p className="panel-notice">{notice}</p>}
-      {problem && (
-        <p className="panel-notice reading-status problem">
-          {problem.error}
-          {problem.kind === "permission" && (
-            <button type="button" onClick={() => void commands.openPermissionSettings(problem.code)}>
-              Open Settings
-            </button>
-          )}
-          <ReportButton problem={problem.problem} />
-        </p>
-      )}
+      {notice && <PanelNotice text={notice} />}
+      {problem && <PanelProblem problem={problem} />}
       {!notice && !problem && <ReadingView reading={reading} compact={bar} maxTextHeight={MAX_HEIGHT - 140} />}
       {bar && (
         <>

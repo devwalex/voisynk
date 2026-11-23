@@ -145,6 +145,13 @@ body.panel { background: transparent; overflow: hidden; }
 .panel-source .icon { width: 12px; height: 12px; pointer-events: none; }
 .panel-header .icon-button, .panel-box .soft-button { width: 24px; height: 24px; color: var(--text-soft); }
 .panel-header .icon-button .icon, .panel-box .soft-button .icon { width: 13px; height: 13px; }
+.panel-notice { display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 2px; font-size: 14px; }
+.panel-notice .icon { color: var(--text-soft); }
+.panel-problem { display: flex; align-items: flex-start; gap: 8px; padding: 2px 2px 0; font-size: 13px; }
+.panel-problem > .icon { color: var(--problem); margin-top: 2px; }
+.panel-problem p { margin: 0; line-height: 1.4; }
+.panel-problem-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.panel-problem-actions:empty { display: none; }
 /* The panel as a bar: while the spoken word is highlighted in the app */
 .panel-box.bar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; cursor: grab; }
 .reading.compact { flex: 1; min-width: 0; }

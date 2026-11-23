@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { commands } from "../tauri";
+import { Button } from "../ui/Button";
 
 /** The problems whose reports this window has seen sent ("report-sent"), kept for the window's life: a button that
  * shows again later (the status line's comes and goes) stays away. */
@@ -19,13 +20,16 @@ function watch(changed: () => void): () => void {
 }
 
 /** Report, beside a failure that shouldn't happen: opens the report window for its problem. Not shown without a
- * problem (a build without the Sentry key, or a failure whose cause is known), nor once its report is sent. */
-export function ReportButton({ problem }: { problem: number | null | undefined }) {
-  const done = useSyncExternalStore(watch, () => problem != null && sent.has(problem));
+ * problem (a build without the Sentry key, or a failure whose cause is known), nor once its report is sent. A plain
+ * button, or a link (the panel's problem). */
+export function ReportButton({ problem, variant = "plain" }: { problem: number | null | undefined; variant?: "plain" | "link" }) {
+  const sentYet = () => problem != null && sent.has(problem);
+  // The same answer when there's no window (the tests' server rendering): nothing has been sent there.
+  const done = useSyncExternalStore(watch, sentYet, sentYet);
   if (problem === null || problem === undefined || done) return null;
   return (
-    <button type="button" onClick={() => void commands.openReport(problem)}>
+    <Button variant={variant} onClick={() => void commands.openReport(problem)}>
       Report
-    </button>
+    </Button>
   );
 }
