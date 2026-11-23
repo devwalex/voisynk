@@ -1227,3 +1227,22 @@ Follows the rough-edges spec's "the setup screens and the UI design pass (next p
 - The new logo, and the icon moving while reading (with it).
 - Rough edges, next batch: "Next to the text" covering the text.
 - From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; `npm run release` doesn't check for the Sentry key; native crash stacks; the Developer ID and notarization (the Apple account); the clean-Mac test; Intel, Windows and Linux; the GitHub token before the first real release.
+
+# 35. The UI pass, phase 2a: Settings in tabs, the shortcut recorder, and two removals (2026-11-20)
+
+Spec: `docs/superpowers/specs/2026-11-17-ui-pass-design.md` §5, §6, §8, §10, §11; plan: `docs/superpowers/plans/2026-11-20-ui-pass-phase-2a.md`. Phase 2 was split in two (the user's choice): 2b is the frosted panel, the picker and the last of the old style.
+
+- **Settings in five tabs** (General, Highlight, Voice, Permissions, Updates), one component each, in the shared parts, with switches (`role="switch"`) for the checkboxes and a tab bar that moves with ← and →. The window's title follows the tab, and a failed save stays on the tab it was made on. Opened for a reason it shows that tab: Rust sends `"show-tab"` (the menu's Accessibility line → Permissions, a failed setup → Voice, a shortcut another app has → General, an update → Updates); otherwise it keeps the tab it was on.
+- **The shortcut recorder**, shared by Settings and setup's new Shortcuts step (setup has five steps): a field with a pencil and "Click to change", "Press keys…" and Esc while recording, ↺ back to the default. The refusals and "used by another app" show under the group, in one wording for both windows. Keys are named with symbols ("⌥[", "⌃⌥↑"), never their codes, in TS (`keyName`) and Rust (`key_name`) alike, and a shortcut another app already has is refused in plain words ("⌃⌥R is used by another app. Choose another shortcut."). Setup's Try it step says so when another app has Read selection's keys, rather than asking for a shortcut that does nothing. Setup's window may pause the shortcuts now, and closing it brings them back, as Settings. A save setup couldn't make shows Rust's refusal, or a plain fallback.
+- **The menu bar dot turns orange** when another app has a shortcut's keys ("⌥Space is used by another app. Open Settings…"), once setup is finished, as Accessibility.
+- **The Highlight tab's preview** draws "reads" as the helper does (Layer.swift's fill, underline and outline, and the band). **The speech model** is a pop-up of our own with Kokoro alone, ready for the multi-model project. **The Voice status** has four tones, blue while starting.
+- **"Next to the pointer" goes:** a saved `"pointer"` reads as next to the text (a serde alias), keeping the rest of the settings. **The Voisynk window goes**, with Open… and its file dialog (`open_text_file`, `tauri-plugin-dialog`); Read clipboard stays.
+- **Checked on the user's Mac** through `tauri dev`, all as expected: the tabs, their icons and the title, with ← and →; recording ⌃⌥R, refusing R alone, Esc, ↺ back to ⌥Space, and the new shortcut working in another app; General's switches and the panel pictures (Top right puts the panel top right); the Highlight preview following the style, the colour while dragging and the band; the Voice status icon, Restart showing blue "Starting" then green, Runs on, Clear cache and the model menu; Permissions, and the menu's Accessibility line opening Settings at Permissions; Updates; setup's "of 5" with the Shortcuts step; a saved `"pointer"` loading as Next to the text; no "Open Voisynk window…", with Read clipboard still reading; every tab in light and dark.
+- **Found while checking:** nothing new.
+
+**Still open:**
+- Phase 2b: the frosted panel with icons, the picker's new hint, removing the last of the old style.
+- The Voice tab's "Clear cache" and "Runs on: CPU / Apple GPU" are technical words on screen (from before this pass): to word plainly, or keep.
+- Rough edges, next batch: "Next to the text" covering the text.
+- The new logo, and the icon moving while reading.
+- From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; `npm run release` doesn't check for the Sentry key; native crash stacks; the Developer ID and notarization; the clean-Mac test; Intel, Windows and Linux; the GitHub token before the first real release.
