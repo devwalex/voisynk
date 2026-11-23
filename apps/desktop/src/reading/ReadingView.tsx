@@ -1,6 +1,9 @@
 import { voiceLabel } from "@voisynk/browser";
 import type { Range as TextRange } from "@voisynk/core";
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "../ui/Icon";
+import { IconButton } from "../ui/IconButton";
+import { Pill } from "../ui/Pill";
 import { EngineActions } from "./EngineActions";
 import { engineActions, reportFor, startingAgain, statusLine } from "./statusLine";
 import { caretAt, clickedOffset, wordAround } from "./text";
@@ -132,55 +135,38 @@ export function ReadingView({
       <div role="status">
         {status && (!compact || problem || healing) && (
           <p className={`reading-status${problem ? " problem" : ""}`}>
+            {problem && <Icon name="warning" />}
             {status}
             <EngineActions actions={engineActions(reading)} problem={reportFor(reading)} />
           </p>
         )}
       </div>
       <div className="reading-controls">
-        <button
-          type="button"
-          title="Previous sentence (←)"
-          aria-label="Previous sentence"
-          onClick={() => reader.previousSentence()}
-        >
-          ⏮
-        </button>
-        <button
-          type="button"
-          title="Play / pause (Space)"
-          aria-label={playing ? "Pause" : "Play"}
+        <IconButton icon="previous" label="Previous sentence" shortcut="←" onClick={() => reader.previousSentence()} />
+        <IconButton
+          icon={playing ? "pause" : "play"}
+          label={playing ? "Pause" : "Play"}
+          shortcut="Space"
           aria-busy={waiting}
           className={`play${waiting ? " waiting" : ""}`}
           onClick={togglePlay}
-        >
-          {playing ? "⏸" : "▶"}
-        </button>
-        <button
-          type="button"
-          title="Next sentence (→)"
-          aria-label="Next sentence"
-          onClick={() => reader.nextSentence()}
-        >
-          ⏭
-        </button>
-        <button type="button" title="Stop" aria-label="Stop" hidden={compact} onClick={() => reader.stop()}>
-          ⏹
-        </button>
-        <select aria-label="Speed" value={state.speed} onChange={(e) => reading.setSpeed(Number(e.target.value))}>
+        />
+        <IconButton icon="next" label="Next sentence" shortcut="→" onClick={() => reader.nextSentence()} />
+        <IconButton icon="stop" label="Stop" hidden={compact} onClick={() => reader.stop()} />
+        <Pill aria-label="Speed" className="speed" value={state.speed} onChange={(e) => reading.setSpeed(Number(e.target.value))}>
           {SPEEDS.map((speed) => (
             <option key={speed} value={speed}>
               {speed}×
             </option>
           ))}
-        </select>
-        <select aria-label="Voice" value={settings?.voice ?? ""} onChange={(e) => reading.setVoice(e.target.value)}>
+        </Pill>
+        <Pill aria-label="Voice" value={settings?.voice ?? ""} onChange={(e) => reading.setVoice(e.target.value)}>
           {voices.map((voice) => (
             <option key={voice} value={voice}>
               {voiceLabel(voice)}
             </option>
           ))}
-        </select>
+        </Pill>
       </div>
     </div>
   );

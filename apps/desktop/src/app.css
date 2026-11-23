@@ -110,11 +110,16 @@ select { background: var(--bg-soft); border: 1px solid var(--border); border-rad
 ::highlight(sentence) { background-color: var(--sentence); }
 ::highlight(word) { background-color: var(--word); color: var(--word-text); }
 .reading-status { margin: 8px 0 0; font-size: 13px; color: var(--text-soft); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; white-space: pre-wrap; animation: fade-in 0.4s ease-out; }
-.reading-status button { white-space: nowrap; }
 .reading-status.problem { color: var(--problem); }
-.reading-controls { display: flex; gap: 6px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
-/* Play is round, so a turning ring can sit around it while speech is on its way. */
-.reading-controls .play { position: relative; width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.reading-status .icon { flex: none; }
+.reading-controls { display: flex; gap: 4px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.reading-controls .icon-button { width: 30px; height: 30px; }
+/* Play is the round blue button, so a turning ring can sit around it while speech is on its way. */
+.reading-controls .play { position: relative; width: 34px; height: 34px; margin: 0 2px; border-radius: 50%; background: var(--accent); color: #fff; }
+.reading-controls .play:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+.reading-controls .play .icon { fill: currentColor; }
+/* Speed and voice sit at the right. */
+.reading-controls .speed { margin-left: auto; }
 .reading-controls .play.waiting::after {
   content: ""; position: absolute; inset: -4px; border-radius: 50%;
   border: 2px solid transparent; border-top-color: var(--accent); border-right-color: var(--accent);
@@ -134,16 +139,17 @@ body.panel { background: transparent; overflow: hidden; }
 @media (prefers-color-scheme: dark) {
   .panel-box { background: color-mix(in srgb, var(--bg) 72%, transparent); }
 }
-.panel-header { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--text-soft); margin-bottom: 6px; cursor: grab; }
-.panel-header span { flex: 1; }
-.panel-header button { border: none; background: none; padding: 0 2px; font-size: 14px; }
-.panel-notice { font-size: 14px; }
+.panel-header { display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--text-soft); margin-bottom: 6px; cursor: grab; }
+/* The icon isn't a drag region of its own, so a drag that starts on it moves the panel too. */
+.panel-source { flex: 1; display: flex; align-items: center; gap: 5px; min-width: 0; }
+.panel-source .icon { width: 12px; height: 12px; pointer-events: none; }
+.panel-header .icon-button, .panel-box .soft-button { width: 24px; height: 24px; color: var(--text-soft); }
+.panel-header .icon-button .icon, .panel-box .soft-button .icon { width: 13px; height: 13px; }
 /* The panel as a bar: while the spoken word is highlighted in the app */
-.panel-box.bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; cursor: grab; }
-.panel-box .bar-button { border: none; background: none; padding: 0 2px; font-size: 14px; }
-.panel-box .arrows { display: block; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: square; }
+.panel-box.bar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; cursor: grab; }
 .reading.compact { flex: 1; min-width: 0; }
 .reading.compact .reading-controls { margin-top: 0; flex-wrap: nowrap; }
+.reading.compact .reading-controls .play { width: 30px; height: 30px; }
 .reading.compact .reading-status { margin-bottom: 8px; }
 .reading.compact select { max-width: 9em; }
 .panel-box [hidden] { display: none; }

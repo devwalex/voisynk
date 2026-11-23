@@ -6,21 +6,11 @@ import { ReadingView } from "../reading/ReadingView";
 import { useReading } from "../reading/useReading";
 import { ReportButton } from "../report/ReportButton";
 import { commands, type HelperError, type HighlightEvent, type ReadPayload } from "../tauri";
+import { Icon } from "../ui/Icon";
+import { IconButton } from "../ui/IconButton";
 import { closeAfterEnd, finish, onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
 
 const MAX_HEIGHT = 480;
-
-/** Two arrows: pointing in (back to the bar) or out (the full panel). */
-function Arrows({ inward }: { inward: boolean }) {
-  const path = inward
-    ? "M20 4 14 10M14 5v5h5M4 20l6-6M5 14h5v5"
-    : "M14 10l6-6M15 4h5v5M10 14l-6 6M4 15v5h5";
-  return (
-    <svg className="arrows" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-      <path d={path} />
-    </svg>
-  );
-}
 
 /**
  * The floating panel: reads what was picked in another app, next to it. While the spoken word is highlighted in that
@@ -176,15 +166,12 @@ export function Panel() {
       onKeyDown={touch}
     >
       <div className="panel-header" data-tauri-drag-region hidden={bar}>
-        <span data-tauri-drag-region>{source ? `From ${source}` : "Voisynk"}</span>
-        {!notice && !problem && (
-          <button type="button" title="Shrink to the bar" aria-label="Shrink to the bar" onClick={() => setHighlight(shrink)}>
-            <Arrows inward />
-          </button>
-        )}
-        <button type="button" title="Close (Esc)" aria-label="Close" onClick={close}>
-          ✕
-        </button>
+        <span className="panel-source" data-tauri-drag-region>
+          <Icon name="app" />
+          {source ? `From ${source}` : "Voisynk"}
+        </span>
+        {!notice && !problem && <IconButton icon="shrink" label="Shrink to the bar" onClick={() => setHighlight(shrink)} />}
+        <IconButton icon="close" label="Close" shortcut="Esc" onClick={close} />
       </div>
       {notice && <p className="panel-notice">{notice}</p>}
       {problem && (
@@ -201,18 +188,8 @@ export function Panel() {
       {!notice && !problem && <ReadingView reading={reading} compact={bar} maxTextHeight={MAX_HEIGHT - 140} />}
       {bar && (
         <>
-          <button
-            type="button"
-            className="bar-button"
-            title="Show the text"
-            aria-label="Show the text"
-            onClick={() => setHighlight(openFull)}
-          >
-            <Arrows inward={false} />
-          </button>
-          <button type="button" className="bar-button" title="Close (Esc)" aria-label="Close" onClick={close}>
-            ✕
-          </button>
+          <IconButton icon="expand" label="Show the text" className="soft-button" onClick={() => setHighlight(openFull)} />
+          <IconButton icon="close" label="Close" shortcut="Esc" className="soft-button" onClick={close} />
         </>
       )}
     </div>
