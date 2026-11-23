@@ -73,6 +73,14 @@ select { background: var(--bg-soft); border: 1px solid var(--border); border-rad
 .tab .icon { width: 18px; height: 18px; }
 .tab.on { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--accent); }
 .tab:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 6px; background: none; color: var(--text); }
+.icon-button .icon { width: 16px; height: 16px; }
+.icon-button:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.icon-button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.pill { position: relative; display: inline-flex; align-items: center; border-radius: 999px; background: color-mix(in srgb, var(--text) 7%, transparent); }
+.pill select { appearance: none; border: none; border-radius: 999px; background: none; padding: 3px 22px 3px 10px; font-size: 12px; cursor: pointer; }
+.pill .icon { position: absolute; right: 8px; width: 11px; height: 11px; color: var(--text-soft); pointer-events: none; }
+.pill:focus-within { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) {
   .switch, .switch::before { transition: none; }
 }
