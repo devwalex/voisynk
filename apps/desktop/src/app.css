@@ -120,8 +120,12 @@ select { background: var(--bg-soft); border: 1px solid var(--border); border-rad
 }
 
 /* The floating panel */
-body.panel { background: transparent; }
-.panel-box { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 12px; margin: 0; }
+/* The window is blurred by macOS (lib.rs panel_effects); the box tints it, and the page never scrolls (the text does). */
+body.panel { background: transparent; overflow: hidden; }
+.panel-box { background: color-mix(in srgb, var(--bg) 78%, transparent); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; margin: 0; }
+@media (prefers-color-scheme: dark) {
+  .panel-box { background: color-mix(in srgb, var(--bg) 72%, transparent); }
+}
 .panel-header { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--text-soft); margin-bottom: 6px; cursor: grab; }
 .panel-header span { flex: 1; }
 .panel-header button { border: none; background: none; padding: 0 2px; font-size: 14px; }

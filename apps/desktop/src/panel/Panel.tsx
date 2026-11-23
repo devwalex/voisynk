@@ -155,7 +155,8 @@ export function Panel() {
   useEffect(() => {
     if (!box.current) return;
     const observer = new ResizeObserver(([entry]) => {
-      const height = Math.min(Math.ceil(entry.borderBoxSize[0].blockSize) + 2, MAX_HEIGHT);
+      // Exactly the box: the window is blurred edge to edge, so any extra would show as a strip without the tint.
+      const height = Math.min(Math.ceil(entry.borderBoxSize[0].blockSize), MAX_HEIGHT);
       void commands.fitPanel(height, entry.target.classList.contains("bar")).catch(() => {});
     });
     observer.observe(box.current);
