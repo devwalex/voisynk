@@ -15,9 +15,6 @@
   --word: #ffe066;
   --word-text: #1d1d1f;
   --sentence: rgba(0, 122, 255, 0.08);
-  /* Today's names, until phase 2 moves every window over: the old windows get the new colours, not the new layout. */
-  --bg-soft: var(--group);
-  --border: var(--button-line);
   color-scheme: light dark;
   font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
@@ -40,8 +37,11 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); }
 button, select, textarea { font: inherit; color: inherit; }
-button { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
-select { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+/* Every button is one of the shared parts (.button, .icon-button) or has its own class: none is left to the browser. */
+button { cursor: pointer; }
+select { background: var(--button); border: 1px solid var(--button-line); border-radius: 6px; padding: 2px 6px; }
+/* A button beside small red text, or in setup's voice strip, is small too. */
+.problem-line .button, .problem-text .button, .setup-problem .button, .reading-status .button, .voice-strip .button { font-size: 12px; padding: 1px 8px; }
 
 /* The shared parts (src/ui) */
 .icon { width: 1em; height: 1em; flex: none; vertical-align: -0.125em; }
@@ -178,8 +178,6 @@ body.picker { background: transparent; }
 /* Settings */
 .settings-window { display: flex; flex-direction: column; height: 100vh; font-size: 13px; }
 .tab-panel { flex: 1; overflow-y: auto; padding: 8px 20px 20px; }
-/* The reading windows' buttons (engine actions, Report) inside Settings' rows, as the shared plain button until phase 2b moves them over. */
-.tab-panel .row-control button:not([class]), .tab-panel .row-label button:not([class]) { background: var(--button); border: 1px solid var(--button-line); border-radius: 6px; padding: 3px 12px; font-size: 13px; }
 .tab-intro { margin: 8px 2px 12px; }
 .group-label { margin: 14px 2px 6px; }
 .problem-text { color: var(--problem); }
@@ -218,7 +216,6 @@ body.setup { background: var(--bg); }
 .strip-line.warn { color: var(--warn); }
 .strip-line.problem { color: var(--problem); }
 .strip-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.voice-strip button { font-size: 12px; padding: 1px 8px; background: var(--button); border: 1px solid var(--button-line); }
 .dots { display: flex; gap: 6px; }
 .dots i { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--text-soft) 35%, transparent); }
 .dots i.on { background: var(--accent); }

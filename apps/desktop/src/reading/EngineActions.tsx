@@ -1,5 +1,6 @@
 import { ReportButton } from "../report/ReportButton";
 import { commands } from "../tauri";
+import { Button } from "../ui/Button";
 import type { EngineAction } from "./statusLine";
 
 const BUTTONS: Record<Exclude<EngineAction, "report">, { label: string; run: () => Promise<void> }> = {
@@ -17,9 +18,9 @@ export function EngineActions({ actions, problem = null }: { actions: EngineActi
         action === "report" ? (
           <ReportButton key={action} problem={problem} />
         ) : (
-          <button key={action} type="button" onClick={() => void BUTTONS[action].run()}>
+          <Button key={action} onClick={() => void BUTTONS[action].run()}>
             {BUTTONS[action].label}
-          </button>
+          </Button>
         ),
       )}
     </>
