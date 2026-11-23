@@ -136,8 +136,11 @@ export function ReadingView({
         {status && (!compact || problem || healing) && (
           <p className={`reading-status${problem ? " problem" : ""}`}>
             {problem && <Icon name="warning" />}
-            {status}
-            <EngineActions actions={engineActions(reading)} problem={reportFor(reading)} />
+            {/* The words and the buttons wrap beside the icon, which stays by the first line. */}
+            <span className="reading-status-text">
+              {status}
+              <EngineActions actions={engineActions(reading)} problem={reportFor(reading)} />
+            </span>
           </p>
         )}
       </div>

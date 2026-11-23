@@ -80,7 +80,9 @@ select { background: var(--button); border: 1px solid var(--button-line); border
 .pill { position: relative; display: inline-flex; align-items: center; border-radius: 999px; background: color-mix(in srgb, var(--text) 7%, transparent); }
 .pill select { appearance: none; border: none; border-radius: 999px; background: none; padding: 3px 22px 3px 10px; font-size: 12px; cursor: pointer; }
 .pill .icon { position: absolute; right: 8px; width: 11px; height: 11px; color: var(--text-soft); pointer-events: none; }
-.pill:focus-within { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+/* The ring goes round the pill, and only for the keyboard, as on the other buttons. */
+.pill select:focus { outline: none; }
+.pill:has(select:focus-visible) { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) {
   .switch, .switch::before { transition: none; }
 }
@@ -109,9 +111,11 @@ select { background: var(--button); border: 1px solid var(--button-line); border
 .reading-text { font-size: 17px; line-height: 1.6; white-space: pre-wrap; overflow-y: auto; cursor: pointer; }
 ::highlight(sentence) { background-color: var(--sentence); }
 ::highlight(word) { background-color: var(--word); color: var(--word-text); }
-.reading-status { margin: 8px 0 0; font-size: 13px; color: var(--text-soft); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; white-space: pre-wrap; animation: fade-in 0.4s ease-out; }
+/* The icon beside the first line; the words and the buttons wrap beside it (a 13px icon, 2px down, in a 1.35 line). */
+.reading-status { margin: 8px 0 0; font-size: 13px; line-height: 1.35; color: var(--text-soft); display: flex; gap: 6px; align-items: flex-start; white-space: pre-wrap; animation: fade-in 0.4s ease-out; }
+.reading-status > .icon { margin-top: 2px; }
+.reading-status-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .reading-status.problem { color: var(--problem); }
-.reading-status .icon { flex: none; }
 .reading-controls { display: flex; gap: 4px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
 .reading-controls .icon-button { width: 30px; height: 30px; }
 /* Play is the round blue button, so a turning ring can sit around it while speech is on its way. */
@@ -140,8 +144,8 @@ body.panel { background: transparent; overflow: hidden; }
   .panel-box { background: color-mix(in srgb, var(--bg) 72%, transparent); }
 }
 .panel-header { display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--text-soft); margin-bottom: 6px; cursor: grab; }
-/* The icon isn't a drag region of its own, so a drag that starts on it moves the panel too. */
 .panel-source { flex: 1; display: flex; align-items: center; gap: 5px; min-width: 0; }
+/* A press on the icon lands on the span: Tauri drags only when the element pressed is the drag region itself. */
 .panel-source .icon { width: 12px; height: 12px; pointer-events: none; }
 .panel-header .icon-button, .panel-box .soft-button { width: 24px; height: 24px; color: var(--text-soft); }
 .panel-header .icon-button .icon, .panel-box .soft-button .icon { width: 13px; height: 13px; }
@@ -153,6 +157,11 @@ body.panel { background: transparent; overflow: hidden; }
 .panel-problem-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .panel-problem-actions:empty { display: none; }
 /* The panel as a bar: while the spoken word is highlighted in the app */
+/* The full panel never grows past the window's 480 (Panel.tsx MAX_HEIGHT): the text gives up the room a long status line
+   takes, and scrolls, so the controls are never cut off (the page itself doesn't scroll). */
+.panel-box:not(.bar) { display: flex; flex-direction: column; max-height: 480px; }
+.reading:not(.compact) { display: flex; flex-direction: column; min-height: 0; }
+.reading-text { min-height: 0; }
 .panel-box.bar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; cursor: grab; }
 .reading.compact { flex: 1; min-width: 0; }
 .reading.compact .reading-controls { margin-top: 0; flex-wrap: nowrap; }

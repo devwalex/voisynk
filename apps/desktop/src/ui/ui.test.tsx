@@ -39,6 +39,12 @@ describe("the shared parts", () => {
     expect(html).not.toContain('type="submit"');
   });
 
+  it("passes the rest on to the button: hidden, busy", () => {
+    const html = renderToStaticMarkup(<IconButton icon="stop" label="Stop" hidden aria-busy />);
+    expect(html).toContain('hidden=""');
+    expect(html).toContain('aria-busy="true"');
+  });
+
   it("keeps the progress bar inside its track", () => {
     expect(renderToStaticMarkup(<Progress label="p" value={-5} max={200} />)).toContain("width:0%");
     const over = renderToStaticMarkup(<Progress label="p" value={300} max={200} />);
@@ -83,7 +89,9 @@ describe("the shared parts", () => {
 
   it("names a button that is only an icon, and says its key in the tooltip", () => {
     const html = renderToStaticMarkup(<IconButton icon="close" label="Close" shortcut="Esc" />);
-    expect(html).toMatch(/^<button type="button" class="icon-button" aria-label="Close" title="Close \(Esc\)">/);
+    expect(html).toMatch(/^<button [^>]*class="icon-button"/);
+    expect(html).toContain('aria-label="Close"');
+    expect(html).toContain('title="Close (Esc)"');
     expect(html).toContain('aria-hidden="true"');
     expect(renderToStaticMarkup(<IconButton icon="stop" label="Stop" />)).toContain('title="Stop"');
   });
@@ -100,7 +108,7 @@ describe("the shared parts", () => {
         <option value={1}>1×</option>
       </Pill>,
     );
-    expect(html).toMatch(/^<span class="pill"><select aria-label="Speed">/);
+    expect(html).toMatch(/^<span class="pill"><select [^>]*aria-label="Speed"/);
     expect(html).toContain("<option value=\"1\" selected=\"\">1×</option>");
     expect(html).toContain('aria-hidden="true"'); // the chevron
   });

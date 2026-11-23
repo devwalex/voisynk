@@ -24,7 +24,7 @@
 ## Changes from the spec
 
 1. **The panel window is made transparent.** The spec says it "already" is, but only its page is: the window builder has no `.transparent(true)`, which the blur needs.
-2. **The blur's material is `Popover`**, which follows light and dark, kept **active while another app is active**. The panel never takes focus, and by default the blur greys out in an inactive window. If the Mac check finds it too grey or tinted, `UnderWindowBackground` is the fallback (one word in `panel_effects`).
+2. **The blur's material is `Popover`**, which follows light and dark, kept **active while another app is active**. The panel never takes focus, and by default the blur greys out in an inactive window. If the Mac check finds it too grey or tinted, `UnderWindowBackground` is the fallback (one word in `panel_effects`). **Built:** the user looked at Popover on the Mac and chose to try another; the panel uses `UnderWindowBackground` (cdecbe3).
 3. **The panel window is sized to its box exactly.** Today it's 2 px taller (`+ 2` in `Panel.tsx`), which would show as an untinted strip of blur under the box. The page doesn't scroll (`overflow: hidden`), so the 2 px aren't needed.
 4. **The reading text stays at 17 px.** The mockup's 15 px was drawn small to fit the preview.
 5. **The panel's Report is a link, still saying "Report",** as everywhere else (the mockup said "Report this problem").
@@ -953,7 +953,7 @@ Then say what each step showed.
 
 Spec: `docs/superpowers/specs/2026-11-17-ui-pass-design.md` §7, §9, §12; plan: `docs/superpowers/plans/2026-11-23-ui-pass-phase-2b.md`. This finishes the UI pass.
 
-- **The panel is frosted:** its window is transparent with macOS's behind-window blur (`panel_effects`: the Popover material, kept active since the panel never takes focus, with a 12 pt corner), and the box tints it (78 % of the background in light, 72 % in dark). The window is now exactly the box's height (it was 2 px taller), so no strip without the tint shows.
+- **The panel is frosted:** its window is transparent with macOS's behind-window blur (`panel_effects`: the under-window material (Popover was tried first; the user preferred this), kept active since the panel never takes focus, with a 12 pt corner), and the box tints it (78 % of the background in light, 72 % in dark). The window is now exactly the box's height (it was 2 px taller), so no strip without the tint shows.
 - **The panel's controls are icons** (shared `IconButton`, named by its label, with its key in the tooltip); play is the round blue button with the turning ring; speed and voice are pills (shared `Pill`, still native selects). The header has an icon before "From …"; the notice an info icon; a problem a warning icon, Open Settings, and Report as a link. A red status line has the warning icon too.
 - **The picker's hint** is one dark box with an icon on each line, Esc as a key cap, and the "keep the page still" note smaller and softer; the screen dims a little more and the box is system blue with round corners.
 - **The last of the old style goes:** Report and the engine buttons are the shared `Button` everywhere, so `--bg-soft`, `--border`, the browser's default button look and the Settings stopgap are gone.

@@ -145,8 +145,10 @@ export function Panel() {
   useEffect(() => {
     if (!box.current) return;
     const observer = new ResizeObserver(([entry]) => {
-      // Exactly the box: the window is blurred edge to edge, so any extra would show as a strip without the tint.
-      const height = Math.min(Math.ceil(entry.borderBoxSize[0].blockSize), MAX_HEIGHT);
+      // Exactly the box, to the screen's pixel: the window is blurred edge to edge, so any extra would show as a strip
+      // without the tint.
+      const scale = window.devicePixelRatio || 1;
+      const height = Math.min(Math.ceil(entry.borderBoxSize[0].blockSize * scale) / scale, MAX_HEIGHT);
       void commands.fitPanel(height, entry.target.classList.contains("bar")).catch(() => {});
     });
     observer.observe(box.current);
