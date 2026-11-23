@@ -213,7 +213,7 @@ fn float_everywhere(_window: &WebviewWindow) {}
 /// The panel's frosted background (spec §7): macOS's blur of what's behind the window, with the panel box's 12 pt
 /// corner. Kept on while another app is active: the panel never takes focus, and the blur would otherwise turn grey.
 fn panel_effects() -> WindowEffectsConfig {
-    EffectsBuilder::new().effect(Effect::Popover).state(EffectState::Active).radius(12.0).build()
+    EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::Active).radius(12.0).build()
 }
 
 fn create_windows(app: &AppHandle) -> tauri::Result<()> {
@@ -1502,7 +1502,7 @@ mod tests {
     #[test]
     fn the_panel_is_frosted_and_rounded_even_while_another_app_is_active() {
         let effects = panel_effects();
-        assert_eq!(effects.effects, vec![Effect::Popover]);
+        assert_eq!(effects.effects, vec![Effect::UnderWindowBackground]);
         assert_eq!(effects.state, Some(EffectState::Active));
         assert_eq!(effects.radius, Some(12.0));
     }
