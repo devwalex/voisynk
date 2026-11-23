@@ -1,8 +1,7 @@
-// Where the panel shows, as setup's Panel step and (in phase 2) Settings offer it: next to the text, or a corner.
+// Where the panel shows, as setup's Panel step and Settings' General tab offer it: next to the text, or a corner.
 import type { PanelPosition } from "../tauri";
 
-/** A position that's offered: "pointer" is going (phase 2) and isn't. */
-export type Choice = Exclude<PanelPosition, "pointer">;
+export type Choice = PanelPosition;
 
 export const POSITIONS: { value: Choice; label: string; detail?: string }[] = [
   { value: "text", label: "Next to the text", detail: "Just below what you selected" },
@@ -11,11 +10,6 @@ export const POSITIONS: { value: Choice; label: string; detail?: string }[] = [
   { value: "bottom-left", label: "Bottom left" },
   { value: "bottom-right", label: "Bottom right" },
 ];
-
-/** The picture selected for a saved position: next to the pointer shows as next to the text, where it's going. */
-export function shown(position: PanelPosition): Choice {
-  return position === "pointer" ? "text" : position;
-}
 
 /** The choice an arrow key moves to, as in any radio group (round from the last to the first); null for other keys. */
 export function moved(current: Choice, key: string): Choice | null {

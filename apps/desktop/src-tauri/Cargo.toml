@@ -18,7 +18,6 @@ tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-store = "2"
 tauri-plugin-clipboard-manager = "2"
-tauri-plugin-dialog = "2"
 # One copy only: a second launch opens the running copy's Settings and quits.
 tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }

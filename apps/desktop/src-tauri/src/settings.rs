@@ -234,6 +234,14 @@ mod tests {
     }
 
     #[test]
+    fn next_to_the_pointer_loads_as_next_to_the_text_keeping_the_rest() {
+        // "pointer" was a choice until the UI pass: a settings file that has it still loads, and only it changes.
+        let settings = from_stored(Some(json!({ "panelPosition": "pointer", "autoplay": false })));
+        assert_eq!(settings.panel_position, PanelPosition::Text);
+        assert!(!settings.autoplay);
+    }
+
+    #[test]
     fn has_the_documented_defaults() {
         let settings = Settings::default();
         assert_eq!(settings.voice, "af_heart");

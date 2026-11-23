@@ -45,8 +45,8 @@ export interface Shortcuts {
   pickFromScreen: string;
 }
 
-/** Where the panel goes: next to the picked text, next to the pointer, or a corner of the screen. */
-export type PanelPosition = "text" | "pointer" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
+/** Where the panel goes: next to the picked text, or a corner of the screen. */
+export type PanelPosition = "text" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 /** How the spoken word is drawn on the app's text. */
 export type HighlightStyle = "fill" | "underline" | "outline";
@@ -135,13 +135,6 @@ export interface ReadPayload {
   highlight: number | null;
 }
 
-/** The file picked in the reader's Open… dialog. */
-export interface OpenedFile {
-  name: string;
-  text: string;
-  format: "text" | "markdown";
-}
-
 /** What the report window shows (report_preview): the report as it will be sent, without the note; that the problem is
  * too old to report; or nothing asked for yet. `crash`: it's about the last run quitting unexpectedly. */
 export type Preview =
@@ -177,15 +170,13 @@ export const commands = {
   getSettings: () => invoke<Settings>("get_settings"),
   /** Rejects with { error, problem, settings } when a change couldn't be applied: `settings` is what was saved. */
   updateSettings: (next: Settings) => invoke<Settings>("update_settings", { next }),
-  /** While Settings records a shortcut: both are unregistered, so pressing one is recorded rather than run. */
+  /** While Settings or setup records a shortcut: both are unregistered, so pressing one is recorded rather than run. */
   pauseShortcuts: () => invoke<void>("pause_shortcuts"),
-  /** Registers them again (also done by Rust when the Settings window hides). */
+  /** Registers them again when recording stops (Rust also does it when Settings or setup closes). */
   resumeShortcuts: () => invoke<void>("resume_shortcuts"),
   permissions: () => invoke<Permissions>("permissions"),
   openPermissionSettings: (code: string) => invoke<void>("open_permission_settings", { code }),
   pickerDone: (rect: Rect | null) => invoke<void>("picker_done", { rect }),
-  /** Shows the Open… dialog; null when cancelled. */
-  openTextFile: () => invoke<OpenedFile | null>("open_text_file"),
   /** The spoken word and its sentence, for highlight session `session`; null hides that part. */
   highlightWord: (session: number, word: Span | null, sentence: Span | null) =>
     invoke<void>("highlight_word", { session, word, sentence }),

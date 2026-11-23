@@ -4,6 +4,8 @@ import { plainCache } from "../reading/plain";
 import type { Shown } from "../reading/statusLine";
 import { ReportButton } from "../report/ReportButton";
 import { message, problemLog, type EngineStatus } from "../tauri";
+import { Button } from "../ui/Button";
+import { Group, Row } from "../ui/Group";
 import { cacheSummary, type CacheState } from "./cache";
 
 // Not the reading windows' UNREACHABLE: there, Restart is below the message; in Settings it is above this row.
@@ -80,21 +82,22 @@ export function CacheRow({ engine }: { engine: EngineStatus }) {
 
   return (
     <>
-      <div className="settings-row">
-        <span>{summary.line}</span>
-        <button type="button" aria-disabled={!summary.canClear || clearing} onClick={() => void clear()}>
-          {clearing ? "Clearing…" : "Clear cache"}
-        </button>
-      </div>
+      <Group>
+        <Row label={summary.line}>
+          <Button aria-disabled={!summary.canClear || clearing} onClick={() => void clear()}>
+            {clearing ? "Clearing…" : "Clear cache"}
+          </Button>
+        </Row>
+      </Group>
       <div role="status">
         {summary.notes.map((note) => (
-          <p key={note} className="settings-hint">
+          <p key={note} className="group-note">
             {note}
           </p>
         ))}
       </div>
       {summary.problem && (
-        <p className="settings-problem settings-refusal" role="alert">
+        <p className="problem-line" role="alert">
           {summary.problem} <ReportButton problem={logged?.shown === summary.problem ? logged.problem : null} />
         </p>
       )}

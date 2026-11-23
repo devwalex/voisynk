@@ -1,17 +1,18 @@
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import type { Shown } from "../reading/statusLine";
-import { oneAtATime } from "../settings/saves";
+import { oneAtATime, refusal } from "../settings/saves";
 import { commands, logDetail, logProblem, message, problemOf, type EngineStatus, type Settings } from "../tauri";
-import type { Choice } from "../ui/positions";
 
 export interface SetupState {
   engine: EngineStatus;
   /** Null until loaded. */
   settings: Settings | null;
-  /** Save where the panel shows: shown at once, sent one at a time (the last choice winning). */
-  savePanelPosition: (next: Choice) => void;
-  /** The last panel position save failed: what to say, and the problem it was logged as. */
+  /** Save `changes` from the Panel or Shortcuts step: shown at once, sent one at a time (the last change winning). */
+  save: (step: "panel" | "shortcuts", changes: Partial<Settings>) => void;
+  /** Forget the last failed save (a new step shows). */
+  clearSaveProblem: () => void;
+  /** The last save failed: what to say, and the problem it was logged as. */
   saveProblem: Shown | null;
   /** The voice's status or the settings couldn't be had: what to say, and the problem it was logged as. */
   problem: Shown | null;
@@ -34,11 +35,14 @@ export function useSetup(): SetupState {
     setSettings(next);
     setSettingsProblem(null);
   };
+  /** Which step the last save came from: a failure that Rust didn't explain says what couldn't be saved. */
+  const saving = useRef<"panel" | "shortcuts">("panel");
   // One queue for the window's life: a choice waiting to be sent stays on screen over what an event brings meanwhile.
   const [saves] = useState(() =>
     oneAtATime(commands.updateSettings, show, (err) => {
       logDetail(message(err));
-      setSaveProblem({ shown: "Couldn't save where the panel shows. Try again.", problem: problemOf(err) });
+      const fallback = saving.current === "panel" ? "Couldn't save where the panel shows. Try again." : "Couldn't save the shortcut. Try again.";
+      setSaveProblem({ shown: refusal(err) ?? fallback, problem: problemOf(err) });
     }),
   );
 
@@ -90,12 +94,13 @@ export function useSetup(): SetupState {
     };
   }, []);
 
-  const savePanelPosition = (next: Choice) => {
+  const save = (step: "panel" | "shortcuts", changes: Partial<Settings>) => {
     if (!latest.current) return;
+    saving.current = step;
     setSaveProblem(null);
-    show({ ...latest.current, panelPosition: next }); // shown at once; a refusal puts back what Rust kept
-    saves.save(latest.current, { panelPosition: next });
+    show({ ...latest.current, ...changes }); // shown at once; a refusal puts back what Rust kept
+    saves.save(latest.current, changes);
   };
 
-  return { engine, settings, savePanelPosition, saveProblem, problem: statusProblem ?? settingsProblem, readings };
+  return { engine, settings, save, clearSaveProblem: () => setSaveProblem(null), saveProblem, problem: statusProblem ?? settingsProblem, readings };
 }

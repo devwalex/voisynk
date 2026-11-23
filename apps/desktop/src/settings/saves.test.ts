@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Settings } from "../tauri";
-import { oneAtATime } from "./saves";
+import { oneAtATime, refusal } from "./saves";
 
 const base: Settings = {
   voice: "af_heart",
@@ -121,5 +121,14 @@ describe("Settings' saves", () => {
     await settle();
     saves.save({ ...base, autoplay: false }, { speed: 2 });
     expect(sent).toEqual([{ ...base, autoplay: false }, { ...base, autoplay: false, speed: 2 }]);
+  });
+});
+
+describe("refusal", () => {
+  it("is what Rust said when it refused a save, and null for any other failure", () => {
+    const refused = { error: "Both shortcuts can't be the same. Choose another one.", problem: null, settings: {} };
+    expect(refusal(refused)).toBe("Both shortcuts can't be the same. Choose another one.");
+    expect(refusal("the window went away")).toBeNull();
+    expect(refusal(new Error("x"))).toBeNull();
   });
 });

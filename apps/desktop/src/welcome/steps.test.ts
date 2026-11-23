@@ -6,21 +6,22 @@ const files = { state: "installing", step: "files", done: 312_400_000, total: 33
 const ready = { state: "ready", url: "http://127.0.0.1:1" } as const;
 
 describe("the steps", () => {
-  it("are Welcome, Permissions, Panel and Try it", () => {
-    expect(STEPS).toEqual(["welcome", "permissions", "panel", "try"]);
-    expect(stepCount(1)).toBe("Step 2 of 4");
+  it("are Welcome, Permissions, Panel, Shortcuts and Try it", () => {
+    expect(STEPS).toEqual(["welcome", "permissions", "panel", "shortcuts", "try"]);
+    expect(stepCount(1)).toBe("Step 2 of 5");
   });
 
   it("offer Back after the first, and Continue until the last", () => {
     expect(footer(0, { state: "starting" })).toEqual({ back: false, forward: "Continue" });
     expect(footer(1, { state: "starting" })).toEqual({ back: true, forward: "Continue" });
     expect(footer(2, ready)).toEqual({ back: true, forward: "Continue" });
+    expect(footer(3, ready)).toEqual({ back: true, forward: "Continue" });
   });
 
   it("end with Finish while the voice isn't ready, and Done once it is", () => {
-    expect(footer(3, files)).toEqual({ back: true, forward: "Finish" });
-    expect(footer(3, { state: "failed", error: "x" })).toEqual({ back: true, forward: "Finish" });
-    expect(footer(3, ready)).toEqual({ back: true, forward: "Done" });
+    expect(footer(4, files)).toEqual({ back: true, forward: "Finish" });
+    expect(footer(4, { state: "failed", error: "x" })).toEqual({ back: true, forward: "Finish" });
+    expect(footer(4, ready)).toEqual({ back: true, forward: "Done" });
   });
 });
 

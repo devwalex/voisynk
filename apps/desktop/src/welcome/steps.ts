@@ -2,11 +2,10 @@
 import { setupCount, welcomeLine } from "../reading/setup";
 import type { EngineStatus } from "../tauri";
 
-/** Phase 2 adds "shortcuts" before "try". */
-export const STEPS = ["welcome", "permissions", "panel", "try"] as const;
+export const STEPS = ["welcome", "permissions", "panel", "shortcuts", "try"] as const;
 export type StepId = (typeof STEPS)[number];
 
-/** "Step 2 of 4", for step `index` (from 0). */
+/** "Step 2 of 5", for step `index` (from 0). */
 export function stepCount(index: number): string {
   return `Step ${index + 1} of ${STEPS.length}`;
 }

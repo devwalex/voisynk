@@ -1,59 +1,27 @@
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
-import { EngineActions } from "../reading/EngineActions";
-import { engineSummary } from "../reading/setup";
 import { ReportButton } from "../report/ReportButton";
-import { settingsActions, waitingForInternet } from "../reading/statusLine";
-import {
-  commands,
-  logProblem,
-  message,
-  problemOf,
-  type EngineStatus,
-  type HighlightSettings,
-  type HighlightStyle,
-  type PanelPosition,
-  type Settings,
-  type Shortcuts,
-} from "../tauri";
-import { recordKey, shortcutLabel, takenByTheOther, unavailableNotice } from "./accelerator";
-import { CacheRow } from "./CacheRow";
-import { PermissionList } from "./PermissionList";
+import { commands, logProblem, message, problemOf, type EngineStatus, type HighlightSettings, type Settings } from "../tauri";
+import { TabBar } from "../ui/TabBar";
+import { GeneralTab } from "./GeneralTab";
+import { HighlightTab } from "./HighlightTab";
+import { PermissionsTab } from "./PermissionsTab";
 import { oneAtATime } from "./saves";
-import { UpdatesSection } from "./UpdatesSection";
-
-const POSITIONS: { value: PanelPosition; label: string }[] = [
-  { value: "text", label: "Next to the text" },
-  { value: "pointer", label: "Next to the pointer" },
-  { value: "top-left", label: "Top left" },
-  { value: "top-right", label: "Top right" },
-  { value: "bottom-left", label: "Bottom left" },
-  { value: "bottom-right", label: "Bottom right" },
-];
-
-const STYLES: { value: HighlightStyle; label: string }[] = [
-  { value: "fill", label: "Fill" },
-  { value: "underline", label: "Underline" },
-  { value: "outline", label: "Outline" },
-];
-
-const SHORTCUTS: { key: keyof Shortcuts; label: string }[] = [
-  { key: "readSelection", label: "Read selection" },
-  { key: "pickFromScreen", label: "Pick from screen" },
-];
+import { asTab, TABS, tabTitle, type TabId } from "./tabs";
+import { UpdatesTab } from "./UpdatesTab";
+import { VoiceTab } from "./VoiceTab";
 
 /**
- * Settings: the two shortcuts, reading, the highlight in the app, where the engine runs, its speech cache, launch at
- * login, updates, and the permissions.
+ * Settings, in five tabs: General, Highlight, Voice, Permissions and Updates. Opened for a reason (the menu's top line,
+ * an update), it shows that reason's tab ("show-tab"); otherwise the one it was on. The window's title follows the tab.
  */
 export function SettingsWindow() {
   const [settings, setSettings] = useState<Settings | null>(null);
   // What's on screen, at once: two quick changes each build on the one before, not on the last render.
   const latest = useRef<Settings | null>(null);
   const [engine, setEngine] = useState<EngineStatus>({ state: "starting" });
-  const [recording, setRecording] = useState<keyof Shortcuts | null>(null);
-  const recordingButton = useRef<HTMLButtonElement | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [tab, setTab] = useState<TabId>("general");
   const [problem, setProblem] = useState<string | null>(null);
   /** The problem behind `problem`, when it can be reported. */
   const [problemId, setProblemId] = useState<number | null>(null);
@@ -90,17 +58,29 @@ export function SettingsWindow() {
         heard = true;
         setEngine(event.payload);
       }),
+      listen<string>("show-tab", (event) => {
+        const next = asTab(event.payload);
+        if (next) setTab(next);
+      }),
     ];
     // Listen first, then ask: a change in between is then heard rather than lost.
     void Promise.all(stops)
       .then(() => commands.engineStatus())
       .then((status) => live && !heard && setEngine(status))
-      .catch(() => {}); // the status line stays at "starting" until an event arrives
+      .catch(() => {}); // the status stays at "starting" until an event arrives
     return () => {
       live = false;
       for (const stop of stops) void stop.then((unlisten) => unlisten());
     };
   }, []);
+
+  useEffect(() => {
+    setProblem(null); // a failed save belongs to the tab it was made on
+    setProblemId(null);
+    void getCurrentWindow()
+      .setTitle(tabTitle(tab))
+      .catch(() => {});
+  }, [tab]);
 
   function save(changes: Partial<Settings>) {
     if (!latest.current) return;
@@ -116,7 +96,7 @@ export function SettingsWindow() {
   }
 
   // The colour picker reports every step of a drag: the colour is saved (and sent to a reading under way) once it
-  // rests for 150 ms.
+  // rests for 150 ms. Kept here, so switching tabs mid-drag doesn't lose it.
   const [color, setColor] = useState<string | null>(null);
   useEffect(() => {
     if (color === null) return;
@@ -127,209 +107,23 @@ export function SettingsWindow() {
     return () => clearTimeout(timer);
   }, [color]);
 
-  useEffect(() => {
-    if (!recording) return;
-    // While recording, the shortcuts are paused: pressing one records it rather than reading.
-    void commands.pauseShortcuts().catch(() => {});
-    const stop = () => setRecording(null);
-    const onKey = (event: KeyboardEvent) => {
-      event.preventDefault();
-      const recorded = recordKey(event);
-      if (recorded.kind === "cancel") return stop();
-      if (recorded.kind === "refused") return setRefusal(recorded.reason);
-      if (recorded.kind === "wait" || !latest.current) return;
-      const taken = takenByTheOther(latest.current.shortcuts, recording, recorded.keys);
-      if (taken) return setRefusal(taken);
-      stop();
-      save({ shortcuts: { ...latest.current.shortcuts, [recording]: recorded.keys } });
-    };
-    // WebKit doesn't focus a button on a click, so the button's onBlur rarely fires: a click anywhere else ends it too.
-    const onPointer = (event: PointerEvent) => {
-      if (!(event.target instanceof Node && recordingButton.current?.contains(event.target))) stop();
-    };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("pointerdown", onPointer);
-    window.addEventListener("blur", stop);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("pointerdown", onPointer);
-      window.removeEventListener("blur", stop);
-      void commands.resumeShortcuts().catch(() => {});
-    };
-  }, [recording]);
-
-  if (!settings) {
-    return problem ? (
-      <div className="settings-page">
-        <p className="settings-problem" role="alert">
-          {problem} <ReportButton problem={problemId} />
-        </p>
-      </div>
-    ) : null;
-  }
-  const settingUp = engine.state === "installing";
+  const problemLine = problem && (
+    <p className="problem-line" role="alert">
+      {problem} <ReportButton problem={problemId} />
+    </p>
+  );
+  if (!settings) return problemLine ? <div className="tab-panel">{problemLine}</div> : null;
   return (
-    <div className="settings-page">
-      <h2>Shortcuts</h2>
-      {SHORTCUTS.map(({ key, label }) => {
-        const notice = recording === key ? null : unavailableNotice(settings, key);
-        return (
-          <div key={key}>
-            <div className="settings-row">
-              <span>{label}</span>
-              <button
-                type="button"
-                ref={recording === key ? recordingButton : undefined}
-                aria-pressed={recording === key}
-                aria-label={
-                  recording === key
-                    ? `${label} shortcut: press the keys, or Esc to cancel`
-                    : `${label} shortcut, ${shortcutLabel(settings.shortcuts[key])}. Press to change`
-                }
-                onClick={() => {
-                  setRefusal(null);
-                  setRecording(key);
-                }}
-                onBlur={() => setRecording(null)}
-              >
-                {recording === key ? "Press the keys… (Esc cancels)" : shortcutLabel(settings.shortcuts[key])}
-              </button>
-            </div>
-            {recording === key && refusal && (
-              <p className="settings-problem settings-refusal" role="alert">
-                {refusal}
-              </p>
-            )}
-            {notice && (
-              <p className="settings-problem settings-refusal" role="alert">
-                {notice}
-              </p>
-            )}
-          </div>
-        );
-      })}
-
-      <h2>Reading</h2>
-      <div className="settings-row">
-        <label>
-          <input type="checkbox" checked={settings.autoplay} onChange={(e) => save({ autoplay: e.target.checked })} /> Start
-          reading as soon as text is picked
-        </label>
+    <div className="settings-window">
+      <TabBar label="Settings" tabs={TABS} value={tab} onChange={setTab} panelId="tab-panel" />
+      <div className="tab-panel" id="tab-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === "general" && <GeneralTab settings={settings} save={save} />}
+        {tab === "highlight" && <HighlightTab settings={settings} save={save} saveHighlight={saveHighlight} color={color} setColor={setColor} />}
+        {tab === "voice" && <VoiceTab settings={settings} save={save} engine={engine} />}
+        {tab === "permissions" && <PermissionsTab />}
+        {tab === "updates" && <UpdatesTab automatic={settings.checkForUpdates} onAutomatic={(on) => save({ checkForUpdates: on })} />}
+        {problemLine}
       </div>
-      <div className="settings-row">
-        <label htmlFor="panel-position">Show the panel</label>
-        <select
-          id="panel-position"
-          value={settings.panelPosition}
-          onChange={(e) => save({ panelPosition: e.target.value as PanelPosition })}
-        >
-          {POSITIONS.map(({ value, label }) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <h2>Highlight in the app</h2>
-      <div className="settings-row">
-        <label>
-          <input
-            type="checkbox"
-            checked={settings.highlight.enabled}
-            onChange={(e) => saveHighlight({ enabled: e.target.checked })}
-          />{" "}
-          Highlight the spoken word in the app the text came from
-        </label>
-      </div>
-      <div className="settings-row">
-        <label htmlFor="highlight-style">Style</label>
-        <select
-          id="highlight-style"
-          value={settings.highlight.style}
-          disabled={!settings.highlight.enabled}
-          onChange={(e) => saveHighlight({ style: e.target.value as HighlightStyle })}
-        >
-          {STYLES.map(({ value, label }) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="settings-row">
-        <label htmlFor="highlight-color">Colour</label>
-        <input
-          id="highlight-color"
-          type="color"
-          value={color ?? settings.highlight.color}
-          disabled={!settings.highlight.enabled}
-          onChange={(e) => setColor(e.target.value)}
-        />
-      </div>
-      <div className="settings-row">
-        <label>
-          <input
-            type="checkbox"
-            checked={settings.highlight.sentenceBand}
-            disabled={!settings.highlight.enabled}
-            onChange={(e) => saveHighlight({ sentenceBand: e.target.checked })}
-          />{" "}
-          Show a band over the sentence being read
-        </label>
-      </div>
-
-      <h2>Speech engine</h2>
-      <div className="settings-row">
-        <label htmlFor="device">Runs on</label>
-        {/* Changing it restarts the engine, which would cancel and restart the setup: it waits until the voice is set up. */}
-        <select
-          id="device"
-          value={settings.device}
-          disabled={settingUp}
-          aria-describedby={settingUp ? "device-hint" : undefined}
-          onChange={(e) => save({ device: e.target.value as Settings["device"] })}
-        >
-          <option value="auto">Auto</option>
-          <option value="cpu">CPU</option>
-          <option value="mps">Apple GPU</option>
-        </select>
-      </div>
-      {settingUp && (
-        <p id="device-hint" className="settings-hint">
-          This can be changed once the voice is set up.
-        </p>
-      )}
-      <div className="settings-row">
-        <span>
-          Status: {engineSummary(engine)}
-          {(engine.state === "failed" || engine.state === "installFailed") && <span className="settings-problem"> · {engine.error}</span>}
-          {engine.state === "waitingForInternet" && <span className="settings-soft"> · {waitingForInternet(engine.update)}</span>}
-        </span>
-        <span className="engine-actions">
-          <EngineActions
-            actions={settingsActions(engine)}
-            problem={engine.state === "failed" || engine.state === "installFailed" ? engine.problem : null}
-          />
-        </span>
-      </div>
-      <CacheRow engine={engine} />
-      <div className="settings-row">
-        <label>
-          <input type="checkbox" checked={settings.launchAtLogin} onChange={(e) => save({ launchAtLogin: e.target.checked })} />{" "}
-          Launch at login
-        </label>
-      </div>
-
-      <UpdatesSection automatic={settings.checkForUpdates} onAutomatic={(on) => save({ checkForUpdates: on })} />
-
-      <h2>Permissions</h2>
-      <PermissionList />
-      {problem && (
-        <p className="settings-problem" role="alert">
-          {problem} <ReportButton problem={problemId} />
-        </p>
-      )}
     </div>
   );
 }
