@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { commands, type Rect } from "../tauri";
 import { clamp, dragBox } from "./drag";
 import { focusWatch } from "./focus";
+import { PickerHint } from "./PickerHint";
 
 /** Where the pointer is, kept inside the window: a drag can end past its edge, or on another display. */
 const at = (e: PointerEvent) => clamp({ x: e.clientX, y: e.clientY }, { width: window.innerWidth, height: window.innerHeight });
@@ -74,11 +75,7 @@ export function Picker() {
       onPointerCancel={() => start.current && finish(null)}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="picker-hint">
-        Drag a box around the text to read · Esc to cancel
-        <br />
-        Keep the page still while it's read: the highlight stops if it scrolls or moves
-      </div>
+      <PickerHint />
       {box && <div className="picker-box" style={{ left: box.x, top: box.y, width: box.width, height: box.height }} />}
     </div>
   );
