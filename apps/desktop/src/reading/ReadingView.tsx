@@ -6,6 +6,7 @@ import { IconButton } from "../ui/IconButton";
 import { Pill } from "../ui/Pill";
 import { EngineActions } from "./EngineActions";
 import { engineActions, reportFor, startingAgain, statusLine } from "./statusLine";
+import { DEFAULT_HIGHLIGHT, inText, sentenceMark, wordMark, type Box } from "./marks";
 import { caretAt, clickedOffset, wordAround } from "./text";
 import type { Reading } from "./useReading";
 
@@ -13,24 +14,20 @@ const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 /** A wait shows only the ring on play; words join it after this long. */
 const SLOW_AFTER_MS = 3000;
 
-// The current word and sentence, drawn over the text node without changing it. The word is painted over the
-// sentence: overlapping highlights otherwise stack in registration order.
-const wordMark = new Highlight();
-const sentenceMark = new Highlight();
-wordMark.priority = 1;
-CSS.highlights.set("word", wordMark);
-CSS.highlights.set("sentence", sentenceMark);
-
-/** Highlight `range` of the text node in `box`, or nothing. Never throws (it runs while rendering). */
-function mark(highlight: Highlight, box: HTMLElement | null, range: TextRange | null): DOMRect | null {
-  highlight.clear();
+/** `range` of the text node in `box`, as the page's Range, or null. Never throws. */
+function rangeIn(box: HTMLElement | null, range: TextRange | null): Range | null {
   const node = box?.firstChild;
   if (!range || !(node instanceof Text) || range.end > node.length) return null;
   const dom = new Range();
   dom.setStart(node, range.start);
   dom.setEnd(node, range.end);
-  highlight.add(dom);
-  return dom.getBoundingClientRect();
+  return dom;
+}
+
+/** Where the word and each line of its sentence are, in the text's coordinates (marks.ts draws them). */
+interface Marks {
+  word: Box | null;
+  sentence: Box[];
 }
 
 /** Whether `waiting` has held for `ms` without a break. */
@@ -47,7 +44,7 @@ function useSlow(waiting: boolean, ms: number): boolean {
 
 /**
  * The text being read, with the moving highlight, click-to-seek, the controls and a status line. `compact` (the
- * panel's bar, while the word is highlighted in the app) keeps previous/next, play/pause and speed, and the
+ * panel's bar, while the word is highlighted in the app) keeps previous/next, play/pause, speed and voice, and the
  * status line only for a problem.
  */
 export function ReadingView({
@@ -62,6 +59,8 @@ export function ReadingView({
   const { reader, state, settings, voices, engine } = reading;
   const textBox = useRef<HTMLDivElement>(null);
   const [clicked, setClicked] = useState<TextRange | null>(null);
+  const [marks, setMarks] = useState<Marks>({ word: null, sentence: [] });
+  const highlight = settings?.highlight ?? DEFAULT_HIGHLIGHT;
   const source = state.document?.speakable.source ?? reading.pending ?? "";
   // Speech is on its way: the engine is starting (or being set up) with text to read, the first words are being made, or the
   // reading moved ahead of what's ready.
@@ -74,15 +73,18 @@ export function ReadingView({
   useEffect(() => setClicked(null), [state.document]);
   useEffect(() => {
     if (state.currentWord) setClicked(null);
-    // A clicked word shows as the current word while its audio is on its way, so the click visibly landed.
-    const word = mark(wordMark, textBox.current, state.currentWord?.source ?? (state.status === "buffering" ? clicked : null));
-    mark(sentenceMark, textBox.current, state.currentSentence?.source ?? null);
-    // Keep the current word in view.
     const box = textBox.current;
-    if (word && box) {
-      const visible = box.getBoundingClientRect();
-      if (word.top < visible.top || word.bottom > visible.bottom) box.scrollTop += word.top - visible.top - visible.height / 3;
-    }
+    if (!box) return;
+    // A clicked word shows as the current word while its audio is on its way, so the click visibly landed.
+    const word = rangeIn(box, state.currentWord?.source ?? (state.status === "buffering" ? clicked : null))?.getBoundingClientRect() ?? null;
+    const sentence = rangeIn(box, state.currentSentence?.source ?? null);
+    // Marks are laid behind the text in its own coordinates, so they scroll with it.
+    const origin = box.getBoundingClientRect();
+    const place = (rect: DOMRect) => inText(rect, origin, { left: box.scrollLeft, top: box.scrollTop });
+    const lines = sentence ? Array.from(sentence.getClientRects()).filter((rect) => rect.width > 0) : [];
+    setMarks({ word: word ? place(word) : null, sentence: lines.map(place) });
+    // Keep the current word in view.
+    if (word && (word.top < origin.top || word.bottom > origin.bottom)) box.scrollTop += word.top - origin.top - origin.height / 3;
   }, [state, clicked]);
 
   useEffect(() => {
@@ -130,6 +132,11 @@ export function ReadingView({
     <div className={`reading${compact ? " compact" : ""}`}>
       <div className="reading-text" ref={textBox} style={{ maxHeight: maxTextHeight }} hidden={compact} onClick={onTextClick}>
         {source}
+        {marks.sentence.map((line, i) => {
+          const style = sentenceMark(highlight, line);
+          return style && <span key={i} className="text-mark" style={style} aria-hidden="true" />;
+        })}
+        {marks.word && <span className="text-mark" style={wordMark(highlight, marks.word)} aria-hidden="true" />}
       </div>
       {/* Always there (empty when all is well), so a screen reader announces what appears in it. */}
       <div role="status">
@@ -163,16 +170,20 @@ export function ReadingView({
             </option>
           ))}
         </Pill>
-        {/* The bar keeps to its controls and speed, so it covers little of the app: the voice is chosen in the full panel. */}
-        {!compact && (
-          <Pill aria-label="Voice" value={settings?.voice ?? ""} onChange={(e) => reading.setVoice(e.target.value)}>
-            {voices.map((voice) => (
-              <option key={voice} value={voice}>
-                {voiceLabel(voice)}
-              </option>
-            ))}
-          </Pill>
-        )}
+        {/* An icon, so the bar stays small and still shows the voice can be changed; its name is in the tooltip. */}
+        <Pill
+          icon="voice"
+          aria-label="Voice"
+          title={settings ? `Voice: ${voiceLabel(settings.voice)}` : "Voice"}
+          value={settings?.voice ?? ""}
+          onChange={(e) => reading.setVoice(e.target.value)}
+        >
+          {voices.map((voice) => (
+            <option key={voice} value={voice}>
+              {voiceLabel(voice)}
+            </option>
+          ))}
+        </Pill>
       </div>
     </div>
   );

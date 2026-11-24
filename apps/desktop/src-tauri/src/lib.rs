@@ -30,8 +30,6 @@ use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Listener, LogicalPosition, LogicalSize, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
-use tauri::utils::config::WindowEffectsConfig;
-use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
@@ -213,11 +211,34 @@ fn float_everywhere(window: &WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 fn float_everywhere(_window: &WebviewWindow) {}
 
-/// The panel's frosted background (spec §7): macOS's blur of what's behind the window, with the panel box's 12 pt
-/// corner. Kept on while another app is active: the panel never takes focus, and the blur would otherwise turn grey.
-fn panel_effects() -> WindowEffectsConfig {
-    EffectsBuilder::new().effect(Effect::UnderWindowBackground).state(EffectState::Active).radius(12.0).build()
+/// The panel's corner (app.css .panel-box).
+const PANEL_RADIUS: f64 = 12.0;
+
+/// Rounds the panel's corners while its page stays solid: macOS clips the window's content to them and leaves the
+/// window around them clear (its shadow follows). A see-through page would round them too, but macOS then draws its
+/// text thinner and softer, as it can't smooth text over what it can't see.
+#[cfg(target_os = "macos")]
+fn round_corners(window: &WebviewWindow) {
+    use objc2_app_kit::{NSColor, NSWindow};
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(pointer) = target.ns_window() else { return };
+        // SAFETY: Tauri's NSWindow, used on the main thread.
+        let ns_window = unsafe { &*(pointer as *const NSWindow) };
+        ns_window.setOpaque(false);
+        ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
+        let Some(view) = ns_window.contentView() else { return };
+        view.setWantsLayer(true);
+        if let Some(layer) = view.layer() {
+            layer.setCornerRadius(PANEL_RADIUS);
+            layer.setMasksToBounds(true);
+        }
+        ns_window.invalidateShadow();
+    });
 }
+
+#[cfg(not(target_os = "macos"))]
+fn round_corners(_window: &WebviewWindow) {}
 
 fn create_windows(app: &AppHandle) -> tauri::Result<()> {
     // The panel takes the click that activates it as a click on the page too (macOS gives it only to the window by
@@ -227,8 +248,6 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(PANEL_WIDTH, 220.0)
         .accept_first_mouse(true)
         .decorations(false)
-        .transparent(true)
-        .effects(panel_effects())
         .always_on_top(true)
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
@@ -237,6 +256,7 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     float_everywhere(&panel);
+    round_corners(&panel);
     let picker = WebviewWindowBuilder::new(app, "picker", WebviewUrl::App("picker.html".into()))
         .title("Pick from screen")
         .decorations(false)
@@ -1501,14 +1521,6 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_panel_is_frosted_and_rounded_even_while_another_app_is_active() {
-        let effects = panel_effects();
-        assert_eq!(effects.effects, vec![Effect::UnderWindowBackground]);
-        assert_eq!(effects.state, Some(EffectState::Active));
-        assert_eq!(effects.radius, Some(12.0));
-    }
 
     /// The permissions of a capability that `keep` accepts, sorted.
     fn permissions_of(capability: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {

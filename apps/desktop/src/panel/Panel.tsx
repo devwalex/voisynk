@@ -146,8 +146,8 @@ export function Panel() {
   useEffect(() => {
     if (!box.current) return;
     const observer = new ResizeObserver(([entry]) => {
-      // Exactly the box, to the screen's pixel: the window is blurred edge to edge, so any extra would show as a strip
-      // without the tint. The bar is as wide as its controls; the full panel has its own width.
+      // Exactly the box, to the screen's pixel, so no strip of window shows beside it. The bar is as wide as its
+      // controls; the full panel has its own width.
       const scale = window.devicePixelRatio || 1;
       const fit = (size: number) => Math.ceil(size * scale) / scale;
       const { inlineSize, blockSize } = entry.borderBoxSize[0];

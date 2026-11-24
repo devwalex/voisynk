@@ -31,6 +31,9 @@
 6. **The panel's red status line** (for example "The speech engine isn't answering") **also gets the warning icon**, so colour is never the only sign. The spec names the icon only for the helper's problem.
 7. **Report and the engine buttons** (Retry, Restart engine, Repair, Show log) become the shared plain `Button` everywhere: in Settings, setup's strip and the panel. Beside small red text they're drawn at 12 px.
 8. **Smaller, from the user's look on the Mac** (2026-11-24, the user's choice of options): the bar is as wide as its controls (about 240 pt; the voice is chosen in the full panel only), and the full panel is 360 wide, at most 360 tall, with 15 pt text (the mockup's size). The window changes width with it, keeping its right edge in a right corner (`placement::grows_left`) and its left edge elsewhere.
+9. **Solid, not frosted, from the user's look on the Mac** (2026-11-24, the user's choice): see-through, the panel's text was soft (macOS can't smooth text it draws over what it can't see). The page is solid again, and macOS rounds the window's corners (`round_corners`: the content view's layer clipped to 12 pt, the window clear around it); the blur and `panel_effects` are gone.
+10. **The voice is an icon, back in the bar** (the user's request): a voice icon whose select lies over it unseen, with the voice's name in the tooltip, so a new user still sees the voice can be changed.
+11. **The panel marks the word as the highlight in the app does** (the user's request): the Highlight settings' style (fill, underline, outline) and colour at Layer.swift's sizes, and the band only when it's on (`reading/marks.ts`, marks laid behind the text). The panel marks the word even with the highlight in the app off. The CSS highlights and the fixed yellow and blue go.
 
 ---
 
@@ -954,7 +957,9 @@ Then say what each step showed.
 
 Spec: `docs/superpowers/specs/2026-11-17-ui-pass-design.md` §7, §9, §12; plan: `docs/superpowers/plans/2026-11-23-ui-pass-phase-2b.md`. This finishes the UI pass.
 
-- **The panel is frosted:** its window is transparent with macOS's behind-window blur (`panel_effects`: the under-window material (Popover was tried first; the user preferred this), kept active since the panel never takes focus, with a 12 pt corner), and the box tints it (78 % of the background in light, 72 % in dark). The window is now exactly the box's height (it was 2 px taller), so no strip without the tint shows.
+- **The panel is solid, with rounded corners:** the frosted look was built and tried (the Popover, then the under-window blur), and taken out after the user's look on the Mac: its text was soft. macOS rounds the window's corners (`round_corners`) and the page stays solid. The window is exactly the box's size (it was 2 px taller).
+- **The panel marks the word as the highlight in the app does** (`reading/marks.ts`): the Highlight settings' style and colour, and the band only when it's on.
+- **The voice is an icon** whose menu is the voice select, in the bar too.
 - **Smaller** (the user's choice after seeing it): the bar is as wide as its controls and speed (about 240 pt; the voice is chosen in the full panel), the full panel 360 × at most 360 with 15 pt text; the window changes width too, keeping its right edge in a right corner.
 - **The panel's controls are icons** (shared `IconButton`, named by its label, with its key in the tooltip); play is the round blue button with the turning ring; speed and voice are pills (shared `Pill`, still native selects). The header has an icon before "From …"; the notice an info icon; a problem a warning icon, Open Settings, and Report as a link. A red status line has the warning icon too.
 - **The picker's hint** is one dark box with an icon on each line, Esc as a key cap, and the "keep the page still" note smaller and softer; the screen dims a little more and the box is system blue with round corners.

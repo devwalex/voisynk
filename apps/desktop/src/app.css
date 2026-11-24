@@ -1,5 +1,5 @@
-/* The look (spec §1): named values, light and dark. The spoken word stays yellow in both: it matches the highlight
-   drawn over the word in other apps. */
+/* The look (spec §1): named values, light and dark. The spoken word's colour isn't here: the panel marks it as the
+   highlight in the app does, from the Highlight settings (reading/marks.ts). */
 :root {
   --bg: #f5f5f7;
   --group: #ffffff;
@@ -12,9 +12,6 @@
   --problem: #d70015;
   --button: #ffffff;
   --button-line: rgba(0, 0, 0, 0.14);
-  --word: #ffe066;
-  --word-text: #1d1d1f;
-  --sentence: rgba(0, 122, 255, 0.08);
   color-scheme: light dark;
   font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
@@ -31,7 +28,6 @@
     --problem: #ff6961;
     --button: #3a3a3d;
     --button-line: rgba(255, 255, 255, 0.1);
-    --sentence: rgba(10, 132, 255, 0.14);
   }
 }
 * { box-sizing: border-box; }
@@ -79,7 +75,11 @@ select { background: var(--button); border: 1px solid var(--button-line); border
 .icon-button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
 .pill { position: relative; display: inline-flex; align-items: center; border-radius: 999px; background: color-mix(in srgb, var(--text) 7%, transparent); }
 .pill select { appearance: none; border: none; border-radius: 999px; background: none; padding: 3px 22px 3px 10px; font-size: 12px; cursor: pointer; }
-.pill .icon { position: absolute; right: 8px; width: 11px; height: 11px; color: var(--text-soft); pointer-events: none; }
+.pill .chevron { position: absolute; right: 8px; width: 11px; height: 11px; color: var(--text-soft); pointer-events: none; }
+/* An icon in place of the chosen option: the select covers the pill unseen, so a click anywhere opens its menu. */
+.icon-pill { height: 24px; padding: 0 22px 0 9px; }
+.icon-pill > .icon:first-child { width: 14px; height: 14px; }
+.icon-pill select { position: absolute; inset: 0; width: 100%; padding: 0; opacity: 0; }
 /* The ring goes round the pill, and only for the keyboard, as on the other buttons. */
 .pill select:focus { outline: none; }
 .pill:has(select:focus-visible) { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
@@ -108,9 +108,9 @@ select { background: var(--button); border: 1px solid var(--button-line); border
 }
 
 /* The reading view */
-.reading-text { font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-y: auto; cursor: pointer; }
-::highlight(sentence) { background-color: var(--sentence); }
-::highlight(word) { background-color: var(--word); color: var(--word-text); }
+/* The word's and sentence's marks (marks.ts) lie behind the text, in its own coordinates, so they scroll with it. */
+.reading-text { position: relative; isolation: isolate; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-y: auto; cursor: pointer; }
+.text-mark { position: absolute; z-index: -1; pointer-events: none; }
 /* The icon beside the first line; the words and the buttons wrap beside it (a 13px icon, 2px down, in a 1.35 line). */
 .reading-status { margin: 8px 0 0; font-size: 13px; line-height: 1.35; color: var(--text-soft); display: flex; gap: 6px; align-items: flex-start; white-space: pre-wrap; animation: fade-in 0.4s ease-out; }
 .reading-status > .icon { margin-top: 2px; }
@@ -137,12 +137,10 @@ select { background: var(--button); border: 1px solid var(--button-line); border
 }
 
 /* The floating panel */
-/* The window is blurred by macOS (lib.rs panel_effects); the box tints it, and the page never scrolls (the text does). */
-body.panel { background: transparent; overflow: hidden; }
-.panel-box { background: color-mix(in srgb, var(--bg) 78%, transparent); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; margin: 0; }
-@media (prefers-color-scheme: dark) {
-  .panel-box { background: color-mix(in srgb, var(--bg) 72%, transparent); }
-}
+/* Solid, so macOS draws the text sharp; the window's corners are rounded by macOS (lib.rs round_corners). The page never
+   scrolls (the text does). */
+body.panel { background: var(--bg); overflow: hidden; }
+.panel-box { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; margin: 0; }
 .panel-header { display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--text-soft); margin-bottom: 6px; cursor: grab; }
 .panel-source { flex: 1; display: flex; align-items: center; gap: 5px; min-width: 0; }
 /* A press on the icon lands on the span: Tauri drags only when the element pressed is the drag region itself. */

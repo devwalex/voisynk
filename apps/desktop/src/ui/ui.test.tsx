@@ -112,6 +112,16 @@ describe("the shared parts", () => {
     expect(html).toContain("<option value=\"1\" selected=\"\">1×</option>");
     expect(html).toContain('aria-hidden="true"'); // the chevron
   });
+
+  it("can show an icon in place of the chosen option, the select still there to open", () => {
+    const html = renderToStaticMarkup(
+      <Pill icon="voice" aria-label="Voice" title="Voice: Heart" value="h" onChange={() => {}}>
+        <option value="h">Heart</option>
+      </Pill>,
+    );
+    expect(html).toMatch(/^<span class="pill icon-pill"><svg [^>]*aria-hidden="true"/);
+    expect(html).toMatch(/<select [^>]*aria-label="Voice"[^>]*title="Voice: Heart"/);
+  });
 });
 
 describe("PanelPositionPicker", () => {
