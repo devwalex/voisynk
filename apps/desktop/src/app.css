@@ -108,7 +108,7 @@ select { background: var(--button); border: 1px solid var(--button-line); border
 }
 
 /* The reading view */
-.reading-text { font-size: 17px; line-height: 1.6; white-space: pre-wrap; overflow-y: auto; cursor: pointer; }
+.reading-text { font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-y: auto; cursor: pointer; }
 ::highlight(sentence) { background-color: var(--sentence); }
 ::highlight(word) { background-color: var(--word); color: var(--word-text); }
 /* The icon beside the first line; the words and the buttons wrap beside it (a 13px icon, 2px down, in a 1.35 line). */
@@ -157,12 +157,13 @@ body.panel { background: transparent; overflow: hidden; }
 .panel-problem-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .panel-problem-actions:empty { display: none; }
 /* The panel as a bar: while the spoken word is highlighted in the app */
-/* The full panel never grows past the window's 480 (Panel.tsx MAX_HEIGHT): the text gives up the room a long status line
-   takes, and scrolls, so the controls are never cut off (the page itself doesn't scroll). */
-.panel-box:not(.bar) { display: flex; flex-direction: column; max-height: 480px; }
+/* The full panel is 360 wide (lib.rs PANEL_WIDTH) and never grows past 360 tall (Panel.tsx MAX_HEIGHT): the text gives
+   up the room a long status line takes, and scrolls, so the controls are never cut off (the page itself doesn't scroll). */
+.panel-box:not(.bar) { display: flex; flex-direction: column; width: 360px; max-height: 360px; }
 .reading:not(.compact) { display: flex; flex-direction: column; min-height: 0; }
 .reading-text { min-height: 0; }
-.panel-box.bar { display: flex; align-items: center; gap: 4px; padding: 6px 8px; cursor: grab; }
+/* The bar is as wide as its controls (the window follows it); a status line in it wraps at the full panel's width. */
+.panel-box.bar { display: flex; align-items: center; gap: 4px; width: max-content; max-width: 360px; padding: 6px 8px; cursor: grab; }
 .reading.compact { flex: 1; min-width: 0; }
 .reading.compact .reading-controls { margin-top: 0; flex-wrap: nowrap; }
 .reading.compact .reading-controls .play { width: 30px; height: 30px; }

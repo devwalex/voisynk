@@ -182,8 +182,8 @@ export const commands = {
     invoke<void>("highlight_word", { session, word, sentence }),
   /** Ends the highlight in the app (the panel closed). */
   highlightEnd: () => invoke<void>("highlight_end"),
-  /** Resizes the panel to `height` points, keeping it on its screen; `bar`: it shows the bar. */
-  fitPanel: (height: number, bar: boolean) => invoke<void>("fit_panel", { height, bar }),
+  /** Resizes the panel to `width` × `height` points, keeping it on its screen; `bar`: it shows the bar. */
+  fitPanel: (width: number, height: number, bar: boolean) => invoke<void>("fit_panel", { width, height, bar }),
   updateState: () => invoke<UpdateState>("update_state"),
   /** "Check now": the answer comes as "update-state" events. */
   checkForUpdates: () => invoke<void>("check_for_updates"),

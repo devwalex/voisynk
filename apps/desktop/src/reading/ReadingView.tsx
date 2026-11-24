@@ -47,7 +47,7 @@ function useSlow(waiting: boolean, ms: number): boolean {
 
 /**
  * The text being read, with the moving highlight, click-to-seek, the controls and a status line. `compact` (the
- * panel's bar, while the word is highlighted in the app) keeps previous/next, play/pause, speed and voice, and the
+ * panel's bar, while the word is highlighted in the app) keeps previous/next, play/pause and speed, and the
  * status line only for a problem.
  */
 export function ReadingView({
@@ -163,13 +163,16 @@ export function ReadingView({
             </option>
           ))}
         </Pill>
-        <Pill aria-label="Voice" value={settings?.voice ?? ""} onChange={(e) => reading.setVoice(e.target.value)}>
-          {voices.map((voice) => (
-            <option key={voice} value={voice}>
-              {voiceLabel(voice)}
-            </option>
-          ))}
-        </Pill>
+        {/* The bar keeps to its controls and speed, so it covers little of the app: the voice is chosen in the full panel. */}
+        {!compact && (
+          <Pill aria-label="Voice" value={settings?.voice ?? ""} onChange={(e) => reading.setVoice(e.target.value)}>
+            {voices.map((voice) => (
+              <option key={voice} value={voice}>
+                {voiceLabel(voice)}
+              </option>
+            ))}
+          </Pill>
+        )}
       </div>
     </div>
   );

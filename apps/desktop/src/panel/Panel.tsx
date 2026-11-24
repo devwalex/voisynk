@@ -10,7 +10,8 @@ import { IconButton } from "../ui/IconButton";
 import { PanelNotice, PanelProblem } from "./PanelMessage";
 import { closeAfterEnd, finish, onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
 
-const MAX_HEIGHT = 480;
+/** The full panel's tallest (app.css .panel-box max-height); its text scrolls inside. */
+const MAX_HEIGHT = 360;
 
 /**
  * The floating panel: reads what was picked in another app, next to it. While the spoken word is highlighted in that
@@ -140,16 +141,17 @@ export function Panel() {
     // state), so each change sends one line and nothing else does.
   }, [word?.start, word?.end, word === null, sentence?.start, sentence?.end]);
 
-  // The window follows the panel's height (up to MAX_HEIGHT; the text scrolls inside), kept on its screen. The bar's
-  // height is remembered, so the next reading in the app shows as the bar from the start.
+  // The window follows the panel's size (up to MAX_HEIGHT tall; the text scrolls inside), kept on its screen. The bar's
+  // size is remembered, so the next reading in the app shows as the bar from the start.
   useEffect(() => {
     if (!box.current) return;
     const observer = new ResizeObserver(([entry]) => {
       // Exactly the box, to the screen's pixel: the window is blurred edge to edge, so any extra would show as a strip
-      // without the tint.
+      // without the tint. The bar is as wide as its controls; the full panel has its own width.
       const scale = window.devicePixelRatio || 1;
-      const height = Math.min(Math.ceil(entry.borderBoxSize[0].blockSize * scale) / scale, MAX_HEIGHT);
-      void commands.fitPanel(height, entry.target.classList.contains("bar")).catch(() => {});
+      const fit = (size: number) => Math.ceil(size * scale) / scale;
+      const { inlineSize, blockSize } = entry.borderBoxSize[0];
+      void commands.fitPanel(fit(inlineSize), Math.min(fit(blockSize), MAX_HEIGHT), entry.target.classList.contains("bar")).catch(() => {});
     });
     observer.observe(box.current);
     return () => observer.disconnect();

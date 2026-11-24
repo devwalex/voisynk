@@ -30,6 +30,7 @@
 5. **The panel's Report is a link, still saying "Report",** as everywhere else (the mockup said "Report this problem").
 6. **The panel's red status line** (for example "The speech engine isn't answering") **also gets the warning icon**, so colour is never the only sign. The spec names the icon only for the helper's problem.
 7. **Report and the engine buttons** (Retry, Restart engine, Repair, Show log) become the shared plain `Button` everywhere: in Settings, setup's strip and the panel. Beside small red text they're drawn at 12 px.
+8. **Smaller, from the user's look on the Mac** (2026-11-24, the user's choice of options): the bar is as wide as its controls (about 240 pt; the voice is chosen in the full panel only), and the full panel is 360 wide, at most 360 tall, with 15 pt text (the mockup's size). The window changes width with it, keeping its right edge in a right corner (`placement::grows_left`) and its left edge elsewhere.
 
 ---
 
@@ -954,6 +955,7 @@ Then say what each step showed.
 Spec: `docs/superpowers/specs/2026-11-17-ui-pass-design.md` §7, §9, §12; plan: `docs/superpowers/plans/2026-11-23-ui-pass-phase-2b.md`. This finishes the UI pass.
 
 - **The panel is frosted:** its window is transparent with macOS's behind-window blur (`panel_effects`: the under-window material (Popover was tried first; the user preferred this), kept active since the panel never takes focus, with a 12 pt corner), and the box tints it (78 % of the background in light, 72 % in dark). The window is now exactly the box's height (it was 2 px taller), so no strip without the tint shows.
+- **Smaller** (the user's choice after seeing it): the bar is as wide as its controls and speed (about 240 pt; the voice is chosen in the full panel), the full panel 360 × at most 360 with 15 pt text; the window changes width too, keeping its right edge in a right corner.
 - **The panel's controls are icons** (shared `IconButton`, named by its label, with its key in the tooltip); play is the round blue button with the turning ring; speed and voice are pills (shared `Pill`, still native selects). The header has an icon before "From …"; the notice an info icon; a problem a warning icon, Open Settings, and Report as a link. A red status line has the warning icon too.
 - **The picker's hint** is one dark box with an icon on each line, Esc as a key cap, and the "keep the page still" note smaller and softer; the screen dims a little more and the box is system blue with round corners.
 - **The last of the old style goes:** Report and the engine buttons are the shared `Button` everywhere, so `--bg-soft`, `--border`, the browser's default button look and the Settings stopgap are gone.
