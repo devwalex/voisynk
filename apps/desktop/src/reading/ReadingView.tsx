@@ -6,7 +6,7 @@ import { IconButton } from "../ui/IconButton";
 import { Pill } from "../ui/Pill";
 import { EngineActions } from "./EngineActions";
 import { engineActions, reportFor, startingAgain, statusLine } from "./statusLine";
-import { DEFAULT_HIGHLIGHT, inText, sentenceMark, wordMark, type Box } from "./marks";
+import { DEFAULT_HIGHLIGHT, inText, sentenceMark, trimmed, wordMark, type Box } from "./marks";
 import { caretAt, clickedOffset, wordAround } from "./text";
 import type { Reading } from "./useReading";
 
@@ -24,10 +24,16 @@ function rangeIn(box: HTMLElement | null, range: TextRange | null): Range | null
   return dom;
 }
 
-/** Where the word and each line of its sentence are, in the text's coordinates (marks.ts draws them). */
+/** Where each line of the word (one, unless a long word breaks) and of its sentence are, in the text's coordinates
+ * (marks.ts draws them). */
 interface Marks {
-  word: Box | null;
+  word: Box[];
   sentence: Box[];
+}
+
+/** The boxes of `range`'s lines, without the empty ones a line break leaves. */
+function lines(range: Range | null): DOMRect[] {
+  return range ? Array.from(range.getClientRects()).filter((rect) => rect.width > 0) : [];
 }
 
 /** Whether `waiting` has held for `ms` without a break. */
@@ -59,7 +65,7 @@ export function ReadingView({
   const { reader, state, settings, voices, engine } = reading;
   const textBox = useRef<HTMLDivElement>(null);
   const [clicked, setClicked] = useState<TextRange | null>(null);
-  const [marks, setMarks] = useState<Marks>({ word: null, sentence: [] });
+  const [marks, setMarks] = useState<Marks>({ word: [], sentence: [] });
   const highlight = settings?.highlight ?? DEFAULT_HIGHLIGHT;
   const source = state.document?.speakable.source ?? reading.pending ?? "";
   // Speech is on its way: the engine is starting (or being set up) with text to read, the first words are being made, or the
@@ -76,15 +82,16 @@ export function ReadingView({
     const box = textBox.current;
     if (!box) return;
     // A clicked word shows as the current word while its audio is on its way, so the click visibly landed.
-    const word = rangeIn(box, state.currentWord?.source ?? (state.status === "buffering" ? clicked : null))?.getBoundingClientRect() ?? null;
-    const sentence = rangeIn(box, state.currentSentence?.source ?? null);
+    const spoken = state.currentWord?.source ?? (state.status === "buffering" ? clicked : null);
+    const word = lines(rangeIn(box, spoken && trimmed(source, spoken)));
+    const sentence = lines(rangeIn(box, state.currentSentence?.source ?? null));
     // Marks are laid behind the text in its own coordinates, so they scroll with it.
     const origin = box.getBoundingClientRect();
     const place = (rect: DOMRect) => inText(rect, origin, { left: box.scrollLeft, top: box.scrollTop });
-    const lines = sentence ? Array.from(sentence.getClientRects()).filter((rect) => rect.width > 0) : [];
-    setMarks({ word: word ? place(word) : null, sentence: lines.map(place) });
+    setMarks({ word: word.map(place), sentence: sentence.map(place) });
     // Keep the current word in view.
-    if (word && (word.top < origin.top || word.bottom > origin.bottom)) box.scrollTop += word.top - origin.top - origin.height / 3;
+    const first = word[0];
+    if (first && (first.top < origin.top || first.bottom > origin.bottom)) box.scrollTop += first.top - origin.top - origin.height / 3;
   }, [state, clicked]);
 
   useEffect(() => {
@@ -136,7 +143,9 @@ export function ReadingView({
           const style = sentenceMark(highlight, line);
           return style && <span key={i} className="text-mark" style={style} aria-hidden="true" />;
         })}
-        {marks.word && <span className="text-mark" style={wordMark(highlight, marks.word)} aria-hidden="true" />}
+        {marks.word.map((line, i) => (
+          <span key={`word-${i}`} className="text-mark" style={wordMark(highlight, line)} aria-hidden="true" />
+        ))}
       </div>
       {/* Always there (empty when all is well), so a screen reader announces what appears in it. */}
       <div role="status">

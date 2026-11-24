@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HighlightSettings } from "../tauri";
-import { DEFAULT_HIGHLIGHT, inText, sentenceMark, wordMark } from "./marks";
+import { DEFAULT_HIGHLIGHT, inText, sentenceMark, trimmed, wordMark } from "./marks";
 
 const box = { left: 10, top: 20, width: 40, height: 18 };
 const blue = (style: HighlightSettings["style"], sentenceBand = true): HighlightSettings => ({ enabled: true, style, color: "#3366ff", sentenceBand });
@@ -30,6 +30,13 @@ describe("the panel's marks", () => {
   it("starts from the settings' default: a yellow fill with the band", () => {
     expect(wordMark(DEFAULT_HIGHLIGHT, box)).toMatchObject({ backgroundColor: "#ffe06673" });
     expect(sentenceMark(DEFAULT_HIGHLIGHT, box)).toMatchObject({ backgroundColor: "#ffe0661f" });
+  });
+
+  it("measures a word without the spaces around it, so one at a line's start isn't measured across two lines", () => {
+    expect(trimmed("so the text should be sharp.", { start: 21, end: 27 })).toEqual({ start: 22, end: 27 });
+    expect(trimmed("be\n\nsharp", { start: 2, end: 9 })).toEqual({ start: 4, end: 9 });
+    expect(trimmed("word", { start: 0, end: 4 })).toEqual({ start: 0, end: 4 });
+    expect(trimmed("   ", { start: 0, end: 3 })).toEqual({ start: 3, end: 3 });
   });
 
   it("places a box on screen in the text's coordinates, scroll included", () => {

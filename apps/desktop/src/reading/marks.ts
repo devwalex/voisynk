@@ -15,6 +15,15 @@ export interface Box {
 /** The settings' default, before they've loaded. */
 export const DEFAULT_HIGHLIGHT: HighlightSettings = { enabled: true, style: "fill", color: "#ffe066", sentenceBand: true };
 
+/** `range` of `text` without the spaces and line breaks at its ends. A word's range can take in the space before it;
+ * at the start of a line, that space is at the end of the line above, and the word would be measured across both. */
+export function trimmed(text: string, range: { start: number; end: number }): { start: number; end: number } {
+  let { start, end } = range;
+  while (start < end && /\s/.test(text[start])) start++;
+  while (end > start && /\s/.test(text[end - 1])) end--;
+  return { start, end };
+}
+
 /** `rect` (on screen) in the coordinates of a text box at `origin` on screen, scrolled by `scroll`. */
 export function inText(rect: Box, origin: { left: number; top: number }, scroll: { left: number; top: number }): Box {
   return { left: rect.left - origin.left + scroll.left, top: rect.top - origin.top + scroll.top, width: rect.width, height: rect.height };
