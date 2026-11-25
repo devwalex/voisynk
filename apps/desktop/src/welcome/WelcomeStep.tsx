@@ -1,4 +1,5 @@
 import { Icon, type IconName } from "../ui/Icon";
+import logo from "../assets/voisynk-icon.svg";
 
 const LINES: { icon: IconName; title: string; detail: string }[] = [
   { icon: "select", title: "Select text, press a shortcut.", detail: "In any app: a browser, a PDF, your email." },
@@ -9,10 +10,7 @@ const LINES: { icon: IconName; title: string; detail: string }[] = [
 export function WelcomeStep() {
   return (
     <>
-      {/* A placeholder until the new logo exists. */}
-      <div className="setup-hero">
-        <Icon name="voice" />
-      </div>
+      <img className="setup-hero" src={logo} alt="" width={64} height={64} />
       <h1 id="step-title" tabIndex={-1}>
         Welcome to Voisynk
       </h1>

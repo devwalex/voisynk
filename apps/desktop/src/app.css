@@ -202,7 +202,7 @@ body.setup { background: var(--bg); }
 .setup-step p { margin: 0 0 8px; line-height: 1.45; }
 .setup-step .group { margin: 14px 0 8px; }
 .step-count { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-soft); margin: 4px 0; }
-.setup-hero { display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; border-radius: 15px; background: linear-gradient(180deg, #3d9bff, var(--accent)); color: #fff; font-size: 34px; margin: 18px 0 14px; }
+.setup-hero { display: block; width: 64px; height: 64px; margin: 18px 0 14px; }
 .setup-features { list-style: none; padding: 0; margin: 18px 0 0; display: flex; flex-direction: column; gap: 14px; }
 .setup-features li { display: flex; gap: 12px; align-items: flex-start; line-height: 1.4; }
 .setup-features .icon { color: var(--accent); font-size: 18px; margin-top: 1px; }
