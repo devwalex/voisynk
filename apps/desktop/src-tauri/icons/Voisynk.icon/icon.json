@@ -1,0 +1,26 @@
+{
+  "fill" : {
+    "linear-gradient" : [
+      "srgb:0.04314,0.50980,0.98431,1.00000",
+      "srgb:0.00000,0.32941,0.87451,1.00000"
+    ],
+    "orientation" : {
+      "start" : { "x" : 0.0, "y" : 0.0 },
+      "stop" : { "x" : 0.78, "y" : 1.0 }
+    }
+  },
+  "groups" : [
+    {
+      "layers" : [
+        { "image-name" : "lines.svg", "name" : "lines" },
+        { "image-name" : "v.svg", "name" : "v" },
+        { "image-name" : "fold.svg", "name" : "fold" }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}
