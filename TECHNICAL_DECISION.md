@@ -1246,3 +1246,23 @@ Spec: `docs/superpowers/specs/2026-11-17-ui-pass-design.md` §5, §6, §8, §10,
 - Rough edges, next batch: "Next to the text" covering the text.
 - The new logo, and the icon moving while reading.
 - From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; `npm run release` doesn't check for the Sentry key; native crash stacks; the Developer ID and notarization; the clean-Mac test; Intel, Windows and Linux; the GitHub token before the first real release.
+
+# 36. The UI pass, phase 2b: the panel with icons, the picker's hint, and the last of the old style (2026-11-23)
+
+Spec: `docs/superpowers/specs/2026-11-17-ui-pass-design.md` §7, §9, §12; plan: `docs/superpowers/plans/2026-11-23-ui-pass-phase-2b.md`. This finishes the UI pass.
+
+- **The panel is solid, with rounded corners:** the frosted look in the spec was built and tried (the Popover, then the under-window blur), and taken out after the user's look on the Mac: over a see-through window, WebKit draws text without smoothing, so all of it looked soft. macOS rounds the window's corners (`round_corners`) and the page stays solid. The window is exactly the box's size (it was 2 px taller).
+- **The panel marks the word as the highlight in the app does** (`reading/marks.ts`): the Highlight settings' style (fill, underline or outline) and colour, and the sentence band only when it's on. The marks are boxes laid behind the text, one per line, so a word at a line's start is marked alone (it was measured with the space at the end of the line above, and outlined across both lines). The panel always marks the word, even with the highlight in the app off.
+- **The voice is an icon** whose menu is the voice select, in the bar too, so a new user sees the voice can be changed; its name is in the tooltip.
+- **Smaller** (the user's choice after seeing it): the bar is as wide as its controls, speed and the voice icon (about 240 pt), the full panel 360 × at most 360 with 15 pt text; the window changes width too, keeping its right edge in a right corner.
+- **The panel's controls are icons** (shared `IconButton`, named by its label, with its key in the tooltip); play is the round blue button with the turning ring; speed and voice are pills (shared `Pill`, still native selects). The header has an icon before "From …"; the notice an info icon; a problem a warning icon, Open Settings, and Report as a link. A red status line has the warning icon too.
+- **The picker's hint** is one dark box with an icon on each line, Esc as a key cap, and the "keep the page still" note smaller and softer; the screen dims a little more and the box is system blue with round corners.
+- **The last of the old style goes:** Report and the engine buttons are the shared `Button` everywhere, so `--bg-soft`, `--border`, the browser's default button look and the Settings stopgap are gone.
+- **Checked on the user's Mac** through `tauri dev`: the panel and the bar, solid with sharp text and round corners; the icon controls, the speed pill and the voice icon; the word marked in the Highlight settings' style and colour, a word at a line's start included.
+- **Found while checking:** the frosted panel's text was soft (now solid); the bar and panel were too big (now smaller); the voice was gone from the bar (now an icon there); the panel's highlight didn't match the app's (now it follows the settings); a word at a line's start was outlined across two lines (now marked alone).
+
+**Still open:**
+- The Voice tab's "Clear cache" and "Runs on: CPU / Apple GPU" are technical words on screen: to word plainly, or keep.
+- Rough edges, next batch: "Next to the text" covering the text.
+- The new logo, and the icon moving while reading.
+- From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; `npm run release` doesn't check for the Sentry key; native crash stacks; the Developer ID and notarization; the clean-Mac test; Intel, Windows and Linux; the GitHub token before the first real release.
