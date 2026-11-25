@@ -173,8 +173,8 @@ body.panel { background: var(--bg); overflow: hidden; }
 body.picker { background: transparent; }
 .picker-surface { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.25); cursor: crosshair; }
 /* Below the menu bar: the picker covers the whole screen, and on a Mac with a notch the menu bar's middle is the notch.
-   Dark in light and dark mode alike: it sits over whatever is on the screen. */
-.picker-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); background: rgba(30, 30, 32, 0.84); color: #fff; padding: 7px 14px; border-radius: 12px; white-space: nowrap; pointer-events: none; }
+   Dark and solid in light and dark mode alike: it sits over whatever is on the screen, and must read over any of it. */
+.picker-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); background: #1e1e20; color: #fff; padding: 7px 14px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); white-space: nowrap; pointer-events: none; }
 .picker-hint p { display: flex; align-items: center; gap: 7px; margin: 0; }
 .picker-hint-main { font-size: 13px; }
 .picker-hint-key { margin-left: 6px; }

@@ -870,9 +870,9 @@ fn fit_panel(app: AppHandle, width: f64, height: f64, bar: bool) {
     let (grows_up, grows_left) = (state.panel_grows_up.load(Ordering::SeqCst), state.panel_grows_left.load(Ordering::SeqCst));
     let (fitted_x, fitted_y) = placement::resized((x, y), old_size, (width, height), grows_up, grows_left, work_area);
     let _ = panel.set_size(LogicalSize::new(width, height));
-    if (fitted_x, fitted_y) != (x, y) {
-        let _ = panel.set_position(LogicalPosition::new(fitted_x, fitted_y));
-    }
+    // Always placed again, even where it was: on macOS a resize keeps the window's bottom edge (AppKit's setContentSize,
+    // through tao 0.37), so without this a panel in a top corner grows up and off the screen.
+    let _ = panel.set_position(LogicalPosition::new(fitted_x, fitted_y));
 }
 
 /// The global-shortcut plugin, as the shortcut registry takes it.
