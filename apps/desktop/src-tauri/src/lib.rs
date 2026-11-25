@@ -391,9 +391,9 @@ const PANEL_WIDTH: f64 = 360.0;
 /// The bar's size before it has shown once: about its controls' width; the 30-point play button, its padding and border.
 const BAR_SIZE: (f64, f64) = (240.0, 44.0);
 
-/// Show the panel next to `anchor` (picked text) or next to the pointer, without taking focus from the app. `bar`:
+/// Show the panel in its corner of the screen the pointer is on, without taking focus from the app. `bar`:
 /// shown as the bar, at its last size; otherwise as the full panel, at its width and last height.
-fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
+fn show_panel(app: &AppHandle, bar: bool) {
     let Some(panel) = window(app, "panel") else { return };
     // Whatever it shows now replaces a panel put away for the picker: a cancelled pick mustn't bring that back.
     app.state::<AppState>().panel_away.store(false, Ordering::SeqCst);
@@ -404,21 +404,19 @@ fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let _ = panel.set_size(LogicalSize::new(size.0, size.1));
     let pointer = pointer(app);
     let position = app.state::<AppState>().settings.lock().unwrap().panel_position;
-    let (cx, cy) = anchor.map(|a| (a.x + a.width / 2.0, a.y + a.height / 2.0)).unwrap_or(pointer);
-    // Corners use the screen the pointer is on; "next to the text" the text's screen.
-    let (_, work_area) = if position == placement::PanelPosition::Text { display_at(app, cx, cy) } else { display_at(app, pointer.0, pointer.1) };
-    let (x, y) = place(position, size, anchor, pointer, work_area);
-    app.state::<AppState>().panel_grows_up.store(placement::grows_up(position, y, size.1, anchor), Ordering::SeqCst);
-    app.state::<AppState>().panel_grows_left.store(placement::grows_left(position), Ordering::SeqCst);
-    let _ = panel.set_position(LogicalPosition::new(x, y));
+    let (_, work_area) = display_at(app, pointer.0, pointer.1);
+    let spot = place(position, size, work_area);
+    app.state::<AppState>().panel_grows_up.store(spot.grows_up, Ordering::SeqCst);
+    app.state::<AppState>().panel_grows_left.store(spot.grows_left, Ordering::SeqCst);
+    let _ = panel.set_position(LogicalPosition::new(spot.x, spot.y));
     let _ = panel.show();
 }
 
-/// Show the panel next to `anchor` with `text` to read (its words going to highlight session `highlight`, if any: the
+/// Show the panel with `text` to read (its words going to highlight session `highlight`, if any: the
 /// panel then shows as the bar), or with a short notice when there's nothing to read. The last reading's highlight
 /// must already be ended.
-fn read_in_panel(app: &AppHandle, text: String, source: String, anchor: Option<Rect>, empty_notice: &str, highlight: Option<u64>) {
-    show_panel(app, anchor, highlight.is_some());
+fn read_in_panel(app: &AppHandle, text: String, source: String, empty_notice: &str, highlight: Option<u64>) {
+    show_panel(app, highlight.is_some());
     if text.trim().is_empty() {
         let _ = app.emit_to("panel", "notice", empty_notice);
     } else {
@@ -454,7 +452,7 @@ fn report(app: &AppHandle, error: HelperFailure) {
     if matches!(&error.error, HelperError::Permission { code, .. } if code == "accessibility") {
         change_tray(app, |inputs| inputs.accessibility = Some(false));
     }
-    show_panel(app, None, false);
+    show_panel(app, false);
     let _ = app.emit_to("panel", "helper-error", error);
 }
 
@@ -539,7 +537,7 @@ fn read_selection(app: AppHandle) {
                 change_tray(&app, |inputs| inputs.accessibility = Some(true));
                 let text = selection.text.clone();
                 let session = new_highlight(&app, &text);
-                read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected", session);
+                read_in_panel(&app, selection.text, selection.app, "Nothing selected", session);
                 // With or without a highlight in the app: the panel taking the front takes the app's keyboard too.
                 if let Some(pid) = selection.pid {
                     give_front_back(&app, pid);
@@ -686,7 +684,7 @@ fn bring_panel_back(app: &AppHandle) {
 fn read_clipboard(app: &AppHandle) {
     let text = app.clipboard().read_text().unwrap_or_default();
     end_highlight(app);
-    read_in_panel(app, text, "Clipboard".into(), None, "The clipboard has no text", None);
+    read_in_panel(app, text, "Clipboard".into(), "The clipboard has no text", None);
 }
 
 fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
@@ -1100,7 +1098,7 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
                 end_highlight(&app);
                 // Highlighted on the screen, where text recognition saw the words, when it gave their rectangles.
                 let session = if capture.words.is_empty() { None } else { new_highlight(&app, &capture.text) };
-                read_in_panel(&app, capture.text, "Screen".into(), Some(area), "No text found", session);
+                read_in_panel(&app, capture.text, "Screen".into(), "No text found", session);
                 if let Some(session) = session {
                     start_highlight(&app, session, |settings| screen_start_line(area, &capture.words, settings));
                 }

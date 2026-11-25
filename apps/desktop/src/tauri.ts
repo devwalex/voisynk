@@ -45,8 +45,8 @@ export interface Shortcuts {
   pickFromScreen: string;
 }
 
-/** Where the panel goes: next to the picked text, or a corner of the screen. */
-export type PanelPosition = "text" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
+/** Where the panel goes: a corner of the screen. */
+export type PanelPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 /** How the spoken word is drawn on the app's text. */
 export type HighlightStyle = "fill" | "underline" | "outline";

@@ -9,7 +9,7 @@ const base: Settings = {
   device: "auto",
   launchAtLogin: false,
   autoplay: true,
-  panelPosition: "text",
+  panelPosition: "bottom-right",
   highlight: { enabled: true, style: "fill", color: "#ffe066", sentenceBand: true },
   checkForUpdates: true,
   unavailable: [],

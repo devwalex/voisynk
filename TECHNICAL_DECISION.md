@@ -1266,3 +1266,20 @@ Spec: `docs/superpowers/specs/2026-11-17-ui-pass-design.md` §7, §9, §12; plan
 - Rough edges, next batch: "Next to the text" covering the text.
 - The new logo, and the icon moving while reading.
 - From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; `npm run release` doesn't check for the Sentry key; native crash stacks; the Developer ID and notarization; the clean-Mac test; Intel, Windows and Linux; the GitHub token before the first real release.
+
+# 37. "Next to the text" goes: the panel shows in a corner (2026-11-25)
+
+Spec: `docs/superpowers/specs/2026-11-25-panel-placement-design.md`; plan: `docs/superpowers/plans/2026-11-25-panel-placement.md`. Needed before launch: "Next to the text" was the default, and often covered the text it read.
+
+- **Why it covered the text:** many apps (browsers and web-based ones especially) don't give the selection's place, and the panel went by the pointer, which is on the text; a tall selection left no room above or below; and the bar, placed with room for itself only, was pushed onto the text when expanded near the screen's bottom.
+- **Tried first, and dropped:** a smarter "Next to the text" (below, above, right of, left of the text, with room for the full panel, then a corner away from it; without the text's place, the corner away from the pointer). On the user's Mac, a reading in an app that doesn't give the selection's place went to a corner anyway, a different one each time. The user's call: remove the option, since it can't be reliable in every app.
+- **Corners only, bottom right by default:** when the word is highlighted in the app, you follow it there; in the full panel, the panel shows the text with its own highlight. Neither needs the panel by the selection. Bottom right is clear of where reading starts, the menu bar and notifications. A saved "text" (or the older "pointer") loads as bottom right.
+- **On screen:** setup's Panel step and Settings' General tab show the four corners in one row (a 2 × 2 grid was tried first, and was too big).
+- **The helper still reports the selection's place;** the app no longer uses it to place the panel.
+- **Checked on the user's Mac** through `tauri dev`: the saved "Next to the text" came back as Bottom right; readings show in the chosen corner and stay there as the bar expands; the four corners in Settings and setup.
+- **Found while checking:** the smarter "Next to the text" put a reading in a corner anyway where the app didn't give the selection's place (hence the removal); the corners in a 2 × 2 grid were too big (now one row of four).
+
+**Still open:**
+- The new logo, and the icon moving while reading.
+- Before launch: the Developer ID and notarization (the Apple account); the clean-Mac test; a licence; the GitHub token and the first real release; `npm run release` doesn't check for the Sentry key; the changelog and a README for users.
+- From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; an engine update made offline leaves no speech (before the first engine update); native crash stacks; Intel, Windows and Linux.

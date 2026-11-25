@@ -125,21 +125,19 @@ describe("the shared parts", () => {
 });
 
 describe("PanelPositionPicker", () => {
-  it("is a radio group of five pictures, the chosen one checked and the only one in the tab order", () => {
+  it("is a radio group of four pictures, the chosen one checked and the only one in the tab order", () => {
     const html = renderToStaticMarkup(<PanelPositionPicker value="top-right" onChange={() => {}} />);
     expect(html).toContain('role="radiogroup"');
-    expect(html.match(/role="radio"/g)).toHaveLength(5);
+    expect(html.match(/role="radio"/g)).toHaveLength(4);
     expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-checked="true" tabindex="0" class="position on"[^>]*><span class="screen at-top-right"/);
-    expect(html.match(/tabindex="-1"/g)).toHaveLength(4);
-    expect(html).toContain("Just below what you selected");
+    expect(html.match(/tabindex="-1"/g)).toHaveLength(3);
   });
 
-  it("names each picture by its label and describes it by its detail", () => {
+  it("names each picture by its label", () => {
     const html = renderToStaticMarkup(<PanelPositionPicker value="top-right" onChange={() => {}} />);
-    const described = html.match(/aria-describedby="([^"]+)"/);
-    expect(described).not.toBeNull();
-    expect(html).toMatch(new RegExp(`id="${described![1]}">Just below what you selected`));
+    expect(html).toContain('<span class="position-name">Bottom right</span>');
+    expect(html).not.toContain("aria-describedby");
   });
 
   it("makes a switch a checkbox with the switch role, named by its text", () => {
