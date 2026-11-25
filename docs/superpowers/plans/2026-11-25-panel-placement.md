@@ -1,133 +1,108 @@
-# The Panel Never Covers the Text It Reads — Implementation Plan
+# Remove "Next to the Text" — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** "Next to the text" tries below, above, right of and left of the text, then a corner away from it, so the panel never lands on the text it reads.
+**Goal:** The panel shows only in one of the four screen corners, bottom right by default; a saved "Next to the text" loads as bottom right.
 
-**Architecture:** `placement.rs` holds pure placement functions in points with a top-left origin. `place` returns a `Spot` (position plus the edges it keeps as it grows), so `show_panel` in `lib.rs` stores both growth directions from it. The room check uses the full panel's largest size (360 × 360), so the bar can expand without being pushed onto the text.
+**Architecture:** `PanelPosition` loses `Text` (serde reads `"text"` and `"pointer"` as `BottomRight`, the new default). `placement::place` places a corner and returns a `Spot` with the edges it keeps as it grows; `show_panel` no longer takes the text's place. The setup and Settings picker shows the four corners in a 2 × 2 grid.
 
 **Tech Stack:** Rust (Tauri 2), cargo test; React + TypeScript, Vitest.
 
-Spec: `docs/superpowers/specs/2026-11-25-panel-placement-design.md`.
+Spec: `docs/superpowers/specs/2026-11-25-panel-placement-design.md`. The branch first built a smarter "Next to the text" and reverted it (`e300ee0`, `a830fc7`); this plan starts from the code as it was before that.
 
-**House rules:** hand-formatted at about 140 columns (no Prettier, no rustfmt rewrites of untouched code); stage files by name, never `git add -A`; never commit `adapters/speech/kokoro/.venv`; commit messages carry no Co-Authored-By or other attribution lines.
+**House rules:** hand-formatted at about 140 columns (no Prettier, no rustfmt over files); stage files by name, never `git add -A`; never commit `adapters/speech/kokoro/.venv`; commit messages carry no Co-Authored-By or other attribution lines.
 
 ---
 
-### Task 1: The placement rules and `show_panel`
+### Task 1: Corners only, in Rust
 
 **Files:**
-- Modify: `apps/desktop/src-tauri/src/placement.rs` (all of `place_panel`, `place`, `grows_up`, `grows_left`, `POINTER_OFFSET` and their tests)
-- Modify: `apps/desktop/src-tauri/src/lib.rs` (`show_panel`, around line 389–415)
+- Modify: `apps/desktop/src-tauri/src/placement.rs`
+- Modify: `apps/desktop/src-tauri/src/settings.rs` (the default, around line 119, and two tests around lines 237–255)
+- Modify: `apps/desktop/src-tauri/src/lib.rs` (`show_panel`, `read_in_panel` and their callers)
 
-- [ ] **Step 1: Replace the tests.** In `placement.rs`'s `mod tests`, delete these tests: `goes_just_below_the_text`, `goes_above_the_text_when_there_is_no_room_below`, `stays_on_the_display_horizontally`, `goes_next_to_the_pointer_without_a_text_position`, `puts_the_panel_in_a_corner_of_the_usable_area`, `follows_the_text`, `grows_up_in_a_bottom_corner_and_above_the_text` and `works_on_a_second_display`. In `a_resized_window_keeps_its_right_edge_in_a_right_corner`, delete its last two lines (the `grows_left` asserts). Replace the `PANEL` const and `text` helper with the following, and add these tests:
+- [ ] **Step 1: The tests.**
+
+In `placement.rs`'s `mod tests`:
+1. Delete `goes_just_below_the_text`, `goes_above_the_text_when_there_is_no_room_below`, `stays_on_the_display_horizontally`, `goes_next_to_the_pointer_without_a_text_position`, `follows_the_text`, `grows_up_in_a_bottom_corner_and_above_the_text` and `works_on_a_second_display`, and the `DISPLAY` const and `text` helper.
+2. In `a_resized_window_keeps_its_right_edge_in_a_right_corner`, delete its last two lines (the `grows_left(...)` asserts).
+3. Replace `puts_the_panel_in_a_corner_of_the_usable_area` and `names_positions_in_kebab_case` with:
 
 ```rust
-    const DISPLAY: Rect = Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 };
-    /// Below the menu bar, above the Dock: its bottom is at 825.
-    const WORK: Rect = Rect { x: 0.0, y: 25.0, width: 1440.0, height: 800.0 };
-    /// The full panel now, and at its largest.
-    const SIZE: (f64, f64) = (360.0, 200.0);
-    const LARGEST: (f64, f64) = (360.0, 360.0);
-    const BAR: (f64, f64) = (240.0, 44.0);
-
-    fn text(x: f64, y: f64) -> Option<Rect> {
-        Some(Rect { x, y, width: 300.0, height: 40.0 })
-    }
-
-    fn next_to_text(size: (f64, f64), anchor: Option<Rect>, pointer: (f64, f64)) -> Spot {
-        place(PanelPosition::Text, size, LARGEST, anchor, pointer, WORK)
-    }
-
-    fn spot(x: f64, y: f64, grows_up: bool, grows_left: bool) -> Spot {
-        Spot { x, y, grows_up, grows_left }
-    }
-
-    #[test]
-    fn goes_just_below_the_text() {
-        assert_eq!(next_to_text(SIZE, text(100.0, 100.0), (0.0, 0.0)), spot(100.0, 148.0, false, false));
-    }
-
-    #[test]
-    fn goes_above_the_text_without_room_below_and_grows_up() {
-        // Below, 748 + 360 runs past 825; above, the bottom edge is at 692 and 692 - 360 stays below 25.
-        assert_eq!(next_to_text(SIZE, text(100.0, 700.0), (0.0, 0.0)), spot(100.0, 492.0, true, false));
-    }
-
-    #[test]
-    fn keeps_its_left_edge_at_the_texts_but_on_the_screen() {
-        assert_eq!(next_to_text(SIZE, text(1300.0, 100.0), (0.0, 0.0)).x, 1080.0);
-        assert_eq!(next_to_text(SIZE, text(-50.0, 100.0), (0.0, 0.0)).x, 0.0);
-    }
-
-    #[test]
-    fn goes_right_of_a_tall_selection() {
-        let tall = Some(Rect { x: 100.0, y: 100.0, width: 600.0, height: 600.0 });
-        assert_eq!(next_to_text(SIZE, tall, (0.0, 0.0)), spot(708.0, 100.0, false, false));
-    }
-
-    #[test]
-    fn goes_left_of_a_tall_selection_on_the_right_and_grows_left() {
-        let tall = Some(Rect { x: 800.0, y: 100.0, width: 600.0, height: 600.0 });
-        assert_eq!(next_to_text(SIZE, tall, (0.0, 0.0)), spot(432.0, 100.0, false, true));
-    }
-
-    #[test]
-    fn goes_to_the_corner_away_from_a_selection_with_no_room_around_it() {
-        // Its middle (720, 400) is in the top half, on the right: the bottom right corner.
-        let huge = Some(Rect { x: 100.0, y: 50.0, width: 1240.0, height: 700.0 });
-        assert_eq!(next_to_text(SIZE, huge, (0.0, 0.0)), spot(1064.0, 609.0, true, true));
-    }
-
-    #[test]
-    fn goes_to_the_corner_away_from_the_pointer_without_the_texts_place() {
-        assert_eq!(next_to_text(SIZE, None, (300.0, 100.0)), spot(16.0, 609.0, true, false));
-        assert_eq!(next_to_text(SIZE, None, (1300.0, 700.0)), spot(1064.0, 41.0, false, true));
-    }
-
-    #[test]
-    fn leaves_the_bar_room_to_become_the_full_panel() {
-        // The bar alone fits below (648 + 44), the full panel doesn't (648 + 360): above, growing up.
-        assert_eq!(next_to_text(BAR, text(100.0, 600.0), (0.0, 0.0)), spot(100.0, 548.0, true, false));
-    }
-
     #[test]
     fn puts_the_panel_in_a_corner_of_the_usable_area() {
-        let anchor = text(100.0, 100.0);
-        let corner = |position| place(position, SIZE, LARGEST, anchor, (0.0, 0.0), WORK);
-        assert_eq!(corner(PanelPosition::TopLeft), spot(16.0, 41.0, false, false));
-        assert_eq!(corner(PanelPosition::TopRight), spot(1064.0, 41.0, false, true));
-        assert_eq!(corner(PanelPosition::BottomLeft), spot(16.0, 609.0, true, false));
-        assert_eq!(corner(PanelPosition::BottomRight), spot(1064.0, 609.0, true, true));
+        let work = Rect { x: 0.0, y: 25.0, width: 1440.0, height: 800.0 }; // below the menu bar, above the Dock
+        let spot = |x, y, grows_up, grows_left| Spot { x, y, grows_up, grows_left };
+        // A bottom corner grows up, a right one left.
+        assert_eq!(place(PanelPosition::TopLeft, PANEL, work), spot(16.0, 41.0, false, false));
+        assert_eq!(place(PanelPosition::TopRight, PANEL, work), spot(1004.0, 41.0, false, true));
+        assert_eq!(place(PanelPosition::BottomLeft, PANEL, work), spot(16.0, 609.0, true, false));
+        assert_eq!(place(PanelPosition::BottomRight, PANEL, work), spot(1004.0, 609.0, true, true));
     }
 
     #[test]
-    fn works_on_a_second_display() {
+    fn puts_the_panel_in_a_corner_of_a_second_display() {
         let second = Rect { x: 1440.0, y: -200.0, width: 1920.0, height: 1080.0 };
-        assert_eq!(place(PanelPosition::Text, SIZE, LARGEST, text(1500.0, -100.0), (0.0, 0.0), second), spot(1500.0, -52.0, false, false));
-        assert!(second.contains(1500.0, -100.0));
-        assert!(!DISPLAY.contains(1500.0, -100.0));
+        assert_eq!(place(PanelPosition::BottomRight, PANEL, second), Spot { x: 2924.0, y: 664.0, grows_up: true, grows_left: true });
+    }
+
+    #[test]
+    fn names_positions_in_kebab_case_and_reads_next_to_the_text_as_the_bottom_right() {
+        assert_eq!(serde_json::to_value(PanelPosition::BottomRight).unwrap(), serde_json::json!("bottom-right"));
+        assert_eq!(serde_json::from_value::<PanelPosition>(serde_json::json!("top-left")).unwrap(), PanelPosition::TopLeft);
+        // "Next to the text" ("text", and "pointer" before the UI pass) was removed before launch.
+        for removed in ["text", "pointer"] {
+            assert_eq!(serde_json::from_value::<PanelPosition>(serde_json::json!(removed)).unwrap(), PanelPosition::BottomRight);
+        }
+        assert_eq!(PanelPosition::default(), PanelPosition::BottomRight);
     }
 ```
 
-Keep `names_positions_in_kebab_case`, `a_window_that_grows_is_kept_inside_the_usable_area`, `a_resized_window_keeps_its_bottom_edge_when_it_grows_up`, `a_resized_window_keeps_its_right_edge_in_a_right_corner` (less its last two lines) and the three pointer tests unchanged. `a_window_that_grows_is_kept_inside_the_usable_area` and the `resized` tests define their own `work`; leave them as they are.
+Keep `PANEL` (`(420.0, 200.0)`), `a_window_that_grows_is_kept_inside_the_usable_area`, both `resized` tests (less the two lines) and the three pointer tests.
+
+In `settings.rs`'s tests, replace `next_to_the_pointer_loads_as_next_to_the_text_keeping_the_rest` with:
+
+```rust
+    #[test]
+    fn next_to_the_text_loads_as_the_bottom_right_keeping_the_rest() {
+        // "Next to the text" ("text", and "pointer" before the UI pass) was removed before launch: a settings file that
+        // has it still loads, and only it changes.
+        for removed in ["text", "pointer"] {
+            let settings = from_stored(Some(json!({ "panelPosition": removed, "autoplay": false })));
+            assert_eq!(settings.panel_position, PanelPosition::BottomRight);
+            assert!(!settings.autoplay);
+        }
+    }
+```
+
+and in `has_the_documented_defaults`, `assert_eq!(settings.panel_position, PanelPosition::Text);` becomes `assert_eq!(settings.panel_position, PanelPosition::BottomRight);`.
 
 - [ ] **Step 2: Run them and see them fail.**
 
-Run: `cd apps/desktop/src-tauri && cargo test --lib placement 2>&1 | tail -20`
-Expected: compile errors: `Spot` not found, and `place` takes 5 arguments, not 6.
+Run: `cd apps/desktop/src-tauri && cargo test --lib 2>&1 | grep -E "^error" | head`
+Expected: compile errors (`Spot` not found; `place` takes 5 arguments).
 
-- [ ] **Step 3: The rules.** In `placement.rs`:
+- [ ] **Step 3: `placement.rs`.**
 
-1. The module doc's first line becomes `//! Where the floating panel goes: close to the picked text, never on it, or a corner of the screen.`
-2. `PanelPosition::Text`'s doc becomes:
+1. The module doc's first line becomes `//! Where the floating panel goes: a corner of the screen.`
+2. Replace the `PanelPosition` enum (with its doc and attributes) by:
 
 ```rust
-    /// Close to the picked text, never on it (`next_to`); a corner away from the pointer when the text's place isn't
-    /// known (Read clipboard, or an app that doesn't give it). "pointer", a choice until the UI pass, reads as this.
+/// Where the panel goes (a setting): a corner of the screen. "Next to the text" ("text", and "pointer" before the UI
+/// pass) was removed before launch, as it often covered the text it read: both read as the bottom right, the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PanelPosition {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    #[serde(alias = "text", alias = "pointer")]
+    BottomRight,
+}
 ```
 
-3. Delete `POINTER_OFFSET`, `place_panel`, `place`, `grows_up` and `grows_left`. In their place (after `MARGIN`; keep `fit_inside`, `resized`, `clamp` and `pointer_in_points`):
+3. Delete `GAP`, `POINTER_OFFSET`, `place_panel`, `place`, `grows_up` and `grows_left`. Keep `MARGIN`, `fit_inside`, `resized`, `clamp` and `pointer_in_points`. After `MARGIN`, add:
 
 ```rust
 /// Where the panel goes, and which edges it keeps as it changes size.
@@ -135,132 +110,147 @@ Expected: compile errors: `Spot` not found, and `place` takes 5 arguments, not 6
 pub struct Spot {
     pub x: f64,
     pub y: f64,
-    /// Keeps its bottom edge as it changes height (above the text, or a bottom corner), rather than its top.
+    /// Keeps its bottom edge as it changes height (a bottom corner), rather than its top.
     pub grows_up: bool,
-    /// Keeps its right edge as it changes width (left of the text, or a right corner), rather than its left.
+    /// Keeps its right edge as it changes width (a right corner), rather than its left.
     pub grows_left: bool,
 }
 
-/// Where the panel at `position` goes, `size` (width, height) now and at most `largest` (the full panel at its
-/// tallest). `work_area` is the usable part of the screen (without the menu bar and Dock): corners sit MARGIN inside
-/// it, and every spot stays within it.
-pub fn place(position: PanelPosition, size: (f64, f64), largest: (f64, f64), anchor: Option<Rect>, pointer: (f64, f64), work_area: Rect) -> Spot {
-    match position {
-        PanelPosition::Text => next_to(size, largest, anchor, pointer, work_area),
-        corner => in_corner(corner, size, work_area),
-    }
-}
-
-/// Close to the text at `anchor`, never on it: the first of below, above, right of and left of it with room for
-/// `largest` (so the bar can become the full panel, and a reading grow, without being pushed onto the text), else the
-/// corner away from it. Without its place, the corner away from `pointer`, which is near the text when there is text.
-fn next_to(size: (f64, f64), largest: (f64, f64), anchor: Option<Rect>, pointer: (f64, f64), area: Rect) -> Spot {
-    let Some(text) = anchor else { return in_corner(corner_away_from(pointer, area), size, area) };
+/// The panel in the corner `position`, `size` (width, height): MARGIN inside `work_area`, the usable part of the screen
+/// (without the menu bar and Dock), and kept within it.
+pub fn place(position: PanelPosition, size: (f64, f64), work_area: Rect) -> Spot {
     let (width, height) = size;
-    let (room_width, room_height) = (width.max(largest.0), height.max(largest.1));
-    // Below or above, its left edge at the text's; right or left of it, its top at the text's: kept on the screen.
-    let across = clamp(text.x, area.x, area.right() - width);
-    let down = clamp(text.y, area.y, area.bottom() - height);
-    let below = text.bottom() + GAP;
-    if below + room_height <= area.bottom() {
-        return Spot { x: across, y: below, grows_up: false, grows_left: false };
-    }
-    let above = text.y - GAP; // its bottom edge
-    if above - room_height >= area.y {
-        return Spot { x: across, y: above - height, grows_up: true, grows_left: false };
-    }
-    let right = text.right() + GAP;
-    if right + room_width <= area.right() {
-        return Spot { x: right, y: down, grows_up: false, grows_left: false };
-    }
-    let left = text.x - GAP; // its right edge
-    if left - room_width >= area.x {
-        return Spot { x: left - width, y: down, grows_up: false, grows_left: true };
-    }
-    in_corner(corner_away_from((text.x + text.width / 2.0, text.y + text.height / 2.0), area), size, area)
-}
-
-/// The corner of `area` away from `point`: on the other half vertically, the same half horizontally.
-fn corner_away_from(point: (f64, f64), area: Rect) -> PanelPosition {
-    let (right, top) = (point.0 >= area.x + area.width / 2.0, point.1 < area.y + area.height / 2.0);
-    match (right, top) {
-        (true, true) => PanelPosition::BottomRight,
-        (false, true) => PanelPosition::BottomLeft,
-        (true, false) => PanelPosition::TopRight,
-        (false, false) => PanelPosition::TopLeft,
-    }
-}
-
-/// The panel in `corner`, MARGIN inside `area`: a bottom corner grows up, a right one left.
-fn in_corner(corner: PanelPosition, size: (f64, f64), area: Rect) -> Spot {
-    let (width, height) = size;
-    let right = matches!(corner, PanelPosition::TopRight | PanelPosition::BottomRight);
-    let bottom = matches!(corner, PanelPosition::BottomLeft | PanelPosition::BottomRight);
-    let x = if right { area.right() - width - MARGIN } else { area.x + MARGIN };
-    let y = if bottom { area.bottom() - height - MARGIN } else { area.y + MARGIN };
-    let (x, y) = fit_inside((x, y), size, area);
+    let right = matches!(position, PanelPosition::TopRight | PanelPosition::BottomRight);
+    let bottom = matches!(position, PanelPosition::BottomLeft | PanelPosition::BottomRight);
+    let x = if right { work_area.right() - width - MARGIN } else { work_area.x + MARGIN };
+    let y = if bottom { work_area.bottom() - height - MARGIN } else { work_area.y + MARGIN };
+    let (x, y) = fit_inside((x, y), size, work_area);
     Spot { x, y, grows_up: bottom, grows_left: right }
 }
 ```
 
-4. `fit_inside`'s doc stays as is.
+4. `fit_inside`'s doc: if it mentions the text, reword it to `/// Top-left corner that keeps a window of `size` at `position` inside `area`, moving it as little as possible.` Otherwise leave it.
 
-- [ ] **Step 4: `show_panel`.** In `lib.rs`:
+- [ ] **Step 4: `settings.rs`.** In `impl Default for Settings`, `panel_position: PanelPosition::Text,` becomes `panel_position: PanelPosition::BottomRight,`.
 
-1. After `const PANEL_WIDTH: f64 = 360.0;` add:
+- [ ] **Step 5: `lib.rs`.**
 
-```rust
-/// The full panel's tallest (Panel.tsx MAX_HEIGHT): placing it leaves room for this, so it can grow there.
-const PANEL_MAX_HEIGHT: f64 = 360.0;
-```
-
-2. `show_panel`'s doc first line becomes `/// Show the panel close to `anchor` (picked text, never on it), without taking focus from the app. `bar`:` (keep the rest of the doc).
-3. Replace these lines in `show_panel`:
+1. `show_panel` loses its `anchor` parameter: `fn show_panel(app: &AppHandle, bar: bool)`. Its doc's first line becomes `/// Show the panel in its corner of the screen the pointer is on, without taking focus from the app. `bar`:` (keep the rest of the doc). In its body, delete the `let (cx, cy) = …` line and the `// Corners use the screen the pointer is on; …` comment, and replace the lines from `let (_, work_area) = if position == …` through `let _ = panel.set_position(LogicalPosition::new(x, y));` with:
 
 ```rust
-    let (x, y) = place(position, size, anchor, pointer, work_area);
-    app.state::<AppState>().panel_grows_up.store(placement::grows_up(position, y, size.1, anchor), Ordering::SeqCst);
-    app.state::<AppState>().panel_grows_left.store(placement::grows_left(position), Ordering::SeqCst);
-    let _ = panel.set_position(LogicalPosition::new(x, y));
-```
-
-with:
-
-```rust
-    let spot = place(position, size, (PANEL_WIDTH, PANEL_MAX_HEIGHT), anchor, pointer, work_area);
+    let (_, work_area) = display_at(app, pointer.0, pointer.1);
+    let spot = place(position, size, work_area);
     app.state::<AppState>().panel_grows_up.store(spot.grows_up, Ordering::SeqCst);
     app.state::<AppState>().panel_grows_left.store(spot.grows_left, Ordering::SeqCst);
     let _ = panel.set_position(LogicalPosition::new(spot.x, spot.y));
 ```
 
-4. Search `lib.rs` for any other use of `place_panel`, `placement::grows_up`, `placement::grows_left` or `POINTER_OFFSET` (`grep -n "place_panel\|grows_up(\|grows_left(\|POINTER_OFFSET" src/*.rs`); there should be none left. Fix any comment that still says the panel goes "next to the pointer".
+2. `read_in_panel` loses its `anchor: Option<Rect>` parameter, and calls `show_panel(app, highlight.is_some())`. Its doc's first line: `/// Show the panel with `text` to read (its words going to highlight session `highlight`, if any: the` (it said "next to `anchor`").
+3. The callers: `show_panel(app, None, false)` becomes `show_panel(app, false)`; `read_in_panel(&app, selection.text, selection.app, selection.bounds, "Nothing selected", session)` drops `selection.bounds`; `read_in_panel(app, text, "Clipboard".into(), None, …)` drops `None`; `read_in_panel(&app, capture.text, "Screen".into(), Some(area), …)` drops `Some(area)`.
+4. Run `grep -n "anchor\|PanelPosition::Text\|place_panel\|grows_up(\|grows_left(\|next to the pointer\|next to the text" src/*.rs` and fix any comment or code still about placing the panel by the text. `area` in the screen-pick code is still used for the pick itself; leave it. If `helper::Selection`'s `bounds` field is now never read and the build warns, put `#[allow(dead_code)] // The helper reports it; the panel no longer uses it.` on that field; don't remove it.
 
-- [ ] **Step 5: Run the tests, clippy and the build.**
+- [ ] **Step 6: Run the tests, clippy and the build.**
 
 Run: `cd apps/desktop/src-tauri && cargo test --lib 2>&1 | grep "test result"; cargo clippy --all-targets 2>&1 | grep -cE "^(warning|error)"; cargo build 2>&1 | grep -cE "^(warning|error)"`
-Expected: `test result: ok. 211 passed` (209 − 8 deleted + 10 added), then `0` and `0`.
+Expected: `test result: ok. 203 passed` (209 − 7 deleted + 1 added), then `0` and `0`.
 
-- [ ] **Step 6: Commit.**
+- [ ] **Step 7: Commit.**
 
 ```bash
-git add apps/desktop/src-tauri/src/placement.rs apps/desktop/src-tauri/src/lib.rs
-git commit -m "feat(desktop): next to the text, the panel goes below, above, beside, or to a corner away from it, never on it"
+git add apps/desktop/src-tauri/src/placement.rs apps/desktop/src-tauri/src/settings.rs apps/desktop/src-tauri/src/lib.rs
+git commit -m "feat(desktop): the panel shows in a corner, bottom right by default; next to the text is gone"
 ```
 
-### Task 2: The line under "Next to the text"
+(If Step 5.4 touched `apps/desktop/src-tauri/src/helper.rs`, add it by name too.)
+
+### Task 2: The four corners on screen
 
 **Files:**
-- Modify: `apps/desktop/src/ui/positions.ts:7`
-- Test: `apps/desktop/src/ui/positions.test.ts:7`, `apps/desktop/src/ui/ui.test.tsx:135,142`
+- Modify: `apps/desktop/src/tauri.ts:48-49`, `apps/desktop/src/ui/positions.ts`, `apps/desktop/src/ui/PanelPositionPicker.tsx`, `apps/desktop/src/app.css` (the "panel positions" block, around lines 255–280), `apps/desktop/src/panel/Panel.tsx:17` (a comment)
+- Test: `apps/desktop/src/ui/positions.test.ts`, `apps/desktop/src/ui/ui.test.tsx` (the `PanelPositionPicker` describe block)
 
-- [ ] **Step 1: The tests.** In `positions.test.ts` line 7 and `ui.test.tsx` lines 135 and 142, replace `Just below what you selected` with `Close to what you selected`.
+- [ ] **Step 1: The tests.**
+
+`positions.test.ts`, the whole `describe` becomes:
+
+```ts
+describe("the panel positions", () => {
+  it("are the four corners", () => {
+    expect(POSITIONS.map((p) => p.label)).toEqual(["Top left", "Top right", "Bottom left", "Bottom right"]);
+  });
+
+  it("move with the arrow keys, round from the last to the first", () => {
+    expect(moved("top-left", "ArrowRight")).toBe("top-right");
+    expect(moved("top-left", "ArrowDown")).toBe("top-right");
+    expect(moved("top-right", "ArrowLeft")).toBe("top-left");
+    expect(moved("top-left", "ArrowUp")).toBe("bottom-right");
+    expect(moved("bottom-right", "ArrowRight")).toBe("top-left");
+  });
+
+  it("leave other keys alone", () => {
+    expect(moved("top-left", "Enter")).toBeNull();
+    expect(moved("top-left", " ")).toBeNull();
+  });
+});
+```
+
+`ui.test.tsx`, the two `PanelPositionPicker` tests become:
+
+```tsx
+  it("is a radio group of four pictures, the chosen one checked and the only one in the tab order", () => {
+    const html = renderToStaticMarkup(<PanelPositionPicker value="top-right" onChange={() => {}} />);
+    expect(html).toContain('role="radiogroup"');
+    expect(html.match(/role="radio"/g)).toHaveLength(4);
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-checked="true" tabindex="0" class="position on"[^>]*><span class="screen at-top-right"/);
+    expect(html.match(/tabindex="-1"/g)).toHaveLength(3);
+  });
+
+  it("names each picture by its label", () => {
+    const html = renderToStaticMarkup(<PanelPositionPicker value="top-right" onChange={() => {}} />);
+    expect(html).toContain('<span class="position-name">Bottom right</span>');
+    expect(html).not.toContain("aria-describedby");
+  });
+```
 
 - [ ] **Step 2: Run them and see them fail.**
 
 Run: `cd apps/desktop && npx vitest run src/ui 2>&1 | grep -E "Tests |FAIL"`
-Expected: 3 failures, each expecting "Close to what you selected".
+Expected: failures in `positions.test.ts` and `ui.test.tsx` (five positions, "Next to the text").
 
-- [ ] **Step 3: The line.** In `positions.ts` line 7, `detail: "Just below what you selected"` becomes `detail: "Close to what you selected"`.
+- [ ] **Step 3: The code.**
+
+`tauri.ts` lines 48–49:
+
+```ts
+/** Where the panel goes: a corner of the screen. */
+export type PanelPosition = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+```
+
+`positions.ts`: line 1 becomes `// Where the panel shows, as setup's Panel step and Settings' General tab offer it: a corner of the screen.`, and `POSITIONS` becomes:
+
+```ts
+export const POSITIONS: { value: Choice; label: string }[] = [
+  { value: "top-left", label: "Top left" },
+  { value: "top-right", label: "Top right" },
+  { value: "bottom-left", label: "Bottom left" },
+  { value: "bottom-right", label: "Bottom right" },
+];
+```
+
+`PanelPositionPicker.tsx`:
+1. The doc becomes `/** The four corners the panel can show in, each a tiny screen with the panel drawn there. A radio group:` (second line unchanged).
+2. Remove `useId` from the import and the `const detailId = useId();` line.
+3. Remove the `aria-describedby={…}` prop, the `{position.value === "text" && (…)}` block (the three text lines), and the `{position.detail && …}` line.
+
+`app.css`, in the "panel positions" block:
+1. The comment becomes `/* The panel positions (src/ui/PanelPositionPicker): a tiny screen for each corner, the panel drawn there */`.
+2. `.positions`'s `grid-template-columns: repeat(3, 1fr)` becomes `repeat(2, 1fr)`.
+3. Delete the `.position-detail { … }` rule, `.screen.at-text .mini-panel { … }`, the four `.screen .text-line…` rules, and `.screen .text-line { … }` inside the dark-mode block.
+
+`Panel.tsx` line 17: `reads what was picked in another app, next to it.` becomes `reads what was picked in another app, in a corner of the screen.` (keep the rest of the comment).
+
+Then run `grep -rn '"text"\|Next to the text\|next to the text\|position-detail\|text-line\|at-text' src` from `apps/desktop` and fix anything left about the removed position (ignore `format: "text"` and unrelated uses of the word).
 
 - [ ] **Step 4: Run every desktop test and the types.**
 
@@ -270,34 +260,35 @@ Expected: `Tests  207 passed (207)` and `tsc ok`.
 - [ ] **Step 5: Commit.**
 
 ```bash
-git add apps/desktop/src/ui/positions.ts apps/desktop/src/ui/positions.test.ts apps/desktop/src/ui/ui.test.tsx
-git commit -m "feat(desktop): \"Next to the text\" says it's close to what you selected"
+git add apps/desktop/src/tauri.ts apps/desktop/src/ui/positions.ts apps/desktop/src/ui/positions.test.ts apps/desktop/src/ui/PanelPositionPicker.tsx apps/desktop/src/ui/ui.test.tsx apps/desktop/src/app.css apps/desktop/src/panel/Panel.tsx
+git commit -m "feat(desktop): setup and Settings offer the four corners"
 ```
 
 ### Task 3: The check on the user's Mac and the decision log
 
 **Files:** Modify `TECHNICAL_DECISION.md`, `docs/superpowers/specs/2026-11-25-panel-placement-design.md` (status line).
 
-- [ ] **Step 1: The user's check on the Mac.** Quit any other `tauri dev`, then `cd apps/desktop && npx tauri dev` from this worktree, with the panel on "Next to the text":
+- [ ] **Step 1: The user's check on the Mac.** Quit any other `tauri dev`, then `cd apps/desktop && npx tauri dev` from this worktree:
 
-1. **Safari, a line or two:** select and press ⌥Space. The bar goes just below the selection (or above, near the screen's bottom). Expand it: it becomes the full panel without moving onto the text.
-2. **Safari, a few paragraphs** filling most of the window's height: the panel goes beside the selection, or to a corner away from it, not on it.
-3. **Chrome or VS Code:** select and press ⌥Space. If the panel isn't by the selection, it's in a corner on the other half of the screen, not on the text.
-4. **Read clipboard** from the menu: the panel goes to the corner away from the pointer.
-5. **Settings → General:** "Next to the text" says "Close to what you selected"; the four corners still work as before.
+1. **The saved setting:** Settings → General shows four corners in a 2 × 2 grid, and Bottom right is chosen (it was "Next to the text").
+2. **Readings:** a selection in Safari (the bar), one in Chrome or VS Code, and Read clipboard all show in the bottom right corner; expanding the bar grows it up and left, staying in the corner.
+3. **Another corner:** choose Top left; the next reading shows there.
+4. **Setup's Panel step** (if easy to reach): the same four corners.
+5. **Light and dark:** the pictures in both.
 
 - [ ] **Step 2: The decision log** (append to `TECHNICAL_DECISION.md`, after §36). Fill in **Checked on the user's Mac** and **Found while checking** from Step 1.
 
 ```markdown
 
-# 37. The panel never covers the text it reads (2026-11-25)
+# 37. "Next to the text" goes: the panel shows in a corner (2026-11-25)
 
-Spec: `docs/superpowers/specs/2026-11-25-panel-placement-design.md`; plan: `docs/superpowers/plans/2026-11-25-panel-placement.md`. Needed before launch: "Next to the text" is the default.
+Spec: `docs/superpowers/specs/2026-11-25-panel-placement-design.md`; plan: `docs/superpowers/plans/2026-11-25-panel-placement.md`. Needed before launch: "Next to the text" was the default, and often covered the text it read.
 
 - **Why it covered the text:** many apps (browsers and web-based ones especially) don't give the selection's place, and the panel went by the pointer, which is on the text; a tall selection left no room above or below; and the bar, placed with room for itself only, was pushed onto the text when expanded near the screen's bottom.
-- **Next to the text now tries, in order:** below, above, right of and left of the text, then the screen's corner away from it (the other half vertically, the same half horizontally). Without the text's place (Read clipboard too), the corner away from the pointer. The user's choice over making a corner the default.
-- **Room for the full panel at its largest** (360 × 360), not just the size now, so expanding the bar or a growing reading never lands on the text. Each spot says which edges it keeps (`Spot`): above the text it grows up, left of it it grows left.
-- **Its line** in setup and Settings is "Close to what you selected" (it was "Just below…").
+- **Tried first, and dropped:** a smarter "Next to the text" (below, above, right of, left of the text, with room for the full panel, then a corner away from it; without the text's place, the corner away from the pointer). On the user's Mac, a reading in an app that doesn't give the selection's place went to a corner anyway, a different one each time. The user's call: remove the option, since it can't be reliable in every app.
+- **Corners only, bottom right by default:** when the word is highlighted in the app, you follow it there; in the full panel, the panel shows the text with its own highlight. Neither needs the panel by the selection. Bottom right is clear of where reading starts, the menu bar and notifications. A saved "text" (or the older "pointer") loads as bottom right.
+- **On screen:** setup's Panel step and Settings' General tab show the four corners in a 2 × 2 grid.
+- **The helper still reports the selection's place;** the app no longer uses it to place the panel.
 - **Checked on the user's Mac** through `tauri dev`: (from the plan's Task 3 Step 1)
 - **Found while checking:** (from Task 3 Step 1)
 
@@ -313,5 +304,5 @@ Spec: `docs/superpowers/specs/2026-11-25-panel-placement-design.md`; plan: `docs
 
 ```bash
 git add TECHNICAL_DECISION.md docs/superpowers/specs/2026-11-25-panel-placement-design.md
-git commit -m "docs: decision log §37, the panel never covers the text it reads"
+git commit -m "docs: decision log §37, next to the text goes and the panel shows in a corner"
 ```
