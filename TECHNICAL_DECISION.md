@@ -1260,9 +1260,9 @@ Spec: `docs/superpowers/specs/2026-11-17-ui-pass-design.md` §7, §9, §12; plan
 - **The last of the old style goes:** Report and the engine buttons are the shared `Button` everywhere, so `--bg-soft`, `--border`, the browser's default button look and the Settings stopgap are gone.
 - **Checked on the user's Mac** through `tauri dev`: the panel and the bar, solid with sharp text and round corners, staying on screen as they grow; the icon controls, the speed pill and the voice icon; the word marked in the Highlight settings' style and colour, a word at a line's start included; the notice and a problem line with their icons; the picker's hint and box; Settings and setup unchanged; light and dark.
 - **Found while checking:** the frosted panel's text was soft (now solid); the bar and panel were too big (now smaller); the voice was gone from the bar (now an icon there); the panel's highlight didn't match the app's (now it follows the settings); a word at a line's start was outlined across two lines (now marked alone); the panel in a top corner grew up off the screen, from before this pass (on macOS a resize keeps the window's bottom edge, and `fit_panel` placed it again only when its place changed: now always); the picker's hint was too see-through to read over a dark window (now solid).
+- **The Voice tab keeps "Clear cache" and "Runs on: CPU / Apple GPU"** as they are (the user's choice, asked since §34).
 
 **Still open:**
-- The Voice tab's "Clear cache" and "Runs on: CPU / Apple GPU" are technical words on screen: to word plainly, or keep.
 - Rough edges, next batch: "Next to the text" covering the text.
 - The new logo, and the icon moving while reading.
 - From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; `npm run release` doesn't check for the Sentry key; native crash stacks; the Developer ID and notarization; the clean-Mac test; Intel, Windows and Linux; the GitHub token before the first real release.
