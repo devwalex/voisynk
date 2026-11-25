@@ -1,4 +1,4 @@
-//! Where the floating panel goes: close to the picked text, never on it, or a corner of the screen.
+//! Where the floating panel goes: next to the picked text, or a corner of the screen.
 //! Everything is in points with a top-left origin, like the helper's bounds and Tauri's logical positions.
 
 use serde::{Deserialize, Serialize};
@@ -29,8 +29,8 @@ impl Rect {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PanelPosition {
-    /// Close to the picked text, never on it (`next_to`); a corner away from the pointer when the text's place isn't
-    /// known (Read clipboard, or an app that doesn't give it). "pointer", a choice until the UI pass, reads as this.
+    /// Next to the picked text; next to the pointer when its position isn't known (Read clipboard). "pointer", a choice
+    /// until the UI pass, reads as this.
     #[default]
     #[serde(alias = "pointer")]
     Text,
@@ -44,77 +44,43 @@ pub enum PanelPosition {
 pub const GAP: f64 = 8.0;
 /// Space between a corner panel and the edges of the screen's usable area.
 pub const MARGIN: f64 = 16.0;
+/// How far right of and below the pointer the panel goes when there's no text position.
+pub const POINTER_OFFSET: f64 = 16.0;
 
-/// Where the panel goes, and which edges it keeps as it changes size.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Spot {
-    pub x: f64,
-    pub y: f64,
-    /// Keeps its bottom edge as it changes height (above the text, or a bottom corner), rather than its top.
-    pub grows_up: bool,
-    /// Keeps its right edge as it changes width (left of the text, or a right corner), rather than its left.
-    pub grows_left: bool,
+/// Top-left corner for a panel of `size` (width, height): just below `anchor`, or just above it when the
+/// room below is too small; without an anchor, right of and below `pointer`. Always kept inside `display`.
+pub fn place_panel(size: (f64, f64), anchor: Option<Rect>, pointer: (f64, f64), display: Rect) -> (f64, f64) {
+    let (width, height) = size;
+    let (x, y) = match anchor {
+        Some(text) => {
+            let below = text.bottom() + GAP;
+            let y = if below + height <= display.bottom() { below } else { text.y - GAP - height };
+            (text.x, y)
+        }
+        None => (pointer.0 + POINTER_OFFSET, pointer.1 + POINTER_OFFSET),
+    };
+    (
+        clamp(x, display.x, display.right() - width),
+        clamp(y, display.y, display.bottom() - height),
+    )
 }
 
-/// Where the panel at `position` goes, `size` (width, height) now and at most `largest` (the full panel at its
-/// tallest). `work_area` is the usable part of the screen (without the menu bar and Dock): corners sit MARGIN inside
-/// it, and every spot stays within it.
-pub fn place(position: PanelPosition, size: (f64, f64), largest: (f64, f64), anchor: Option<Rect>, pointer: (f64, f64), work_area: Rect) -> Spot {
+/// Top-left corner for the panel at `position`. `work_area` is the usable part of the screen (without the menu
+/// bar and Dock): corners sit MARGIN inside it, and every position stays within it.
+pub fn place(position: PanelPosition, size: (f64, f64), anchor: Option<Rect>, pointer: (f64, f64), work_area: Rect) -> (f64, f64) {
+    let (width, height) = size;
+    let left = work_area.x + MARGIN;
+    let right = work_area.right() - width - MARGIN;
+    let top = work_area.y + MARGIN;
+    let bottom = work_area.bottom() - height - MARGIN;
+    let corner = |x: f64, y: f64| (clamp(x, work_area.x, work_area.right() - width), clamp(y, work_area.y, work_area.bottom() - height));
     match position {
-        PanelPosition::Text => next_to(size, largest, anchor, pointer, work_area),
-        corner => in_corner(corner, size, work_area),
+        PanelPosition::Text => place_panel(size, anchor, pointer, work_area),
+        PanelPosition::TopLeft => corner(left, top),
+        PanelPosition::TopRight => corner(right, top),
+        PanelPosition::BottomLeft => corner(left, bottom),
+        PanelPosition::BottomRight => corner(right, bottom),
     }
-}
-
-/// Close to the text at `anchor`, never on it: the first of below, above, right of and left of it with room for
-/// `largest` (so the bar can become the full panel, and a reading grow, without being pushed onto the text), else the
-/// corner away from it. Without its place, the corner away from `pointer`, which is near the text when there is text.
-fn next_to(size: (f64, f64), largest: (f64, f64), anchor: Option<Rect>, pointer: (f64, f64), area: Rect) -> Spot {
-    let Some(text) = anchor else { return in_corner(corner_away_from(pointer, area), size, area) };
-    let (width, height) = size;
-    let (room_width, room_height) = (width.max(largest.0), height.max(largest.1));
-    // Below or above, its left edge at the text's; right or left of it, its top at the text's: kept on the screen.
-    let across = clamp(text.x, area.x, area.right() - width);
-    let down = clamp(text.y, area.y, area.bottom() - height);
-    let below = text.bottom() + GAP;
-    if below + room_height <= area.bottom() {
-        return Spot { x: across, y: below, grows_up: false, grows_left: false };
-    }
-    let above = text.y - GAP; // its bottom edge
-    if above - room_height >= area.y {
-        return Spot { x: across, y: above - height, grows_up: true, grows_left: false };
-    }
-    let right = text.right() + GAP;
-    if right + room_width <= area.right() {
-        return Spot { x: right, y: down, grows_up: false, grows_left: false };
-    }
-    let left = text.x - GAP; // its right edge
-    if left - room_width >= area.x {
-        return Spot { x: left - width, y: down, grows_up: false, grows_left: true };
-    }
-    in_corner(corner_away_from((text.x + text.width / 2.0, text.y + text.height / 2.0), area), size, area)
-}
-
-/// The corner of `area` away from `point`: on the other half vertically, the same half horizontally.
-fn corner_away_from(point: (f64, f64), area: Rect) -> PanelPosition {
-    let (right, top) = (point.0 >= area.x + area.width / 2.0, point.1 < area.y + area.height / 2.0);
-    match (right, top) {
-        (true, true) => PanelPosition::BottomRight,
-        (false, true) => PanelPosition::BottomLeft,
-        (true, false) => PanelPosition::TopRight,
-        (false, false) => PanelPosition::TopLeft,
-    }
-}
-
-/// The panel in `corner`, MARGIN inside `area`: a bottom corner grows up, a right one left.
-fn in_corner(corner: PanelPosition, size: (f64, f64), area: Rect) -> Spot {
-    let (width, height) = size;
-    let right = matches!(corner, PanelPosition::TopRight | PanelPosition::BottomRight);
-    let bottom = matches!(corner, PanelPosition::BottomLeft | PanelPosition::BottomRight);
-    let x = if right { area.right() - width - MARGIN } else { area.x + MARGIN };
-    let y = if bottom { area.bottom() - height - MARGIN } else { area.y + MARGIN };
-    let (x, y) = fit_inside((x, y), size, area);
-    Spot { x, y, grows_up: bottom, grows_left: right }
 }
 
 /// Top-left corner that keeps a window of `size` at `position` inside `area`, moving it as little as possible: the
@@ -123,6 +89,17 @@ pub fn fit_inside(position: (f64, f64), size: (f64, f64), area: Rect) -> (f64, f
     (clamp(position.0, area.x, area.right() - size.0), clamp(position.1, area.y, area.bottom() - size.1))
 }
 
+/// Whether a panel placed at `position`, with its top at `y` and `height` tall, keeps its bottom edge as it changes
+/// height (a bottom corner, or above the picked text), rather than its top.
+pub fn grows_up(position: PanelPosition, y: f64, height: f64, anchor: Option<Rect>) -> bool {
+    matches!(position, PanelPosition::BottomLeft | PanelPosition::BottomRight)
+        || (position == PanelPosition::Text && anchor.is_some_and(|text| y + height <= text.y))
+}
+
+/// Whether a panel placed at `position` keeps its right edge as it changes width (a right corner), rather than its left.
+pub fn grows_left(position: PanelPosition) -> bool {
+    matches!(position, PanelPosition::TopRight | PanelPosition::BottomRight)
+}
 
 /// Top-left corner for a window at `position`, `old_size` (width, height), resized to `size`: its bottom edge stays where
 /// it was when it `grows_up`, else its top; its right edge when it `grows_left`, else its left. Kept inside `area`.
@@ -150,89 +127,49 @@ mod tests {
     use super::*;
 
     const DISPLAY: Rect = Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 };
-    /// Below the menu bar, above the Dock: its bottom is at 825.
-    const WORK: Rect = Rect { x: 0.0, y: 25.0, width: 1440.0, height: 800.0 };
-    /// The full panel now, and at its largest.
-    const SIZE: (f64, f64) = (360.0, 200.0);
-    const LARGEST: (f64, f64) = (360.0, 360.0);
-    const BAR: (f64, f64) = (240.0, 44.0);
+    const PANEL: (f64, f64) = (420.0, 200.0);
 
     fn text(x: f64, y: f64) -> Option<Rect> {
         Some(Rect { x, y, width: 300.0, height: 40.0 })
     }
 
-    fn next_to_text(size: (f64, f64), anchor: Option<Rect>, pointer: (f64, f64)) -> Spot {
-        place(PanelPosition::Text, size, LARGEST, anchor, pointer, WORK)
-    }
-
-    fn spot(x: f64, y: f64, grows_up: bool, grows_left: bool) -> Spot {
-        Spot { x, y, grows_up, grows_left }
-    }
-
     #[test]
     fn goes_just_below_the_text() {
-        assert_eq!(next_to_text(SIZE, text(100.0, 100.0), (0.0, 0.0)), spot(100.0, 148.0, false, false));
+        assert_eq!(place_panel(PANEL, text(100.0, 100.0), (0.0, 0.0), DISPLAY), (100.0, 148.0));
     }
 
     #[test]
-    fn goes_above_the_text_without_room_below_and_grows_up() {
-        // Below, 748 + 360 runs past 825; above, the bottom edge is at 692 and 692 - 360 stays below 25.
-        assert_eq!(next_to_text(SIZE, text(100.0, 700.0), (0.0, 0.0)), spot(100.0, 492.0, true, false));
+    fn goes_above_the_text_when_there_is_no_room_below() {
+        assert_eq!(place_panel(PANEL, text(100.0, 800.0), (0.0, 0.0), DISPLAY), (100.0, 592.0));
     }
 
     #[test]
-    fn keeps_its_left_edge_at_the_texts_but_on_the_screen() {
-        assert_eq!(next_to_text(SIZE, text(1300.0, 100.0), (0.0, 0.0)).x, 1080.0);
-        assert_eq!(next_to_text(SIZE, text(-50.0, 100.0), (0.0, 0.0)).x, 0.0);
+    fn stays_on_the_display_horizontally() {
+        assert_eq!(place_panel(PANEL, text(1300.0, 100.0), (0.0, 0.0), DISPLAY).0, 1020.0);
+        assert_eq!(place_panel(PANEL, text(-50.0, 100.0), (0.0, 0.0), DISPLAY).0, 0.0);
     }
 
     #[test]
-    fn goes_right_of_a_tall_selection() {
-        let tall = Some(Rect { x: 100.0, y: 100.0, width: 600.0, height: 600.0 });
-        assert_eq!(next_to_text(SIZE, tall, (0.0, 0.0)), spot(708.0, 100.0, false, false));
-    }
-
-    #[test]
-    fn goes_left_of_a_tall_selection_on_the_right_and_grows_left() {
-        let tall = Some(Rect { x: 800.0, y: 100.0, width: 600.0, height: 600.0 });
-        assert_eq!(next_to_text(SIZE, tall, (0.0, 0.0)), spot(432.0, 100.0, false, true));
-    }
-
-    #[test]
-    fn goes_to_the_corner_away_from_a_selection_with_no_room_around_it() {
-        // Its middle (720, 400) is in the top half, on the right: the bottom right corner.
-        let huge = Some(Rect { x: 100.0, y: 50.0, width: 1240.0, height: 700.0 });
-        assert_eq!(next_to_text(SIZE, huge, (0.0, 0.0)), spot(1064.0, 609.0, true, true));
-    }
-
-    #[test]
-    fn goes_to_the_corner_away_from_the_pointer_without_the_texts_place() {
-        assert_eq!(next_to_text(SIZE, None, (300.0, 100.0)), spot(16.0, 609.0, true, false));
-        assert_eq!(next_to_text(SIZE, None, (1300.0, 700.0)), spot(1064.0, 41.0, false, true));
-    }
-
-    #[test]
-    fn leaves_the_bar_room_to_become_the_full_panel() {
-        // The bar alone fits below (648 + 44), the full panel doesn't (648 + 360): above, growing up.
-        assert_eq!(next_to_text(BAR, text(100.0, 600.0), (0.0, 0.0)), spot(100.0, 548.0, true, false));
+    fn goes_next_to_the_pointer_without_a_text_position() {
+        assert_eq!(place_panel(PANEL, None, (500.0, 300.0), DISPLAY), (516.0, 316.0));
+        assert_eq!(place_panel(PANEL, None, (1400.0, 880.0), DISPLAY), (1020.0, 700.0));
     }
 
     #[test]
     fn puts_the_panel_in_a_corner_of_the_usable_area() {
+        let work = Rect { x: 0.0, y: 25.0, width: 1440.0, height: 800.0 }; // below the menu bar, above the Dock
         let anchor = text(100.0, 100.0);
-        let corner = |position| place(position, SIZE, LARGEST, anchor, (0.0, 0.0), WORK);
-        assert_eq!(corner(PanelPosition::TopLeft), spot(16.0, 41.0, false, false));
-        assert_eq!(corner(PanelPosition::TopRight), spot(1064.0, 41.0, false, true));
-        assert_eq!(corner(PanelPosition::BottomLeft), spot(16.0, 609.0, true, false));
-        assert_eq!(corner(PanelPosition::BottomRight), spot(1064.0, 609.0, true, true));
+        assert_eq!(place(PanelPosition::TopLeft, PANEL, anchor, (0.0, 0.0), work), (16.0, 41.0));
+        assert_eq!(place(PanelPosition::TopRight, PANEL, anchor, (0.0, 0.0), work), (1004.0, 41.0));
+        assert_eq!(place(PanelPosition::BottomLeft, PANEL, anchor, (0.0, 0.0), work), (16.0, 609.0));
+        assert_eq!(place(PanelPosition::BottomRight, PANEL, anchor, (0.0, 0.0), work), (1004.0, 609.0));
     }
 
     #[test]
-    fn works_on_a_second_display() {
-        let second = Rect { x: 1440.0, y: -200.0, width: 1920.0, height: 1080.0 };
-        assert_eq!(place(PanelPosition::Text, SIZE, LARGEST, text(1500.0, -100.0), (0.0, 0.0), second), spot(1500.0, -52.0, false, false));
-        assert!(second.contains(1500.0, -100.0));
-        assert!(!DISPLAY.contains(1500.0, -100.0));
+    fn follows_the_text() {
+        assert_eq!(place(PanelPosition::Text, PANEL, text(100.0, 100.0), (500.0, 300.0), DISPLAY), (100.0, 148.0));
+        // Without a text position (Read clipboard), next to the pointer.
+        assert_eq!(place(PanelPosition::Text, PANEL, None, (500.0, 300.0), DISPLAY), (516.0, 316.0));
     }
 
     #[test]
@@ -252,6 +189,15 @@ mod tests {
         assert_eq!(fit_inside((100.0, 100.0), (420.0, 100.0), work), (100.0, 100.0));
     }
 
+    #[test]
+    fn grows_up_in_a_bottom_corner_and_above_the_text() {
+        assert!(grows_up(PanelPosition::BottomRight, 600.0, 200.0, None));
+        assert!(grows_up(PanelPosition::BottomLeft, 600.0, 200.0, None));
+        assert!(!grows_up(PanelPosition::TopRight, 41.0, 200.0, None));
+        // Above the text (no room below), and below it.
+        assert!(grows_up(PanelPosition::Text, 592.0, 200.0, text(100.0, 800.0)));
+        assert!(!grows_up(PanelPosition::Text, 148.0, 200.0, text(100.0, 100.0)));
+    }
 
     #[test]
     fn a_resized_window_keeps_its_bottom_edge_when_it_grows_up() {
@@ -273,6 +219,16 @@ mod tests {
         assert_eq!(resized((1184.0, 41.0), (240.0, 44.0), (360.0, 300.0), false, true, work), (1064.0, 41.0));
         // Elsewhere it keeps its left edge.
         assert_eq!(resized((100.0, 148.0), (360.0, 300.0), (240.0, 44.0), false, false, work), (100.0, 148.0));
+        assert!(grows_left(PanelPosition::TopRight) && grows_left(PanelPosition::BottomRight));
+        assert!(!grows_left(PanelPosition::TopLeft) && !grows_left(PanelPosition::BottomLeft) && !grows_left(PanelPosition::Text));
+    }
+
+    #[test]
+    fn works_on_a_second_display() {
+        let second = Rect { x: 1440.0, y: -200.0, width: 1920.0, height: 1080.0 };
+        assert_eq!(place_panel(PANEL, text(1500.0, -100.0), (0.0, 0.0), second), (1500.0, -52.0));
+        assert!(second.contains(1500.0, -100.0));
+        assert!(!DISPLAY.contains(1500.0, -100.0));
     }
 
     #[test]
