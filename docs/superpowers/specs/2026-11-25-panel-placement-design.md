@@ -1,6 +1,6 @@
 # The panel never covers the text it reads: "Next to the text" goes
 
-> Status: Designed.
+> Status: Built (plan `docs/superpowers/plans/2026-11-25-panel-placement.md`, decision log §37).
 > Date: 2026-11-25
 > Follows decision log §34–§36's "Still open": "Next to the text" often covers the text it reads. Needed before launch: it was the default, so every new user would see it on their first reading.
 
