@@ -15,7 +15,11 @@
       "../../../adapters/speech/kokoro/uv.lock": "engines/kokoro/uv.lock",
       "../../../adapters/speech/kokoro/.python-version": "engines/kokoro/.python-version"
     },
-    "macOS": { "minimumSystemVersion": "15.2" },
+    "macOS": {
+      "minimumSystemVersion": "15.2",
+      "files": { "Resources/Assets.car": "target/app-icon/Assets.car" },
+      "infoPlist": "Info.icon.plist"
+    },
     "createUpdaterArtifacts": true
   }
 }

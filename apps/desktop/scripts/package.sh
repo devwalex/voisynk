@@ -53,6 +53,24 @@ fi
 tar -xzf "$archive" -C "$binaries" --strip-components 1 "uv-$TARGET/uv"
 mv "$binaries/uv" "$binaries/uv-$TARGET"
 
+echo "── The app icon"
+# The Icon Composer icon (icons/Voisynk.icon) compiled into Assets.car, which macOS 26 shows in its own shape, with its
+# dark and tinted looks; tauri.bundle.json puts it in the app and Info.icon.plist names it. Here rather than through
+# Tauri's own .icon support, whose actool run fails inside `tauri build` (decision log §38). Paths are absolute: actool
+# works in a background process with its own current folder.
+icon="$desktop/src-tauri/target/app-icon"
+rm -rf "$icon"
+mkdir -p "$icon"
+xcrun actool "$desktop/src-tauri/icons/Voisynk.icon" --compile "$icon" --output-format human-readable-text --warnings \
+  --output-partial-info-plist "$icon/partial.plist" --app-icon Voisynk --include-all-app-icons \
+  --enable-on-demand-resources NO --development-region en --target-device mac --minimum-deployment-target 15.2 \
+  --platform macosx > "$icon/actool.txt" 2>&1 || true
+if [ ! -f "$icon/Assets.car" ]; then
+  echo "Couldn't build the app icon (Xcode 26 or newer is needed):" >&2
+  cat "$icon/actool.txt" >&2
+  exit 1
+fi
+
 echo "── Voisynk.app"
 cd "$desktop"
 configs=(--config src-tauri/tauri.bundle.json)

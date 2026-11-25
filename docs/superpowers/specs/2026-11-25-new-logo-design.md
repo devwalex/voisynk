@@ -18,9 +18,11 @@ Decisions:
 
 ### 1 · The app icon
 
-- **macOS 26:** an Icon Composer icon (`icons/Voisynk.icon`, listed in `bundle.icon`), built from the kit's layers: the gradient background, the V with its fold, and the three lines.
+- **macOS 26:** an Icon Composer icon (`icons/Voisynk.icon`), built from the kit's layers: the gradient background, the V with its fold, and the three lines.
   - On macOS 26 an old-style icon can be shown shrunk inside a grey rounded square. An Icon Composer icon gets the system's shape, its glass sheen, and its dark and tinted versions.
-  - Tauri's bundler (2.10.3, used by the CLI 2.12.3) compiles a `.icon` into `Assets.car` with `actool` when Xcode 26 or newer is installed. The user has Xcode 26.4.1. With an older Xcode it skips `Assets.car` and the `.icns` is used.
+  - `scripts/package.sh` compiles it with Xcode 26's `actool` into `Assets.car` before `tauri build` runs, and stops with a clear message if that fails.
+  - `tauri.bundle.json` copies `Assets.car` into the app (`bundle.macOS.files`), and merges `Info.icon.plist`, which names the icon (`CFBundleIconName`).
+  - Tauri's own `.icon` support (listing the `.icon` in `bundle.icon`) was tried first. Its `actool` run fails inside `tauri build` with "attempt to insert nil object", although the same command, files, folder and environment work outside it (decision log §38).
 - **Older macOS, and the fallback:** the kit's `voisynk.icns` as `icons/icon.icns`.
 - **`icons/icon.png`:** the kit's 1024 px icon with transparent corners, used where Tauri wants a PNG (the window icon).
 - `icons/make_icons.py`, which drew the old V, goes.
@@ -52,7 +54,7 @@ The whole kit (without `.DS_Store`) is copied to `assets/brand/`, with its READM
 
 - **Rust:** the frame for "speaking" and "not speaking"; Reduce Motion keeps the idle frame; the animation starts with the first window speaking and stops with the last.
 - **Vitest:** the Welcome step shows the logo image with an empty alt (the heading names the app), and no longer shows the voice symbol.
-- **Build check:** `npm run tauri build` makes `Voisynk.app` with `Assets.car` and `CFBundleIconName`, as well as `icon.icns`.
+- **Build check:** `scripts/package.sh` makes `Voisynk.app` with `Assets.car` and `CFBundleIconName`, as well as `icon.icns` (`CFBundleIconFile`).
 - **On the user's Mac:**
   - a built app, in light, dark and tinted icon modes: the Dock (during setup), Finder, Launchpad, and the "Open Voisynk?" message;
   - through `tauri dev`: the menu-bar icon in light and dark, with a dot; it moves while reading, stops when paused, and stays still with Reduce Motion; the Welcome screen.
