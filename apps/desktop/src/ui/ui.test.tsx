@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import { Button } from "./Button";
 import { Group, Row } from "./Group";
 import { Icon } from "./Icon";
+import { IconButton } from "./IconButton";
 import { keyCaps, Keys } from "./Keys";
 import { Progress } from "./Progress";
 import { PanelPositionPicker } from "./PanelPositionPicker";
+import { Pill } from "./Pill";
 import { Status } from "./Status";
 import { Switch } from "./Switch";
 import { TabBar } from "./TabBar";
@@ -35,6 +37,12 @@ describe("the shared parts", () => {
     const html = renderToStaticMarkup(<Button type="submit">x</Button>);
     expect(html).toContain('type="button"');
     expect(html).not.toContain('type="submit"');
+  });
+
+  it("passes the rest on to the button: hidden, busy", () => {
+    const html = renderToStaticMarkup(<IconButton icon="stop" label="Stop" hidden aria-busy />);
+    expect(html).toContain('hidden=""');
+    expect(html).toContain('aria-busy="true"');
   });
 
   it("keeps the progress bar inside its track", () => {
@@ -77,6 +85,42 @@ describe("the shared parts", () => {
     const turning = renderToStaticMarkup(<Progress label="Setting up" />);
     expect(turning).toContain('class="progress turning"');
     expect(turning).not.toContain("aria-valuenow");
+  });
+
+  it("names a button that is only an icon, and says its key in the tooltip", () => {
+    const html = renderToStaticMarkup(<IconButton icon="close" label="Close" shortcut="Esc" />);
+    expect(html).toMatch(/^<button [^>]*class="icon-button"/);
+    expect(html).toContain('aria-label="Close"');
+    expect(html).toContain('title="Close (Esc)"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(renderToStaticMarkup(<IconButton icon="stop" label="Stop" />)).toContain('title="Stop"');
+  });
+
+  it("keeps a caller's class and never lets an icon button submit", () => {
+    const html = renderToStaticMarkup(<IconButton icon="play" label="Play" className="play waiting" type="submit" />);
+    expect(html).toContain('class="icon-button play waiting"');
+    expect(html).not.toContain('type="submit"');
+  });
+
+  it("draws a select as a pill, still a real select", () => {
+    const html = renderToStaticMarkup(
+      <Pill aria-label="Speed" value={1} onChange={() => {}}>
+        <option value={1}>1×</option>
+      </Pill>,
+    );
+    expect(html).toMatch(/^<span class="pill"><select [^>]*aria-label="Speed"/);
+    expect(html).toContain("<option value=\"1\" selected=\"\">1×</option>");
+    expect(html).toContain('aria-hidden="true"'); // the chevron
+  });
+
+  it("can show an icon in place of the chosen option, the select still there to open", () => {
+    const html = renderToStaticMarkup(
+      <Pill icon="voice" aria-label="Voice" title="Voice: Heart" value="h" onChange={() => {}}>
+        <option value="h">Heart</option>
+      </Pill>,
+    );
+    expect(html).toMatch(/^<span class="pill icon-pill"><svg [^>]*aria-hidden="true"/);
+    expect(html).toMatch(/<select [^>]*aria-label="Voice"[^>]*title="Voice: Heart"/);
   });
 });
 

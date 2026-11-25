@@ -65,8 +65,11 @@ struct AppState {
     highlight_generation: AtomicU64,
     /// The panel was placed in a bottom corner or above the picked text: it keeps its bottom edge as it resizes.
     panel_grows_up: AtomicBool,
-    /// The bar's height when it last showed: a reading in the app shows as the bar from the start (fit_panel).
-    bar_height: Mutex<f64>,
+    /// The panel was placed in a right corner: it keeps its right edge as it resizes.
+    panel_grows_left: AtomicBool,
+    /// The bar's size (width, height) when it last showed: a reading in the app shows as the bar from the start
+    /// (fit_panel).
+    bar_size: Mutex<(f64, f64)>,
     /// The global shortcuts registered, and those another app has. Locked after `settings` when both are.
     shortcuts: Mutex<Registry>,
     /// The menu-bar items that show the two shortcuts.
@@ -208,12 +211,41 @@ fn float_everywhere(window: &WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 fn float_everywhere(_window: &WebviewWindow) {}
 
+/// The panel's corner (app.css .panel-box).
+const PANEL_RADIUS: f64 = 12.0;
+
+/// Rounds the panel's corners while its page stays solid: macOS clips the window's content to them and leaves the
+/// window around them clear (its shadow follows). A see-through page would round them too, but macOS then draws its
+/// text thinner and softer, as it can't smooth text over what it can't see.
+#[cfg(target_os = "macos")]
+fn round_corners(window: &WebviewWindow) {
+    use objc2_app_kit::{NSColor, NSWindow};
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(pointer) = target.ns_window() else { return };
+        // SAFETY: Tauri's NSWindow, used on the main thread.
+        let ns_window = unsafe { &*(pointer as *const NSWindow) };
+        ns_window.setOpaque(false);
+        ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
+        let Some(view) = ns_window.contentView() else { return };
+        view.setWantsLayer(true);
+        if let Some(layer) = view.layer() {
+            layer.setCornerRadius(PANEL_RADIUS);
+            layer.setMasksToBounds(true);
+        }
+        ns_window.invalidateShadow();
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn round_corners(_window: &WebviewWindow) {}
+
 fn create_windows(app: &AppHandle) -> tauri::Result<()> {
     // The panel takes the click that activates it as a click on the page too (macOS gives it only to the window by
     // default), so pause and play work on the first click.
     let panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
         .title("Voisynk")
-        .inner_size(420.0, 220.0)
+        .inner_size(PANEL_WIDTH, 220.0)
         .accept_first_mouse(true)
         .decorations(false)
         .always_on_top(true)
@@ -224,6 +256,7 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     float_everywhere(&panel);
+    round_corners(&panel);
     let picker = WebviewWindowBuilder::new(app, "picker", WebviewUrl::App("picker.html".into()))
         .title("Pick from screen")
         .decorations(false)
@@ -353,26 +386,22 @@ fn pointer(app: &AppHandle) -> (f64, f64) {
     placement::pointer_in_points((position.x, position.y), scale)
 }
 
-/// The bar's height before it has shown once: the 32-point play button, its padding and border.
-const BAR_HEIGHT: f64 = 48.0;
+/// The full panel's width (app.css .panel-box).
+const PANEL_WIDTH: f64 = 360.0;
+/// The bar's size before it has shown once: about its controls' width; the 30-point play button, its padding and border.
+const BAR_SIZE: (f64, f64) = (240.0, 44.0);
 
 /// Show the panel next to `anchor` (picked text) or next to the pointer, without taking focus from the app. `bar`:
-/// shown as the bar, at its last height.
+/// shown as the bar, at its last size; otherwise as the full panel, at its width and last height.
 fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let Some(panel) = window(app, "panel") else { return };
     // Whatever it shows now replaces a panel put away for the picker: a cancelled pick mustn't bring that back.
     app.state::<AppState>().panel_away.store(false, Ordering::SeqCst);
     float_everywhere(&panel);
-    let mut size = panel
-        .inner_size()
-        .ok()
-        .zip(panel.scale_factor().ok())
-        .map(|(s, scale)| (s.width as f64 / scale, s.height as f64 / scale))
-        .unwrap_or((420.0, 220.0));
-    if bar {
-        size.1 = *app.state::<AppState>().bar_height.lock().unwrap();
-        let _ = panel.set_size(LogicalSize::new(size.0, size.1));
-    }
+    // The full panel keeps the height it had (fit_panel corrects it once the page has laid out); the bar the size it had.
+    let height = panel.inner_size().ok().zip(panel.scale_factor().ok()).map(|(s, scale)| s.height as f64 / scale).unwrap_or(220.0);
+    let size = if bar { *app.state::<AppState>().bar_size.lock().unwrap() } else { (PANEL_WIDTH, height) };
+    let _ = panel.set_size(LogicalSize::new(size.0, size.1));
     let pointer = pointer(app);
     let position = app.state::<AppState>().settings.lock().unwrap().panel_position;
     let (cx, cy) = anchor.map(|a| (a.x + a.width / 2.0, a.y + a.height / 2.0)).unwrap_or(pointer);
@@ -380,6 +409,7 @@ fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let (_, work_area) = if position == placement::PanelPosition::Text { display_at(app, cx, cy) } else { display_at(app, pointer.0, pointer.1) };
     let (x, y) = place(position, size, anchor, pointer, work_area);
     app.state::<AppState>().panel_grows_up.store(placement::grows_up(position, y, size.1, anchor), Ordering::SeqCst);
+    app.state::<AppState>().panel_grows_left.store(placement::grows_left(position), Ordering::SeqCst);
     let _ = panel.set_position(LogicalPosition::new(x, y));
     let _ = panel.show();
 }
@@ -822,25 +852,27 @@ fn highlight_end(app: AppHandle) {
     end_highlight(&app);
 }
 
-/// The panel's new height (it follows what it shows, the bar or the full panel): it's resized keeping its bottom edge
-/// when it was placed growing up (a bottom corner, above the text), else its top, and kept inside its screen's usable
-/// area. `bar`: it shows the bar, whose height is kept for the next reading in the app.
+/// The panel's new size (it follows what it shows, the bar or the full panel): it's resized keeping its bottom edge
+/// when it was placed growing up (a bottom corner, above the text), else its top; its right edge in a right corner, else
+/// its left; and kept inside its screen's usable area. `bar`: it shows the bar, whose size is kept for the next reading
+/// in the app.
 #[tauri::command]
-fn fit_panel(app: AppHandle, height: f64, bar: bool) {
+fn fit_panel(app: AppHandle, width: f64, height: f64, bar: bool) {
     if bar {
-        *app.state::<AppState>().bar_height.lock().unwrap() = height;
+        *app.state::<AppState>().bar_size.lock().unwrap() = (width, height);
     }
     let Some(panel) = window(&app, "panel") else { return };
     let (Ok(scale), Ok(position), Ok(size)) = (panel.scale_factor(), panel.outer_position(), panel.inner_size()) else { return };
     let (x, y) = (position.x as f64 / scale, position.y as f64 / scale);
-    let (width, old_height) = (size.width as f64 / scale, size.height as f64 / scale);
-    let (_, work_area) = display_at(&app, x + width / 2.0, y);
-    let grows_up = app.state::<AppState>().panel_grows_up.load(Ordering::SeqCst);
-    let (fitted_x, fitted_y) = placement::resized((x, y), old_height, (width, height), grows_up, work_area);
+    let old_size = (size.width as f64 / scale, size.height as f64 / scale);
+    let (_, work_area) = display_at(&app, x + old_size.0 / 2.0, y);
+    let state = app.state::<AppState>();
+    let (grows_up, grows_left) = (state.panel_grows_up.load(Ordering::SeqCst), state.panel_grows_left.load(Ordering::SeqCst));
+    let (fitted_x, fitted_y) = placement::resized((x, y), old_size, (width, height), grows_up, grows_left, work_area);
     let _ = panel.set_size(LogicalSize::new(width, height));
-    if (fitted_x, fitted_y) != (x, y) {
-        let _ = panel.set_position(LogicalPosition::new(fitted_x, fitted_y));
-    }
+    // Always placed again, even where it was: on macOS a resize keeps the window's bottom edge (AppKit's setContentSize,
+    // through tao 0.37), so without this a panel in a top corner grows up and off the screen.
+    let _ = panel.set_position(LogicalPosition::new(fitted_x, fitted_y));
 }
 
 /// The global-shortcut plugin, as the shortcut registry takes it.
@@ -1403,7 +1435,8 @@ pub fn run() {
                 highlight: Mutex::new(None),
                 highlight_generation: AtomicU64::new(0),
                 panel_grows_up: AtomicBool::new(false),
-                bar_height: Mutex::new(BAR_HEIGHT),
+                panel_grows_left: AtomicBool::new(false),
+                bar_size: Mutex::new(BAR_SIZE),
                 shortcuts: Mutex::new(Registry::default()),
                 read_item,
                 pick_item,

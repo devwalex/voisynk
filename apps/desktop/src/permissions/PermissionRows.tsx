@@ -11,7 +11,7 @@ const PERMISSIONS: { code: string; label: string; detail: string; granted: (p: P
 ];
 
 /** The two permissions as rows: "Allowed", or Open Settings (System Settings at its pane). Checked again whenever the
- * window gets focus, so coming back from System Settings shows the change. Setup uses it now, Settings in phase 2. */
+ * window gets focus, so coming back from System Settings shows the change. Setup and Settings' Permissions tab use it. */
 export function PermissionRows() {
   const [permissions, setPermissions] = useState<Permissions | null>(null);
   const [problem, setProblem] = useState<string | null>(null);

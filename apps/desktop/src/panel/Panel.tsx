@@ -4,23 +4,14 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { highlightNote } from "../reading/logbook";
 import { ReadingView } from "../reading/ReadingView";
 import { useReading } from "../reading/useReading";
-import { ReportButton } from "../report/ReportButton";
 import { commands, type HelperError, type HighlightEvent, type ReadPayload } from "../tauri";
+import { Icon } from "../ui/Icon";
+import { IconButton } from "../ui/IconButton";
+import { PanelNotice, PanelProblem } from "./PanelMessage";
 import { closeAfterEnd, finish, onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
 
-const MAX_HEIGHT = 480;
-
-/** Two arrows: pointing in (back to the bar) or out (the full panel). */
-function Arrows({ inward }: { inward: boolean }) {
-  const path = inward
-    ? "M20 4 14 10M14 5v5h5M4 20l6-6M5 14h5v5"
-    : "M14 10l6-6M15 4h5v5M10 14l-6 6M4 15v5h5";
-  return (
-    <svg className="arrows" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-      <path d={path} />
-    </svg>
-  );
-}
+/** The full panel's tallest (app.css .panel-box max-height); its text scrolls inside. */
+const MAX_HEIGHT = 360;
 
 /**
  * The floating panel: reads what was picked in another app, next to it. While the spoken word is highlighted in that
@@ -150,13 +141,17 @@ export function Panel() {
     // state), so each change sends one line and nothing else does.
   }, [word?.start, word?.end, word === null, sentence?.start, sentence?.end]);
 
-  // The window follows the panel's height (up to MAX_HEIGHT; the text scrolls inside), kept on its screen. The bar's
-  // height is remembered, so the next reading in the app shows as the bar from the start.
+  // The window follows the panel's size (up to MAX_HEIGHT tall; the text scrolls inside), kept on its screen. The bar's
+  // size is remembered, so the next reading in the app shows as the bar from the start.
   useEffect(() => {
     if (!box.current) return;
     const observer = new ResizeObserver(([entry]) => {
-      const height = Math.min(Math.ceil(entry.borderBoxSize[0].blockSize) + 2, MAX_HEIGHT);
-      void commands.fitPanel(height, entry.target.classList.contains("bar")).catch(() => {});
+      // Exactly the box, to the screen's pixel, so no strip of window shows beside it. The bar is as wide as its
+      // controls; the full panel has its own width.
+      const scale = window.devicePixelRatio || 1;
+      const fit = (size: number) => Math.ceil(size * scale) / scale;
+      const { inlineSize, blockSize } = entry.borderBoxSize[0];
+      void commands.fitPanel(fit(inlineSize), Math.min(fit(blockSize), MAX_HEIGHT), entry.target.classList.contains("bar")).catch(() => {});
     });
     observer.observe(box.current);
     return () => observer.disconnect();
@@ -175,43 +170,20 @@ export function Panel() {
       onKeyDown={touch}
     >
       <div className="panel-header" data-tauri-drag-region hidden={bar}>
-        <span data-tauri-drag-region>{source ? `From ${source}` : "Voisynk"}</span>
-        {!notice && !problem && (
-          <button type="button" title="Shrink to the bar" aria-label="Shrink to the bar" onClick={() => setHighlight(shrink)}>
-            <Arrows inward />
-          </button>
-        )}
-        <button type="button" title="Close (Esc)" aria-label="Close" onClick={close}>
-          ✕
-        </button>
+        <span className="panel-source" data-tauri-drag-region>
+          <Icon name="app" />
+          {source ? `From ${source}` : "Voisynk"}
+        </span>
+        {!notice && !problem && <IconButton icon="shrink" label="Shrink to the bar" onClick={() => setHighlight(shrink)} />}
+        <IconButton icon="close" label="Close" shortcut="Esc" onClick={close} />
       </div>
-      {notice && <p className="panel-notice">{notice}</p>}
-      {problem && (
-        <p className="panel-notice reading-status problem">
-          {problem.error}
-          {problem.kind === "permission" && (
-            <button type="button" onClick={() => void commands.openPermissionSettings(problem.code)}>
-              Open Settings
-            </button>
-          )}
-          <ReportButton problem={problem.problem} />
-        </p>
-      )}
+      {notice && <PanelNotice text={notice} />}
+      {problem && <PanelProblem problem={problem} />}
       {!notice && !problem && <ReadingView reading={reading} compact={bar} maxTextHeight={MAX_HEIGHT - 140} />}
       {bar && (
         <>
-          <button
-            type="button"
-            className="bar-button"
-            title="Show the text"
-            aria-label="Show the text"
-            onClick={() => setHighlight(openFull)}
-          >
-            <Arrows inward={false} />
-          </button>
-          <button type="button" className="bar-button" title="Close (Esc)" aria-label="Close" onClick={close}>
-            ✕
-          </button>
+          <IconButton icon="expand" label="Show the text" className="soft-button" onClick={() => setHighlight(openFull)} />
+          <IconButton icon="close" label="Close" shortcut="Esc" className="soft-button" onClick={close} />
         </>
       )}
     </div>

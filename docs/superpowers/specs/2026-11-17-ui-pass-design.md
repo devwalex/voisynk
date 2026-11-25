@@ -1,6 +1,6 @@
 # The UI pass: one look, and a guided setup
 
-> Status: Phase 1 built (plan `docs/superpowers/plans/2026-11-19-ui-pass-phase-1.md`, decision log §34); phase 2a built (plan `docs/superpowers/plans/2026-11-20-ui-pass-phase-2a.md`, decision log §35); phase 2b next.
+> Status: Built. Phase 1 (decision log §34), phase 2a (plan `docs/superpowers/plans/2026-11-20-ui-pass-phase-2a.md`, §35) and phase 2b (plan `docs/superpowers/plans/2026-11-23-ui-pass-phase-2b.md`, §36).
 > Date: 2026-11-17
 > Follows the rough-edges spec's (2026-11-16) "Out of scope: the setup screens and the UI design pass (next project)", and its "New users get a live check in the setup screens".
 

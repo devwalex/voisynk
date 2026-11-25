@@ -1,8 +1,12 @@
 import { voiceLabel } from "@voisynk/browser";
 import type { Range as TextRange } from "@voisynk/core";
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "../ui/Icon";
+import { IconButton } from "../ui/IconButton";
+import { Pill } from "../ui/Pill";
 import { EngineActions } from "./EngineActions";
 import { engineActions, reportFor, startingAgain, statusLine } from "./statusLine";
+import { DEFAULT_HIGHLIGHT, inText, sentenceMark, trimmed, wordMark, type Box } from "./marks";
 import { caretAt, clickedOffset, wordAround } from "./text";
 import type { Reading } from "./useReading";
 
@@ -10,24 +14,26 @@ const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 /** A wait shows only the ring on play; words join it after this long. */
 const SLOW_AFTER_MS = 3000;
 
-// The current word and sentence, drawn over the text node without changing it. The word is painted over the
-// sentence: overlapping highlights otherwise stack in registration order.
-const wordMark = new Highlight();
-const sentenceMark = new Highlight();
-wordMark.priority = 1;
-CSS.highlights.set("word", wordMark);
-CSS.highlights.set("sentence", sentenceMark);
-
-/** Highlight `range` of the text node in `box`, or nothing. Never throws (it runs while rendering). */
-function mark(highlight: Highlight, box: HTMLElement | null, range: TextRange | null): DOMRect | null {
-  highlight.clear();
+/** `range` of the text node in `box`, as the page's Range, or null. Never throws. */
+function rangeIn(box: HTMLElement | null, range: TextRange | null): Range | null {
   const node = box?.firstChild;
   if (!range || !(node instanceof Text) || range.end > node.length) return null;
   const dom = new Range();
   dom.setStart(node, range.start);
   dom.setEnd(node, range.end);
-  highlight.add(dom);
-  return dom.getBoundingClientRect();
+  return dom;
+}
+
+/** Where each line of the word (one, unless a long word breaks) and of its sentence are, in the text's coordinates
+ * (marks.ts draws them). */
+interface Marks {
+  word: Box[];
+  sentence: Box[];
+}
+
+/** The boxes of `range`'s lines, without the empty ones a line break leaves. */
+function lines(range: Range | null): DOMRect[] {
+  return range ? Array.from(range.getClientRects()).filter((rect) => rect.width > 0) : [];
 }
 
 /** Whether `waiting` has held for `ms` without a break. */
@@ -59,6 +65,8 @@ export function ReadingView({
   const { reader, state, settings, voices, engine } = reading;
   const textBox = useRef<HTMLDivElement>(null);
   const [clicked, setClicked] = useState<TextRange | null>(null);
+  const [marks, setMarks] = useState<Marks>({ word: [], sentence: [] });
+  const highlight = settings?.highlight ?? DEFAULT_HIGHLIGHT;
   const source = state.document?.speakable.source ?? reading.pending ?? "";
   // Speech is on its way: the engine is starting (or being set up) with text to read, the first words are being made, or the
   // reading moved ahead of what's ready.
@@ -71,15 +79,19 @@ export function ReadingView({
   useEffect(() => setClicked(null), [state.document]);
   useEffect(() => {
     if (state.currentWord) setClicked(null);
-    // A clicked word shows as the current word while its audio is on its way, so the click visibly landed.
-    const word = mark(wordMark, textBox.current, state.currentWord?.source ?? (state.status === "buffering" ? clicked : null));
-    mark(sentenceMark, textBox.current, state.currentSentence?.source ?? null);
-    // Keep the current word in view.
     const box = textBox.current;
-    if (word && box) {
-      const visible = box.getBoundingClientRect();
-      if (word.top < visible.top || word.bottom > visible.bottom) box.scrollTop += word.top - visible.top - visible.height / 3;
-    }
+    if (!box) return;
+    // A clicked word shows as the current word while its audio is on its way, so the click visibly landed.
+    const spoken = state.currentWord?.source ?? (state.status === "buffering" ? clicked : null);
+    const word = lines(rangeIn(box, spoken && trimmed(source, spoken)));
+    const sentence = lines(rangeIn(box, state.currentSentence?.source ?? null));
+    // Marks are laid behind the text in its own coordinates, so they scroll with it.
+    const origin = box.getBoundingClientRect();
+    const place = (rect: DOMRect) => inText(rect, origin, { left: box.scrollLeft, top: box.scrollTop });
+    setMarks({ word: word.map(place), sentence: sentence.map(place) });
+    // Keep the current word in view.
+    const first = word[0];
+    if (first && (first.top < origin.top || first.bottom > origin.bottom)) box.scrollTop += first.top - origin.top - origin.height / 3;
   }, [state, clicked]);
 
   useEffect(() => {
@@ -127,60 +139,60 @@ export function ReadingView({
     <div className={`reading${compact ? " compact" : ""}`}>
       <div className="reading-text" ref={textBox} style={{ maxHeight: maxTextHeight }} hidden={compact} onClick={onTextClick}>
         {source}
+        {marks.sentence.map((line, i) => {
+          const style = sentenceMark(highlight, line);
+          return style && <span key={i} className="text-mark" style={style} aria-hidden="true" />;
+        })}
+        {marks.word.map((line, i) => (
+          <span key={`word-${i}`} className="text-mark" style={wordMark(highlight, line)} aria-hidden="true" />
+        ))}
       </div>
       {/* Always there (empty when all is well), so a screen reader announces what appears in it. */}
       <div role="status">
         {status && (!compact || problem || healing) && (
           <p className={`reading-status${problem ? " problem" : ""}`}>
-            {status}
-            <EngineActions actions={engineActions(reading)} problem={reportFor(reading)} />
+            {problem && <Icon name="warning" />}
+            {/* The words and the buttons wrap beside the icon, which stays by the first line. */}
+            <span className="reading-status-text">
+              {status}
+              <EngineActions actions={engineActions(reading)} problem={reportFor(reading)} />
+            </span>
           </p>
         )}
       </div>
       <div className="reading-controls">
-        <button
-          type="button"
-          title="Previous sentence (←)"
-          aria-label="Previous sentence"
-          onClick={() => reader.previousSentence()}
-        >
-          ⏮
-        </button>
-        <button
-          type="button"
-          title="Play / pause (Space)"
-          aria-label={playing ? "Pause" : "Play"}
+        <IconButton icon="previous" label="Previous sentence" shortcut="←" onClick={() => reader.previousSentence()} />
+        <IconButton
+          icon={playing ? "pause" : "play"}
+          label={playing ? "Pause" : "Play"}
+          shortcut="Space"
           aria-busy={waiting}
           className={`play${waiting ? " waiting" : ""}`}
           onClick={togglePlay}
-        >
-          {playing ? "⏸" : "▶"}
-        </button>
-        <button
-          type="button"
-          title="Next sentence (→)"
-          aria-label="Next sentence"
-          onClick={() => reader.nextSentence()}
-        >
-          ⏭
-        </button>
-        <button type="button" title="Stop" aria-label="Stop" hidden={compact} onClick={() => reader.stop()}>
-          ⏹
-        </button>
-        <select aria-label="Speed" value={state.speed} onChange={(e) => reading.setSpeed(Number(e.target.value))}>
+        />
+        <IconButton icon="next" label="Next sentence" shortcut="→" onClick={() => reader.nextSentence()} />
+        <IconButton icon="stop" label="Stop" hidden={compact} onClick={() => reader.stop()} />
+        <Pill aria-label="Speed" className="speed" value={state.speed} onChange={(e) => reading.setSpeed(Number(e.target.value))}>
           {SPEEDS.map((speed) => (
             <option key={speed} value={speed}>
               {speed}×
             </option>
           ))}
-        </select>
-        <select aria-label="Voice" value={settings?.voice ?? ""} onChange={(e) => reading.setVoice(e.target.value)}>
+        </Pill>
+        {/* An icon, so the bar stays small and still shows the voice can be changed; its name is in the tooltip. */}
+        <Pill
+          icon="voice"
+          aria-label="Voice"
+          title={settings ? `Voice: ${voiceLabel(settings.voice)}` : "Voice"}
+          value={settings?.voice ?? ""}
+          onChange={(e) => reading.setVoice(e.target.value)}
+        >
           {voices.map((voice) => (
             <option key={voice} value={voice}>
               {voiceLabel(voice)}
             </option>
           ))}
-        </select>
+        </Pill>
       </div>
     </div>
   );

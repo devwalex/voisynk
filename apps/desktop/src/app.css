@@ -1,5 +1,5 @@
-/* The look (spec §1): named values, light and dark. The spoken word stays yellow in both: it matches the highlight
-   drawn over the word in other apps. */
+/* The look (spec §1): named values, light and dark. The spoken word's colour isn't here: the panel marks it as the
+   highlight in the app does, from the Highlight settings (reading/marks.ts). */
 :root {
   --bg: #f5f5f7;
   --group: #ffffff;
@@ -12,12 +12,6 @@
   --problem: #d70015;
   --button: #ffffff;
   --button-line: rgba(0, 0, 0, 0.14);
-  --word: #ffe066;
-  --word-text: #1d1d1f;
-  --sentence: rgba(0, 122, 255, 0.08);
-  /* Today's names, until phase 2 moves every window over: the old windows get the new colours, not the new layout. */
-  --bg-soft: var(--group);
-  --border: var(--button-line);
   color-scheme: light dark;
   font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
@@ -34,14 +28,16 @@
     --problem: #ff6961;
     --button: #3a3a3d;
     --button-line: rgba(255, 255, 255, 0.1);
-    --sentence: rgba(10, 132, 255, 0.14);
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); }
 button, select, textarea { font: inherit; color: inherit; }
-button { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
-select { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; }
+/* Every button is one of the shared parts (.button, .icon-button) or has its own class: none is left to the browser. */
+button { cursor: pointer; }
+select { background: var(--button); border: 1px solid var(--button-line); border-radius: 6px; padding: 2px 6px; }
+/* A button beside small red text, or in setup's voice strip, is small too. */
+.problem-line .button, .problem-text .button, .setup-problem .button, .reading-status .button, .voice-strip .button { font-size: 12px; padding: 1px 8px; }
 
 /* The shared parts (src/ui) */
 .icon { width: 1em; height: 1em; flex: none; vertical-align: -0.125em; }
@@ -73,6 +69,20 @@ select { background: var(--bg-soft); border: 1px solid var(--border); border-rad
 .tab .icon { width: 18px; height: 18px; }
 .tab.on { background: color-mix(in srgb, var(--text) 7%, transparent); color: var(--accent); }
 .tab:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 6px; background: none; color: var(--text); }
+.icon-button .icon { width: 16px; height: 16px; }
+.icon-button:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
+.icon-button:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
+.pill { position: relative; display: inline-flex; align-items: center; border-radius: 999px; background: color-mix(in srgb, var(--text) 7%, transparent); }
+.pill select { appearance: none; border: none; border-radius: 999px; background: none; padding: 3px 22px 3px 10px; font-size: 12px; cursor: pointer; }
+.pill .chevron { position: absolute; right: 8px; width: 11px; height: 11px; color: var(--text-soft); pointer-events: none; }
+/* An icon in place of the chosen option: the select covers the pill unseen, so a click anywhere opens its menu. */
+.icon-pill { height: 24px; padding: 0 22px 0 9px; }
+.icon-pill > .icon:first-child { width: 14px; height: 14px; }
+.icon-pill select { position: absolute; inset: 0; width: 100%; padding: 0; opacity: 0; }
+/* The ring goes round the pill, and only for the keyboard, as on the other buttons. */
+.pill select:focus { outline: none; }
+.pill:has(select:focus-visible) { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) {
   .switch, .switch::before { transition: none; }
 }
@@ -98,15 +108,22 @@ select { background: var(--bg-soft); border: 1px solid var(--border); border-rad
 }
 
 /* The reading view */
-.reading-text { font-size: 17px; line-height: 1.6; white-space: pre-wrap; overflow-y: auto; cursor: pointer; }
-::highlight(sentence) { background-color: var(--sentence); }
-::highlight(word) { background-color: var(--word); color: var(--word-text); }
-.reading-status { margin: 8px 0 0; font-size: 13px; color: var(--text-soft); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; white-space: pre-wrap; animation: fade-in 0.4s ease-out; }
-.reading-status button { white-space: nowrap; }
+/* The word's and sentence's marks (marks.ts) lie behind the text, in its own coordinates, so they scroll with it. */
+.reading-text { position: relative; isolation: isolate; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-y: auto; cursor: pointer; }
+.text-mark { position: absolute; z-index: -1; pointer-events: none; }
+/* The icon beside the first line; the words and the buttons wrap beside it (a 13px icon, 2px down, in a 1.35 line). */
+.reading-status { margin: 8px 0 0; font-size: 13px; line-height: 1.35; color: var(--text-soft); display: flex; gap: 6px; align-items: flex-start; white-space: pre-wrap; animation: fade-in 0.4s ease-out; }
+.reading-status > .icon { margin-top: 2px; }
+.reading-status-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .reading-status.problem { color: var(--problem); }
-.reading-controls { display: flex; gap: 6px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
-/* Play is round, so a turning ring can sit around it while speech is on its way. */
-.reading-controls .play { position: relative; width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.reading-controls { display: flex; gap: 4px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.reading-controls .icon-button { width: 30px; height: 30px; }
+/* Play is the round blue button, so a turning ring can sit around it while speech is on its way. */
+.reading-controls .play { position: relative; width: 34px; height: 34px; margin: 0 2px; border-radius: 50%; background: var(--accent); color: #fff; }
+.reading-controls .play:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+.reading-controls .play .icon { fill: currentColor; }
+/* Speed and voice sit at the right. */
+.reading-controls .speed { margin-left: auto; }
 .reading-controls .play.waiting::after {
   content: ""; position: absolute; inset: -4px; border-radius: 50%;
   border: 2px solid transparent; border-top-color: var(--accent); border-right-color: var(--accent);
@@ -120,34 +137,55 @@ select { background: var(--bg-soft); border: 1px solid var(--border); border-rad
 }
 
 /* The floating panel */
-body.panel { background: transparent; }
-.panel-box { background: var(--bg); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 12px; margin: 0; }
-.panel-header { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--text-soft); margin-bottom: 6px; cursor: grab; }
-.panel-header span { flex: 1; }
-.panel-header button { border: none; background: none; padding: 0 2px; font-size: 14px; }
-.panel-notice { font-size: 14px; }
+/* Solid, so macOS draws the text sharp; the window's corners are rounded by macOS (lib.rs round_corners). The page never
+   scrolls (the text does). */
+body.panel { background: var(--bg); overflow: hidden; }
+.panel-box { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 12px; margin: 0; }
+.panel-header { display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--text-soft); margin-bottom: 6px; cursor: grab; }
+.panel-source { flex: 1; display: flex; align-items: center; gap: 5px; min-width: 0; }
+/* A press on the icon lands on the span: Tauri drags only when the element pressed is the drag region itself. */
+.panel-source .icon { width: 12px; height: 12px; pointer-events: none; }
+.panel-header .icon-button, .panel-box .soft-button { width: 24px; height: 24px; color: var(--text-soft); }
+.panel-header .icon-button .icon, .panel-box .soft-button .icon { width: 13px; height: 13px; }
+.panel-notice { display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 2px; font-size: 14px; }
+.panel-notice .icon { color: var(--text-soft); }
+.panel-problem { display: flex; align-items: flex-start; gap: 8px; padding: 2px 2px 0; font-size: 13px; }
+.panel-problem > .icon { color: var(--problem); margin-top: 2px; }
+.panel-problem p { margin: 0; line-height: 1.4; }
+.panel-problem-actions { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.panel-problem-actions:empty { display: none; }
 /* The panel as a bar: while the spoken word is highlighted in the app */
-.panel-box.bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; cursor: grab; }
-.panel-box .bar-button { border: none; background: none; padding: 0 2px; font-size: 14px; }
-.panel-box .arrows { display: block; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: square; }
+/* The full panel is 360 wide (lib.rs PANEL_WIDTH) and never grows past 360 tall (Panel.tsx MAX_HEIGHT): the text gives
+   up the room a long status line takes, and scrolls, so the controls are never cut off (the page itself doesn't scroll). */
+.panel-box:not(.bar) { display: flex; flex-direction: column; width: 360px; max-height: 360px; }
+.reading:not(.compact) { display: flex; flex-direction: column; min-height: 0; }
+.reading-text { min-height: 0; }
+/* The bar is as wide as its controls (the window follows it); a status line in it wraps at the full panel's width. */
+.panel-box.bar { display: flex; align-items: center; gap: 4px; width: max-content; max-width: 360px; padding: 6px 8px; cursor: grab; }
 .reading.compact { flex: 1; min-width: 0; }
 .reading.compact .reading-controls { margin-top: 0; flex-wrap: nowrap; }
+.reading.compact .reading-controls .play { width: 30px; height: 30px; }
 .reading.compact .reading-status { margin-bottom: 8px; }
 .reading.compact select { max-width: 9em; }
 .panel-box [hidden] { display: none; }
 
 /* The picker overlay */
 body.picker { background: transparent; }
-.picker-surface { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.18); cursor: crosshair; }
-/* Below the menu bar: the picker covers the whole screen, and on a Mac with a notch the menu bar's middle is the notch. */
-.picker-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); background: rgba(0, 0, 0, 0.7); color: #fff; padding: 6px 12px; border-radius: 8px; font-size: 13px; line-height: 1.5; text-align: center; white-space: nowrap; pointer-events: none; }
-.picker-box { position: fixed; border: 2px solid #4dabf7; background: rgba(77, 171, 247, 0.12); pointer-events: none; }
+.picker-surface { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.25); cursor: crosshair; }
+/* Below the menu bar: the picker covers the whole screen, and on a Mac with a notch the menu bar's middle is the notch.
+   Dark and solid in light and dark mode alike: it sits over whatever is on the screen, and must read over any of it. */
+.picker-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); background: #1e1e20; color: #fff; padding: 7px 14px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); white-space: nowrap; pointer-events: none; }
+.picker-hint p { display: flex; align-items: center; gap: 7px; margin: 0; }
+.picker-hint-main { font-size: 13px; }
+.picker-hint-key { margin-left: 6px; }
+.picker-hint kbd { font: inherit; font-size: 11px; background: rgba(255, 255, 255, 0.18); border-radius: 4px; padding: 0 5px; }
+.picker-hint .picker-hint-note { font-size: 11.5px; color: rgba(255, 255, 255, 0.72); margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.14); }
+.picker-hint-note .icon { width: 11px; height: 11px; }
+.picker-box { position: fixed; border: 2px solid #007aff; border-radius: 4px; background: rgba(0, 122, 255, 0.08); pointer-events: none; }
 
 /* Settings */
 .settings-window { display: flex; flex-direction: column; height: 100vh; font-size: 13px; }
 .tab-panel { flex: 1; overflow-y: auto; padding: 8px 20px 20px; }
-/* The reading windows' buttons (engine actions, Report) inside Settings' rows, as the shared plain button until phase 2b moves them over. */
-.tab-panel .row-control button:not([class]), .tab-panel .row-label button:not([class]) { background: var(--button); border: 1px solid var(--button-line); border-radius: 6px; padding: 3px 12px; font-size: 13px; }
 .tab-intro { margin: 8px 2px 12px; }
 .group-label { margin: 14px 2px 6px; }
 .problem-text { color: var(--problem); }
@@ -186,7 +224,6 @@ body.setup { background: var(--bg); }
 .strip-line.warn { color: var(--warn); }
 .strip-line.problem { color: var(--problem); }
 .strip-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.voice-strip button { font-size: 12px; padding: 1px 8px; background: var(--button); border: 1px solid var(--button-line); }
 .dots { display: flex; gap: 6px; }
 .dots i { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--text-soft) 35%, transparent); }
 .dots i.on { background: var(--accent); }

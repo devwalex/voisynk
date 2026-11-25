@@ -96,11 +96,17 @@ pub fn grows_up(position: PanelPosition, y: f64, height: f64, anchor: Option<Rec
         || (position == PanelPosition::Text && anchor.is_some_and(|text| y + height <= text.y))
 }
 
-/// Top-left corner for a window at `position`, `old_height` tall, resized to `size`: its bottom edge stays where it was
-/// when it `grows_up`, else its top, and it's kept inside `area`.
-pub fn resized(position: (f64, f64), old_height: f64, size: (f64, f64), grows_up: bool, area: Rect) -> (f64, f64) {
-    let y = if grows_up { position.1 + old_height - size.1 } else { position.1 };
-    fit_inside((position.0, y), size, area)
+/// Whether a panel placed at `position` keeps its right edge as it changes width (a right corner), rather than its left.
+pub fn grows_left(position: PanelPosition) -> bool {
+    matches!(position, PanelPosition::TopRight | PanelPosition::BottomRight)
+}
+
+/// Top-left corner for a window at `position`, `old_size` (width, height), resized to `size`: its bottom edge stays where
+/// it was when it `grows_up`, else its top; its right edge when it `grows_left`, else its left. Kept inside `area`.
+pub fn resized(position: (f64, f64), old_size: (f64, f64), size: (f64, f64), grows_up: bool, grows_left: bool, area: Rect) -> (f64, f64) {
+    let x = if grows_left { position.0 + old_size.0 - size.0 } else { position.0 };
+    let y = if grows_up { position.1 + old_size.1 - size.1 } else { position.1 };
+    fit_inside((x, y), size, area)
 }
 
 fn clamp(value: f64, low: f64, high: f64) -> f64 {
@@ -197,12 +203,24 @@ mod tests {
     fn a_resized_window_keeps_its_bottom_edge_when_it_grows_up() {
         let work = Rect { x: 0.0, y: 25.0, width: 1440.0, height: 800.0 };
         // The full panel at the bottom right shrinks to the bar, and grows back.
-        assert_eq!(resized((1004.0, 509.0), 300.0, (420.0, 44.0), true, work), (1004.0, 765.0));
-        assert_eq!(resized((1004.0, 765.0), 44.0, (420.0, 300.0), true, work), (1004.0, 509.0));
+        assert_eq!(resized((1004.0, 509.0), (420.0, 300.0), (420.0, 44.0), true, false, work), (1004.0, 765.0));
+        assert_eq!(resized((1004.0, 765.0), (420.0, 44.0), (420.0, 300.0), true, false, work), (1004.0, 509.0));
         // At the top it keeps its top edge.
-        assert_eq!(resized((1004.0, 41.0), 300.0, (420.0, 44.0), false, work), (1004.0, 41.0));
+        assert_eq!(resized((1004.0, 41.0), (420.0, 300.0), (420.0, 44.0), false, false, work), (1004.0, 41.0));
         // Kept inside the area either way.
-        assert_eq!(resized((1004.0, 100.0), 44.0, (420.0, 300.0), true, work), (1004.0, 25.0));
+        assert_eq!(resized((1004.0, 100.0), (420.0, 44.0), (420.0, 300.0), true, false, work), (1004.0, 25.0));
+    }
+
+    #[test]
+    fn a_resized_window_keeps_its_right_edge_in_a_right_corner() {
+        let work = Rect { x: 0.0, y: 25.0, width: 1440.0, height: 800.0 };
+        // The full panel (360 wide) at the top right shrinks to the bar (240), and grows back: the right edge stays at 1424.
+        assert_eq!(resized((1064.0, 41.0), (360.0, 300.0), (240.0, 44.0), false, true, work), (1184.0, 41.0));
+        assert_eq!(resized((1184.0, 41.0), (240.0, 44.0), (360.0, 300.0), false, true, work), (1064.0, 41.0));
+        // Elsewhere it keeps its left edge.
+        assert_eq!(resized((100.0, 148.0), (360.0, 300.0), (240.0, 44.0), false, false, work), (100.0, 148.0));
+        assert!(grows_left(PanelPosition::TopRight) && grows_left(PanelPosition::BottomRight));
+        assert!(!grows_left(PanelPosition::TopLeft) && !grows_left(PanelPosition::BottomLeft) && !grows_left(PanelPosition::Text));
     }
 
     #[test]
