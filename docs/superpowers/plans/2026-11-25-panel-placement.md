@@ -4,7 +4,7 @@
 
 **Goal:** The panel shows only in one of the four screen corners, bottom right by default; a saved "Next to the text" loads as bottom right.
 
-**Architecture:** `PanelPosition` loses `Text` (serde reads `"text"` and `"pointer"` as `BottomRight`, the new default). `placement::place` places a corner and returns a `Spot` with the edges it keeps as it grows; `show_panel` no longer takes the text's place. The setup and Settings picker shows the four corners in a 2 × 2 grid.
+**Architecture:** `PanelPosition` loses `Text` (serde reads `"text"` and `"pointer"` as `BottomRight`, the new default). `placement::place` places a corner and returns a `Spot` with the edges it keeps as it grows; `show_panel` no longer takes the text's place. The setup and Settings picker shows the four corners in one row.
 
 **Tech Stack:** Rust (Tauri 2), cargo test; React + TypeScript, Vitest.
 
@@ -270,7 +270,7 @@ git commit -m "feat(desktop): setup and Settings offer the four corners"
 
 - [ ] **Step 1: The user's check on the Mac.** Quit any other `tauri dev`, then `cd apps/desktop && npx tauri dev` from this worktree:
 
-1. **The saved setting:** Settings → General shows four corners in a 2 × 2 grid, and Bottom right is chosen (it was "Next to the text").
+1. **The saved setting:** Settings → General shows four corners in one row, and Bottom right is chosen (it was "Next to the text").
 2. **Readings:** a selection in Safari (the bar), one in Chrome or VS Code, and Read clipboard all show in the bottom right corner; expanding the bar grows it up and left, staying in the corner.
 3. **Another corner:** choose Top left; the next reading shows there.
 4. **Setup's Panel step** (if easy to reach): the same four corners.
@@ -287,7 +287,7 @@ Spec: `docs/superpowers/specs/2026-11-25-panel-placement-design.md`; plan: `docs
 - **Why it covered the text:** many apps (browsers and web-based ones especially) don't give the selection's place, and the panel went by the pointer, which is on the text; a tall selection left no room above or below; and the bar, placed with room for itself only, was pushed onto the text when expanded near the screen's bottom.
 - **Tried first, and dropped:** a smarter "Next to the text" (below, above, right of, left of the text, with room for the full panel, then a corner away from it; without the text's place, the corner away from the pointer). On the user's Mac, a reading in an app that doesn't give the selection's place went to a corner anyway, a different one each time. The user's call: remove the option, since it can't be reliable in every app.
 - **Corners only, bottom right by default:** when the word is highlighted in the app, you follow it there; in the full panel, the panel shows the text with its own highlight. Neither needs the panel by the selection. Bottom right is clear of where reading starts, the menu bar and notifications. A saved "text" (or the older "pointer") loads as bottom right.
-- **On screen:** setup's Panel step and Settings' General tab show the four corners in a 2 × 2 grid.
+- **On screen:** setup's Panel step and Settings' General tab show the four corners in one row (a 2 × 2 grid was tried first, and was too big).
 - **The helper still reports the selection's place;** the app no longer uses it to place the panel.
 - **Checked on the user's Mac** through `tauri dev`: (from the plan's Task 3 Step 1)
 - **Found while checking:** (from Task 3 Step 1)

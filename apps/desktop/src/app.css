@@ -253,8 +253,8 @@ button:disabled, button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .report-page .disclosure { transition: none; } }
 
 /* The panel positions (src/ui/PanelPositionPicker): a tiny screen for each corner, the panel drawn there */
-.positions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 14px 0 8px; }
-.position { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px; background: var(--group); border: 1px solid var(--line); border-radius: 9px; text-align: left; font-size: 12px; }
+.positions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0 8px; }
+.position { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px; background: var(--group); border: 1px solid var(--line); border-radius: 9px; text-align: left; font-size: 12px; }
 .position.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .position:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
 .position-name { font-weight: 600; }

@@ -24,19 +24,15 @@ Below, above, right of and left of the text, each with room for the full panel a
 - **Bottom right** by default: clear of where reading usually starts (a page's top left), of the menu bar, and of macOS notifications (top right).
 - **A saved "Next to the text"** (`"text"`, and the older `"pointer"`) loads as bottom right; nothing else in the settings changes. No error, no message.
 - The panel goes in the corner of the screen the pointer is on, as the corners do now.
-- **Setup's Panel step and Settings' General tab** offer the four corners as the same small screen pictures, in a 2 × 2 grid (it was 3 across for five):
+- **Setup's Panel step and Settings' General tab** offer the four corners as the same small screen pictures, in one row of four (it was 3 across for five; a 2 × 2 grid was tried first and was too big):
 
 ```
-┌──────────┐ ┌──────────┐
-│▀▀        │ │        ▀▀│
-│          │ │          │
-└──────────┘ └──────────┘
- Top left     Top right
-┌──────────┐ ┌──────────┐
-│          │ │          │
-│▄▄        │ │        ▄▄│
-└──────────┘ └──────────┘
- Bottom left  Bottom right
+┌───────┐ ┌───────┐ ┌───────┐ ┌───────┐
+│▀▀     │ │     ▀▀│ │       │ │       │
+│       │ │       │ │▄▄     │ │     ▄▄│
+└───────┘ └───────┘ └───────┘ └───────┘
+Top left  Top right Bottom    Bottom
+                    left      right
 ```
 
 ## How
