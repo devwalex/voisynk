@@ -116,7 +116,7 @@ impl Default for Settings {
             device: "auto".into(),
             launch_at_login: false,
             autoplay: true,
-            panel_position: PanelPosition::Text,
+            panel_position: PanelPosition::BottomRight,
             highlight: HighlightSettings::default(),
             check_for_updates: true,
         }
@@ -234,11 +234,14 @@ mod tests {
     }
 
     #[test]
-    fn next_to_the_pointer_loads_as_next_to_the_text_keeping_the_rest() {
-        // "pointer" was a choice until the UI pass: a settings file that has it still loads, and only it changes.
-        let settings = from_stored(Some(json!({ "panelPosition": "pointer", "autoplay": false })));
-        assert_eq!(settings.panel_position, PanelPosition::Text);
-        assert!(!settings.autoplay);
+    fn next_to_the_text_loads_as_the_bottom_right_keeping_the_rest() {
+        // "Next to the text" ("text", and "pointer" before the UI pass) was removed before launch: a settings file that
+        // has it still loads, and only it changes.
+        for removed in ["text", "pointer"] {
+            let settings = from_stored(Some(json!({ "panelPosition": removed, "autoplay": false })));
+            assert_eq!(settings.panel_position, PanelPosition::BottomRight);
+            assert!(!settings.autoplay);
+        }
     }
 
     #[test]
@@ -251,7 +254,7 @@ mod tests {
         assert_eq!(settings.device, "auto");
         assert!(!settings.launch_at_login);
         assert!(settings.autoplay);
-        assert_eq!(settings.panel_position, PanelPosition::Text);
+        assert_eq!(settings.panel_position, PanelPosition::BottomRight);
         assert_eq!(
             settings.highlight,
             HighlightSettings { enabled: true, style: HighlightStyle::Fill, color: "#ffe066".into(), sentence_band: true }
