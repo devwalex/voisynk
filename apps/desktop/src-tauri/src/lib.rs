@@ -388,10 +388,12 @@ fn pointer(app: &AppHandle) -> (f64, f64) {
 
 /// The full panel's width (app.css .panel-box).
 const PANEL_WIDTH: f64 = 360.0;
+/// The full panel's tallest (Panel.tsx MAX_HEIGHT): placing it leaves room for this, so it can grow there.
+const PANEL_MAX_HEIGHT: f64 = 360.0;
 /// The bar's size before it has shown once: about its controls' width; the 30-point play button, its padding and border.
 const BAR_SIZE: (f64, f64) = (240.0, 44.0);
 
-/// Show the panel next to `anchor` (picked text) or next to the pointer, without taking focus from the app. `bar`:
+/// Show the panel close to `anchor` (picked text, never on it), without taking focus from the app. `bar`:
 /// shown as the bar, at its last size; otherwise as the full panel, at its width and last height.
 fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let Some(panel) = window(app, "panel") else { return };
@@ -407,10 +409,10 @@ fn show_panel(app: &AppHandle, anchor: Option<Rect>, bar: bool) {
     let (cx, cy) = anchor.map(|a| (a.x + a.width / 2.0, a.y + a.height / 2.0)).unwrap_or(pointer);
     // Corners use the screen the pointer is on; "next to the text" the text's screen.
     let (_, work_area) = if position == placement::PanelPosition::Text { display_at(app, cx, cy) } else { display_at(app, pointer.0, pointer.1) };
-    let (x, y) = place(position, size, anchor, pointer, work_area);
-    app.state::<AppState>().panel_grows_up.store(placement::grows_up(position, y, size.1, anchor), Ordering::SeqCst);
-    app.state::<AppState>().panel_grows_left.store(placement::grows_left(position), Ordering::SeqCst);
-    let _ = panel.set_position(LogicalPosition::new(x, y));
+    let spot = place(position, size, (PANEL_WIDTH, PANEL_MAX_HEIGHT), anchor, pointer, work_area);
+    app.state::<AppState>().panel_grows_up.store(spot.grows_up, Ordering::SeqCst);
+    app.state::<AppState>().panel_grows_left.store(spot.grows_left, Ordering::SeqCst);
+    let _ = panel.set_position(LogicalPosition::new(spot.x, spot.y));
     let _ = panel.show();
 }
 
