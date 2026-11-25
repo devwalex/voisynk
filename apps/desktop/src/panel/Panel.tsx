@@ -14,7 +14,7 @@ import { closeAfterEnd, finish, onState, onTick, openFull, settle, shrink, start
 const MAX_HEIGHT = 360;
 
 /**
- * The floating panel: reads what was picked in another app, next to it. While the spoken word is highlighted in that
+ * The floating panel: reads what was picked in another app, in a corner of the screen. While the spoken word is highlighted in that
  * app, the panel is a small bar of controls (mode.ts).
  */
 export function Panel() {

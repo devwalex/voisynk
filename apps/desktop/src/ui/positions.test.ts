@@ -2,21 +2,20 @@ import { describe, expect, it } from "vitest";
 import { moved, POSITIONS } from "./positions";
 
 describe("the panel positions", () => {
-  it("are next to the text, then the four corners", () => {
-    expect(POSITIONS.map((p) => p.label)).toEqual(["Next to the text", "Top left", "Top right", "Bottom left", "Bottom right"]);
-    expect(POSITIONS[0].detail).toBe("Just below what you selected");
+  it("are the four corners", () => {
+    expect(POSITIONS.map((p) => p.label)).toEqual(["Top left", "Top right", "Bottom left", "Bottom right"]);
   });
 
   it("move with the arrow keys, round from the last to the first", () => {
-    expect(moved("text", "ArrowRight")).toBe("top-left");
-    expect(moved("text", "ArrowDown")).toBe("top-left");
-    expect(moved("top-left", "ArrowLeft")).toBe("text");
-    expect(moved("text", "ArrowUp")).toBe("bottom-right");
-    expect(moved("bottom-right", "ArrowRight")).toBe("text");
+    expect(moved("top-left", "ArrowRight")).toBe("top-right");
+    expect(moved("top-left", "ArrowDown")).toBe("top-right");
+    expect(moved("top-right", "ArrowLeft")).toBe("top-left");
+    expect(moved("top-left", "ArrowUp")).toBe("bottom-right");
+    expect(moved("bottom-right", "ArrowRight")).toBe("top-left");
   });
 
   it("leave other keys alone", () => {
-    expect(moved("text", "Enter")).toBeNull();
-    expect(moved("text", " ")).toBeNull();
+    expect(moved("top-left", "Enter")).toBeNull();
+    expect(moved("top-left", " ")).toBeNull();
   });
 });

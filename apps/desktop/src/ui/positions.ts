@@ -1,10 +1,9 @@
-// Where the panel shows, as setup's Panel step and Settings' General tab offer it: next to the text, or a corner.
+// Where the panel shows, as setup's Panel step and Settings' General tab offer it: a corner of the screen.
 import type { PanelPosition } from "../tauri";
 
 export type Choice = PanelPosition;
 
-export const POSITIONS: { value: Choice; label: string; detail?: string }[] = [
-  { value: "text", label: "Next to the text", detail: "Just below what you selected" },
+export const POSITIONS: { value: Choice; label: string }[] = [
   { value: "top-left", label: "Top left" },
   { value: "top-right", label: "Top right" },
   { value: "bottom-left", label: "Bottom left" },

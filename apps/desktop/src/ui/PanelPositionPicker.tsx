@@ -1,7 +1,7 @@
-import { useId, useRef } from "react";
+import { useRef } from "react";
 import { moved, POSITIONS, type Choice } from "./positions";
 
-/** The five places the panel can show, each a tiny screen with the panel drawn where it would be. A radio group:
+/** The four corners the panel can show in, each a tiny screen with the panel drawn where it would be. A radio group:
  * click one, or move with the arrow keys (which choose as they move, as radio buttons do). */
 export function PanelPositionPicker({
   value,
@@ -13,7 +13,6 @@ export function PanelPositionPicker({
   /** The id of a visible label for the group; without one it's named "Where the panel shows". */
   labelledBy?: string;
 }) {
-  const detailId = useId();
   const buttons = useRef(new Map<Choice, HTMLButtonElement>());
   return (
     <div className="positions" role="radiogroup" aria-label={labelledBy ? undefined : "Where the panel shows"} aria-labelledby={labelledBy}>
@@ -25,7 +24,6 @@ export function PanelPositionPicker({
             type="button"
             role="radio"
             aria-checked={on}
-            aria-describedby={position.detail ? `${detailId}-${position.value}` : undefined}
             tabIndex={on ? 0 : -1}
             className={on ? "position on" : "position"}
             ref={(button) => {
@@ -44,17 +42,9 @@ export function PanelPositionPicker({
           >
             <span className={`screen at-${position.value}`} aria-hidden="true">
               <span className="menubar" />
-              {position.value === "text" && (
-                <>
-                  <span className="text-line one" />
-                  <span className="text-line two" />
-                  <span className="text-line three" />
-                </>
-              )}
               <span className="mini-panel" />
             </span>
             <span className="position-name">{position.label}</span>
-            {position.detail && <span className="position-detail" id={`${detailId}-${position.value}`}>{position.detail}</span>}
           </button>
         );
       })}

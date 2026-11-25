@@ -252,13 +252,12 @@ button:disabled, button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .report-page.sent .icon { color: var(--ok); font-size: 22px; }
 @media (prefers-reduced-motion: reduce) { .report-page .disclosure { transition: none; } }
 
-/* The panel positions (src/ui/PanelPositionPicker): a tiny screen each, the panel drawn where it would show */
-.positions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0 8px; }
+/* The panel positions (src/ui/PanelPositionPicker): a tiny screen for each corner, the panel drawn there */
+.positions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 14px 0 8px; }
 .position { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 8px; background: var(--group); border: 1px solid var(--line); border-radius: 9px; text-align: left; font-size: 12px; }
 .position.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .position:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 1px; }
 .position-name { font-weight: 600; }
-.position-detail { color: var(--text-soft); font-size: 11px; }
 .screen { position: relative; display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 4px; overflow: hidden; margin-bottom: 5px; background: linear-gradient(135deg, #d6e0ec, #eef0f3); }
 .screen .menubar { position: absolute; top: 0; left: 0; right: 0; height: 7%; background: rgba(255, 255, 255, 0.75); }
 .screen .mini-panel { position: absolute; width: 40%; height: 20%; border-radius: 2px; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); border: 1px solid rgba(0, 0, 0, 0.18); }
@@ -266,16 +265,10 @@ button:disabled, button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .screen.at-top-right .mini-panel { right: 5%; top: 13%; }
 .screen.at-bottom-left .mini-panel { left: 5%; bottom: 6%; }
 .screen.at-bottom-right .mini-panel { right: 5%; bottom: 6%; }
-.screen.at-text .mini-panel { left: 14%; top: 58%; }
-.screen .text-line { position: absolute; left: 14%; height: 5%; width: 62%; border-radius: 1px; background: rgba(0, 0, 0, 0.2); }
-.screen .text-line.one { top: 22%; }
-.screen .text-line.two { top: 33%; background: color-mix(in srgb, var(--accent) 55%, transparent); }
-.screen .text-line.three { top: 44%; width: 40%; }
 @media (prefers-color-scheme: dark) {
   .screen { background: linear-gradient(135deg, #3a4150, #2a2d33); }
   .screen .menubar { background: rgba(0, 0, 0, 0.35); }
   .screen .mini-panel { background: #636366; border-color: rgba(255, 255, 255, 0.18); }
-  .screen .text-line { background: rgba(255, 255, 255, 0.25); }
 }
 
 .highlight-preview { margin: 0; padding: 14px 16px; background: var(--group); border: 1px solid var(--line); border-radius: 9px; font-size: 17px; line-height: 1.6; }
