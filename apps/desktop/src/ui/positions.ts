@@ -4,7 +4,7 @@ import type { PanelPosition } from "../tauri";
 export type Choice = PanelPosition;
 
 export const POSITIONS: { value: Choice; label: string; detail?: string }[] = [
-  { value: "text", label: "Next to the text", detail: "Just below what you selected" },
+  { value: "text", label: "Next to the text", detail: "Close to what you selected" },
   { value: "top-left", label: "Top left" },
   { value: "top-right", label: "Top right" },
   { value: "bottom-left", label: "Bottom left" },

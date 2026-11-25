@@ -132,14 +132,14 @@ describe("PanelPositionPicker", () => {
     expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-checked="true" tabindex="0" class="position on"[^>]*><span class="screen at-top-right"/);
     expect(html.match(/tabindex="-1"/g)).toHaveLength(4);
-    expect(html).toContain("Just below what you selected");
+    expect(html).toContain("Close to what you selected");
   });
 
   it("names each picture by its label and describes it by its detail", () => {
     const html = renderToStaticMarkup(<PanelPositionPicker value="top-right" onChange={() => {}} />);
     const described = html.match(/aria-describedby="([^"]+)"/);
     expect(described).not.toBeNull();
-    expect(html).toMatch(new RegExp(`id="${described![1]}">Just below what you selected`));
+    expect(html).toMatch(new RegExp(`id="${described![1]}">Close to what you selected`));
   });
 
   it("makes a switch a checkbox with the switch role, named by its text", () => {

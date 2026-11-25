@@ -4,7 +4,7 @@ import { moved, POSITIONS } from "./positions";
 describe("the panel positions", () => {
   it("are next to the text, then the four corners", () => {
     expect(POSITIONS.map((p) => p.label)).toEqual(["Next to the text", "Top left", "Top right", "Bottom left", "Bottom right"]);
-    expect(POSITIONS[0].detail).toBe("Just below what you selected");
+    expect(POSITIONS[0].detail).toBe("Close to what you selected");
   });
 
   it("move with the arrow keys, round from the last to the first", () => {
