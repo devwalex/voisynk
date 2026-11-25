@@ -37,7 +37,7 @@ Decisions:
 
 ### 4 · The menu-bar icon moves while reading
 
-- **While the voice is speaking** (a reading playing or buffering, in the panel or in setup's Try it), the icon cycles through the kit's three reading frames, one every **180 ms**. Each frame lights one line and dims the other two to 55 %.
+- **While the voice is speaking** (a reading playing or buffering in the panel, which also reads setup's Try it), the icon cycles through the kit's three reading frames, one every **180 ms**. Each frame lights one line and dims the other two to 55 %.
 - **When no window is speaking** (paused, stopped, finished, closed), it goes back to the idle icon.
 - **With Reduce Motion on**, it stays the idle icon.
 - **Where it comes from:** `useReading` already tells the app when a window starts and stops speaking (`set_playing`, used by updates so an update waits for the reading to end). The animation follows that same signal across all windows: it runs while any window is speaking.

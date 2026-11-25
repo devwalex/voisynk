@@ -65,7 +65,18 @@ pub fn image(frame: Frame) -> Image<'static> {
             load(include_bytes!("../icons/tray/reading-3.png")),
         ]
     });
-    images[frame as usize].clone()
+    let index = match frame {
+        Frame::Idle => 0,
+        Frame::First => 1,
+        Frame::Second => 2,
+        Frame::Third => 3,
+    };
+    images[index].clone()
+}
+
+/// What shows for `frame`: the still icon in place of a reading frame with Reduce Motion on.
+fn shown_for(frame: Frame, reduce_motion: bool) -> Frame {
+    if reduce_motion { Frame::Idle } else { frame }
 }
 
 /// The windows speaking, and which run of the icon is current: each start and stop begins a new run, so a frame from
@@ -89,6 +100,7 @@ pub fn report(app: &AppHandle, window: &str, speaking: bool) {
         show(app, run, Frame::Idle);
         return;
     }
+    // Ticks with Reduce Motion on too (each one showing the still icon), so turning it off mid-reading starts the motion.
     let app = app.clone();
     thread::spawn(move || {
         for tick in 0u64.. {
@@ -117,7 +129,7 @@ fn show(app: &AppHandle, run: u64, frame: Frame) {
         if current_run(&handle) != run {
             return;
         }
-        let frame = if frame != Frame::Idle && reduce_motion() { Frame::Idle } else { frame };
+        let frame = shown_for(frame, frame != Frame::Idle && reduce_motion());
         if SHOWN.get() == frame {
             return;
         }
@@ -155,10 +167,10 @@ mod tests {
         let mut speaking = Speaking::default();
         assert_eq!(speaking.report("panel", true), Some(true), "the first starts it");
         assert_eq!(speaking.report("panel", true), None, "the same window again");
-        assert_eq!(speaking.report("welcome", true), None, "a second window");
+        assert_eq!(speaking.report("another", true), None, "a second window");
         assert_eq!(speaking.report("panel", false), None, "one still speaking");
-        assert_eq!(speaking.report("welcome", false), Some(false), "the last stops it");
-        assert_eq!(speaking.report("welcome", false), None, "only once");
+        assert_eq!(speaking.report("another", false), Some(false), "the last stops it");
+        assert_eq!(speaking.report("another", false), None, "only once");
     }
 
     #[test]
@@ -166,7 +178,15 @@ mod tests {
         let mut speaking = Speaking::default();
         assert_eq!(speaking.report("panel", false), None);
         speaking.report("panel", true);
-        assert_eq!(speaking.report("welcome", false), None);
+        assert_eq!(speaking.report("another", false), None);
+    }
+
+    #[test]
+    fn reduce_motion_keeps_the_still_icon() {
+        for frame in [Frame::Idle, Frame::First, Frame::Second, Frame::Third] {
+            assert_eq!(shown_for(frame, true), Frame::Idle, "{frame:?}");
+            assert_eq!(shown_for(frame, false), frame, "{frame:?}");
+        }
     }
 
     #[test]

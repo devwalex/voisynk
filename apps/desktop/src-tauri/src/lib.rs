@@ -1136,8 +1136,8 @@ fn install_update(app: AppHandle, state: State<AppState>) {
     tauri::async_runtime::spawn(async move { updates::install(&app, &bundle, paths, engine).await });
 }
 
-/// A window (the panel, or setup's Try it) started or stopped reading aloud: an installed update waits for every window
-/// to stop, and the menu-bar icon moves while any is speaking.
+/// A window (the panel, also when setup's Try it reads) started or stopped reading aloud: an installed update waits for
+/// every window to stop, and the menu-bar icon moves while any is speaking.
 #[tauri::command]
 fn set_playing(app: AppHandle, window: WebviewWindow, playing: bool) {
     updates::set_playing(&app, window.label(), playing);
