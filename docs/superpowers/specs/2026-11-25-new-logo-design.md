@@ -1,6 +1,6 @@
 # The new logo: app icon, menu-bar icon, Welcome screen, and the icon moving while reading
 
-> Status: Design approved, not built yet.
+> Status: Built (plan docs/superpowers/plans/2026-11-25-new-logo.md, decision log §38).
 > Date: 2026-11-25
 > Follows launch item 4: the old logo (a white V on a blue rounded square) is used by other apps. The UI pass held back the Welcome icon and the moving menu-bar icon until the new logo existed (spec `2026-11-17-ui-pass-design.md`, "Later, with the new logo").
 
