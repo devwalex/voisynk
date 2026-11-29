@@ -21,6 +21,7 @@
     "allow-finish-setup",
     "allow-update-settings",
     "allow-pause-shortcuts",
-    "allow-resume-shortcuts"
+    "allow-resume-shortcuts",
+    "allow-try-it-answer"
   ]
 }

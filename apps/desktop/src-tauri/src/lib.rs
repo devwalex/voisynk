@@ -17,6 +17,7 @@ mod setup;
 mod shortcuts;
 mod tray_motion;
 mod tray_status;
+mod try_it;
 mod updates;
 
 use std::cell::Cell;
@@ -47,6 +48,7 @@ use settings::{Action, HighlightSettings, Settings, Shown};
 use shortcuts::Registry;
 use tray_status::{LineAction, SettingsTab, TrayStatus};
 use setup::Install;
+use try_it::{TryEnd, TryItSession, TryReading, TryWord};
 use updates::{UpdateState, Updates};
 
 struct AppState {
@@ -64,6 +66,8 @@ struct AppState {
     highlight: Mutex<Option<HighlightSession>>,
     /// Counts highlight sessions: an answer from a session that has since ended (or been replaced) isn't passed on.
     highlight_generation: AtomicU64,
+    /// The reading of Voisynk's own window whose words go to setup's Try it sentence instead of the helper (try_it.rs).
+    try_it: Mutex<Option<TryItSession>>,
     /// The panel was placed in a bottom corner or above the picked text: it keeps its bottom edge as it resizes.
     panel_grows_up: AtomicBool,
     /// The panel was placed in a right corner: it keeps its right edge as it resizes.
@@ -501,11 +505,27 @@ fn start_highlight(app: &AppHandle, session: u64, first_line: impl FnOnce(&Highl
     }
 }
 
+/// Start highlight session `session` for a reading of Voisynk's own window (`text`): its words go to setup, which marks
+/// them on its Try it sentence when the text is there, and answers (try_it_answer). With setup closed, the panel shows in
+/// full, as before.
+fn start_try_it(app: &AppHandle, session: u64, text: &str) {
+    let open = window(app, "welcome").is_some_and(|setup| setup.is_visible().unwrap_or(false));
+    if !open {
+        let _ = app.emit_to("panel", "highlight-state", HighlightEvent { session, state: try_it::in_voisynk() });
+        return;
+    }
+    *app.state::<AppState>().try_it.lock().unwrap() = Some(TryItSession { session, words: text.split_whitespace().count() });
+    let _ = app.emit_to("welcome", "try-reading", TryReading { session, text: text.to_string() });
+}
+
 /// End the highlight in the app, if there is one: its helper clears it, puts back any switch, and exits. The `Ending`
-/// can wait for that.
+/// can wait for that. A reading marked by setup's Try it ends there too.
 fn end_highlight(app: &AppHandle) -> Option<Ending> {
     let state = app.state::<AppState>();
     state.highlight_generation.fetch_add(1, Ordering::SeqCst);
+    if let Some(ended) = state.try_it.lock().unwrap().take() {
+        let _ = app.emit_to("welcome", "try-end", TryEnd { session: ended.session });
+    }
     let session = state.highlight.lock().unwrap().take();
     session.map(HighlightSession::end)
 }
@@ -544,7 +564,11 @@ fn read_selection(app: AppHandle) {
                     give_front_back(&app, pid);
                 }
                 if let Some(session) = session {
-                    start_highlight(&app, session, |settings| start_line(&text, settings, selection.pid));
+                    if selection.pid == Some(std::process::id() as i32) {
+                        start_try_it(&app, session, &text); // the helper refuses Voisynk's own windows
+                    } else {
+                        start_highlight(&app, session, |settings| start_line(&text, settings, selection.pid));
+                    }
                 }
             }
             Err(error) => report(&app, error),
@@ -834,10 +858,14 @@ fn send_report(app: AppHandle, problem: ProblemId, note: String) -> Result<(), S
 }
 
 /// The spoken word and its sentence, from the panel, for highlight session `session`: words from another reading's
-/// panel, still on their way, are dropped.
+/// panel, still on their way, are dropped. A reading marked by setup's Try it gets them there.
 #[tauri::command]
-fn highlight_word(state: State<AppState>, session: u64, word: Option<Span>, sentence: Option<Span>) {
+fn highlight_word(app: AppHandle, state: State<AppState>, session: u64, word: Option<Span>, sentence: Option<Span>) {
     if state.highlight_generation.load(Ordering::SeqCst) != session {
+        return;
+    }
+    if state.try_it.lock().unwrap().is_some_and(|reading| reading.session == session) {
+        let _ = app.emit_to("welcome", "try-word", TryWord { session, word, sentence });
         return;
     }
     if let Some(current) = state.highlight.lock().unwrap().as_ref() {
@@ -849,6 +877,30 @@ fn highlight_word(state: State<AppState>, session: u64, word: Option<Span>, sent
 #[tauri::command]
 fn highlight_end(app: AppHandle) {
     end_highlight(&app);
+}
+
+/// Setup's answer for a reading of Voisynk's own window: whether the text is its Try it sentence. The panel hears it as
+/// the highlight's states (try_it::answer_states); an answer about an older reading is dropped.
+#[tauri::command]
+fn try_it_answer(app: AppHandle, session: u64, found: bool) {
+    let state = app.state::<AppState>();
+    let words = {
+        let mut slot = state.try_it.lock().unwrap();
+        let Some(reading) = *slot else { return };
+        if reading.session != session {
+            return;
+        }
+        if !found {
+            *slot = None; // nothing marks it: its words stay with the panel
+        }
+        reading.words
+    };
+    if state.highlight_generation.load(Ordering::SeqCst) != session {
+        return;
+    }
+    for answer in try_it::answer_states(found, words) {
+        let _ = app.emit_to("panel", "highlight-state", HighlightEvent { session, state: answer });
+    }
 }
 
 /// The panel's new size (it follows what it shows, the bar or the full panel): it's resized keeping its bottom edge
@@ -1389,6 +1441,7 @@ pub fn run() {
             install_update,
             set_playing,
             finish_setup,
+            try_it_answer,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -1436,6 +1489,7 @@ pub fn run() {
                 panel_away: AtomicBool::new(false),
                 highlight: Mutex::new(None),
                 highlight_generation: AtomicU64::new(0),
+                try_it: Mutex::new(None),
                 panel_grows_up: AtomicBool::new(false),
                 panel_grows_left: AtomicBool::new(false),
                 bar_size: Mutex::new(BAR_SIZE),
@@ -1596,6 +1650,7 @@ mod tests {
                 "restart_engine",
                 "resume_shortcuts",
                 "show_log",
+                "try_it_answer",
                 "update_settings"
             ]
         );
@@ -1619,7 +1674,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 24, "found: {commands:?}");
+        assert_eq!(commands.len(), 25, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
