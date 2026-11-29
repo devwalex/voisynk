@@ -15,6 +15,7 @@ mod report;
 mod settings;
 mod setup;
 mod shortcuts;
+mod tray_motion;
 mod tray_status;
 mod updates;
 
@@ -1135,10 +1136,12 @@ fn install_update(app: AppHandle, state: State<AppState>) {
     tauri::async_runtime::spawn(async move { updates::install(&app, &bundle, paths, engine).await });
 }
 
-/// A window (the panel) started or stopped reading aloud: an installed update waits for every window to stop.
+/// A window (the panel, also when setup's Try it reads) started or stopped reading aloud: an installed update waits for
+/// every window to stop, and the menu-bar icon moves while any is speaking.
 #[tauri::command]
 fn set_playing(app: AppHandle, window: WebviewWindow, playing: bool) {
     updates::set_playing(&app, window.label(), playing);
+    tray_motion::report(&app, window.label(), playing);
 }
 
 fn load_settings(app: &AppHandle) -> Settings {
@@ -1293,6 +1296,7 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
         separator: separator()?,
     });
     app.manage(Mutex::new(TrayInputs::default()));
+    app.manage(Mutex::new(tray_motion::Motion::default()));
 
     // Shown above Settings… only while there's an update to install.
     let update = MenuItem::with_id(app, "update", "", true, None::<&str>)?;
@@ -1329,7 +1333,7 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
     });
 
     TrayIconBuilder::with_id("voisynk")
-        .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+        .icon(tray_motion::image(tray_motion::Frame::Idle))
         .icon_as_template(true)
         .tooltip("Voisynk")
         .menu(&menu)
