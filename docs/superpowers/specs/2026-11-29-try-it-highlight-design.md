@@ -1,6 +1,6 @@
 # Try it marks the spoken word itself; the model line counts the voices offered
 
-> Status: Design approved, not built yet.
+> Status: Built (plan docs/superpowers/plans/2026-11-29-try-it-highlight.md, decision log §39).
 
 Launch list item 9. Reported on 2026-11-20 (UI pass check, item 6): a reading of setup's Try it sentence showed no highlight on the sentence, only in the full panel. The helper refuses Voisynk's own windows on purpose (`Session.swift`: "the text is in Voisynk itself"), so the highlight in the app can't show there. Option 1, the user's choice: setup marks the word on its sentence itself, and the panel shows as the bar, as for a reading in any app where the highlight works. Sketch: `.superpowers/brainstorm/69085-1795970194/content/try-it.html`.
 
