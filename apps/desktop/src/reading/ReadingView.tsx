@@ -6,7 +6,7 @@ import { IconButton } from "../ui/IconButton";
 import { Pill } from "../ui/Pill";
 import { EngineActions } from "./EngineActions";
 import { engineActions, reportFor, startingAgain, statusLine } from "./statusLine";
-import { DEFAULT_HIGHLIGHT, inText, sentenceMark, trimmed, wordMark, type Box } from "./marks";
+import { DEFAULT_HIGHLIGHT, inText, lines, rangeIn, sentenceMark, trimmed, wordMark, type Box } from "./marks";
 import { caretAt, clickedOffset, wordAround } from "./text";
 import type { Reading } from "./useReading";
 
@@ -14,26 +14,11 @@ const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 /** A wait shows only the ring on play; words join it after this long. */
 const SLOW_AFTER_MS = 3000;
 
-/** `range` of the text node in `box`, as the page's Range, or null. Never throws. */
-function rangeIn(box: HTMLElement | null, range: TextRange | null): Range | null {
-  const node = box?.firstChild;
-  if (!range || !(node instanceof Text) || range.end > node.length) return null;
-  const dom = new Range();
-  dom.setStart(node, range.start);
-  dom.setEnd(node, range.end);
-  return dom;
-}
-
 /** Where each line of the word (one, unless a long word breaks) and of its sentence are, in the text's coordinates
  * (marks.ts draws them). */
 interface Marks {
   word: Box[];
   sentence: Box[];
-}
-
-/** The boxes of `range`'s lines, without the empty ones a line break leaves. */
-function lines(range: Range | null): DOMRect[] {
-  return range ? Array.from(range.getClientRects()).filter((rect) => rect.width > 0) : [];
 }
 
 /** Whether `waiting` has held for `ms` without a break. */
