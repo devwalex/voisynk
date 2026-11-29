@@ -209,7 +209,7 @@ body.setup { background: var(--bg); }
 .setup-features b { display: block; font-weight: 600; }
 .setup-note { font-size: 12px; color: var(--text-soft); }
 .setup-problem { font-size: 12px; color: var(--problem); }
-.setup-sample { background: var(--group); border: 1px solid var(--line); border-radius: 9px; padding: 14px 16px; font-size: 17px; line-height: 1.55; margin: 12px 0; }
+.setup-sample { position: relative; isolation: isolate; background: var(--group); border: 1px solid var(--line); border-radius: 9px; padding: 14px 16px; font-size: 17px; line-height: 1.55; margin: 12px 0; }
 .setup-sample.waiting { opacity: 0.45; -webkit-user-select: none; user-select: none; }
 .setup-done { display: flex; align-items: center; gap: 6px; color: var(--ok); min-height: 1.45em; }
 .setup-footer { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-top: 1px solid var(--line); }

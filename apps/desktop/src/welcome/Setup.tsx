@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState } from "react";
+import { DEFAULT_HIGHLIGHT } from "../reading/marks";
 import { commands, logDetail, message } from "../tauri";
 import { Button } from "../ui/Button";
 import { PanelStep } from "./PanelStep";
@@ -8,6 +9,7 @@ import { footer, STEPS, stepCount } from "./steps";
 import { ShortcutsStep } from "./ShortcutsStep";
 import { TryStep } from "./TryStep";
 import { useSetup } from "./useSetup";
+import { useTryIt } from "./useTryIt";
 import { VoiceStrip } from "./VoiceStrip";
 import { WelcomeStep } from "./WelcomeStep";
 
@@ -19,6 +21,8 @@ export function Setup() {
   const [index, setIndex] = useState(0);
   const { back, forward } = footer(index, engine);
   const step = STEPS[index];
+  // A reading of the Try it sentence is marked on it; asked while another step shows, it's not found.
+  const tryMarks = useTryIt(step === "try");
 
   // A new step's heading takes the focus, so a screen reader starts there (not at the first launch's Welcome).
   const first = useRef(true);
@@ -52,6 +56,8 @@ export function Setup() {
             shortcut={settings?.shortcuts.readSelection ?? null}
             taken={settings?.unavailable?.includes("readSelection") ?? false}
             readings={readings}
+            highlight={settings?.highlight ?? DEFAULT_HIGHLIGHT}
+            marks={tryMarks}
           />
         )}
       </main>
