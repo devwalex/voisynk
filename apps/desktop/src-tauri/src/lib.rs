@@ -514,7 +514,14 @@ fn start_try_it(app: &AppHandle, session: u64, text: &str) {
         let _ = app.emit_to("panel", "highlight-state", HighlightEvent { session, state: try_it::in_voisynk() });
         return;
     }
-    *app.state::<AppState>().try_it.lock().unwrap() = Some(TryItSession { session, words: text.split_whitespace().count() });
+    {
+        let state = app.state::<AppState>();
+        let mut slot = state.try_it.lock().unwrap();
+        if state.highlight_generation.load(Ordering::SeqCst) != session {
+            return; // the reading already ended
+        }
+        *slot = Some(TryItSession { session, words: text.split_whitespace().count() });
+    }
     let _ = app.emit_to("welcome", "try-reading", TryReading { session, text: text.to_string() });
 }
 
@@ -523,7 +530,8 @@ fn start_try_it(app: &AppHandle, session: u64, text: &str) {
 fn end_highlight(app: &AppHandle) -> Option<Ending> {
     let state = app.state::<AppState>();
     state.highlight_generation.fetch_add(1, Ordering::SeqCst);
-    if let Some(ended) = state.try_it.lock().unwrap().take() {
+    let ended = state.try_it.lock().unwrap().take();
+    if let Some(ended) = ended {
         let _ = app.emit_to("welcome", "try-end", TryEnd { session: ended.session });
     }
     let session = state.highlight.lock().unwrap().take();
@@ -532,10 +540,20 @@ fn end_highlight(app: &AppHandle) -> Option<Ending> {
 
 /// End the highlight in the app for a reason other than a new reading, and tell the panel, so it shows in full.
 fn end_highlight_telling(app: &AppHandle, reason: &str) {
-    let session = app.state::<AppState>().highlight_generation.load(Ordering::SeqCst);
-    if end_highlight(app).is_some() {
+    let state = app.state::<AppState>();
+    let session = state.highlight_generation.load(Ordering::SeqCst);
+    let in_setup = state.try_it.lock().unwrap().is_some(); // a Try it reading has no helper session, but the panel waits on it too
+    if end_highlight(app).is_some() || in_setup {
         let event = HighlightEvent { session, state: HighlightState::Lost { reason: reason.into() } };
         let _ = app.emit_to("panel", "highlight-state", event);
+    }
+}
+
+/// Setup was closed or finished: a reading it was marking ends, and the panel shows in full.
+fn end_try_it(app: &AppHandle) {
+    let marking = app.state::<AppState>().try_it.lock().unwrap().is_some();
+    if marking {
+        end_highlight_telling(app, "setup closed");
     }
 }
 
@@ -1241,6 +1259,7 @@ fn finish_setup(app: AppHandle) {
     if let Some(w) = window(&app, "welcome") {
         let _ = w.hide();
     }
+    end_try_it(&app);
     setup_window_shown(&app, false);
 }
 
@@ -1544,6 +1563,7 @@ pub fn run() {
                     end_highlight(window.app_handle());
                 }
                 if window.label() == "welcome" {
+                    end_try_it(window.app_handle());
                     setup_window_shown(window.app_handle(), false);
                 }
                 if window.label() == "picker" {

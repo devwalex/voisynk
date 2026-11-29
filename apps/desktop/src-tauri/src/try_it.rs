@@ -44,7 +44,10 @@ pub fn in_voisynk() -> HighlightState {
 /// taken away) and on screen, so the bar stays; not found, they're not placed, so the panel shows in full.
 pub fn answer_states(found: bool, words: usize) -> Vec<HighlightState> {
     if found {
-        vec![HighlightState::Placed { way: "setup's own marks".into(), words, unmatched: 0, selection: "removed".into() }, HighlightState::OnScreen]
+        vec![
+            HighlightState::Placed { way: "setup's own marks".into(), words, unmatched: 0, selection: "removed".into() },
+            HighlightState::OnScreen,
+        ]
     } else {
         vec![HighlightState::NotPlaced { reason: "the text isn't Try it's sentence".into() }]
     }
