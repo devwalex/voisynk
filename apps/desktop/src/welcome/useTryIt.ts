@@ -33,5 +33,14 @@ export function useTryIt(active: boolean): TryMarks {
     };
   }, []);
 
+  // Leaving the Try it step mid-reading: nothing shows the marks any more, so the reading is answered "not found" after
+  // all, and the panel opens in full.
+  useEffect(() => {
+    const { marks } = latest.current;
+    if (active || marks.session === null) return;
+    void commands.tryItAnswer(marks.session, false).catch((err) => logDetail(`Couldn't answer for Try it: ${message(err)}`));
+    update(NO_MARKS);
+  }, [active]);
+
   return marks;
 }
