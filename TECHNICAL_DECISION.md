@@ -1302,3 +1302,21 @@ Spec: `docs/superpowers/specs/2026-11-25-new-logo-design.md`; plan: `docs/superp
 **Still open:**
 - Before launch: Try it marking the spoken word itself; the Developer ID and notarization (the Apple account); the clean-Mac test; a licence; a new update key, the GitHub token and the first real release; `npm run release` doesn't check for the Sentry key; the changelog and a README for users.
 - From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; an engine update made offline leaves no speech (before the first engine update); native crash stacks; Intel, Windows and Linux.
+
+# 39. Try it marks the spoken word itself; the model line counts the voices offered (2026-11-29)
+
+Spec: `docs/superpowers/specs/2026-11-29-try-it-highlight-design.md`; plan: `docs/superpowers/plans/2026-11-29-try-it-highlight.md`. Needed before launch: setup's Try it is where a new user first sees the highlight, and it showed none on the sentence (reported 2026-11-20 at the UI pass check, §34, and left as an idea until now).
+
+- **Why it didn't show:** the helper refuses Voisynk's own windows on purpose (`Session.swift`: "the text is in Voisynk itself"), so the highlight never lands on the panel; a reading of the sentence opened the full panel instead.
+- **Setup marks the word itself** (option 1, the user's choice over making the helper draw on Voisynk's windows): Rust treats a reading of Voisynk's own window as a highlight session whose words go to the setup window instead of the helper (`try_it.rs`): "try-reading" (the text), "try-word" (the spans the panel sends), "try-end". Setup finds the text in its sentence (trimmed, its first place, so part of the sentence works) and answers with `try_it_answer`, which only setup may call; Rust turns the answer into the states the panel already knows (found: placed "with setup's own marks", then on screen; not found: not placed), so the panel didn't change. With setup closed, the panel opens in full, as before.
+- **The marks** follow the Highlight settings' style, colour and band, through the panel's own `marks.ts` rules (`rangeIn` and `lines` moved there, shared by both); the page's selection is taken away when a reading is found, so its blue doesn't mix with the mark.
+- **The panel shows as the bar** during Try it, as in any app where the highlight works (the user's choice), so the first reading shows what to expect everywhere.
+- **A reading ends with its marks** when the highlight is turned off, setup is closed or finished, or Back leaves the step; each opens the full panel, as when an app's text goes away (found in review: the panel stayed the bar).
+- **Every reading gets an answer:** setup listens on every step (another step answers "not found"), so the panel never waits; no timeout was added.
+- **The model line said 28 voices,** Kokoro's English ones (20 American, 8 British, of its 54 in nine languages); Voisynk offers 6 (`voices.txt`): Kokoro's best-rated of each accent and gender (af_heart A, af_bella A-, af_nicole B-, bf_emma B-; am_michael C+ and bm_george C, the best of the men, whose voices rate lower in Kokoro's own grades). The line says 6, and a test counts `voices.txt` so the two can't drift.
+- **Checked on the user's Mac** through `tauri dev`: Try it with the whole sentence (selection gone, word marked with the band, the bar in the corner, closing after the end), each style and colour and the band off, part of the sentence, the title (full panel), the highlight in the app off (full panel), Back, closing setup and turning the highlight off mid-reading (full panel, marks gone), a reading in another app unchanged, and the Voice tab's "6 voices".
+
+**Still open:**
+- Before launch: the Developer ID and notarization (the Apple account); the clean-Mac test; a licence; a new update key, the GitHub token and the first real release; `npm run release` doesn't check for the Sentry key; the changelog and a README for users.
+- After launch, maybe: more voices (the C+ rated ones, after listening).
+- From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; an engine update made offline leaves no speech (before the first engine update); native crash stacks; Intel, Windows and Linux.

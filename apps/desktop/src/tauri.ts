@@ -182,6 +182,8 @@ export const commands = {
     invoke<void>("highlight_word", { session, word, sentence }),
   /** Ends the highlight in the app (the panel closed). */
   highlightEnd: () => invoke<void>("highlight_end"),
+  /** Setup's answer for a reading of Voisynk's own window ("try-reading" `session`): whether the text is its Try it sentence. */
+  tryItAnswer: (session: number, found: boolean) => invoke<void>("try_it_answer", { session, found }),
   /** Resizes the panel to `width` × `height` points, keeping it on its screen; `bar`: it shows the bar. */
   fitPanel: (width: number, height: number, bar: boolean) => invoke<void>("fit_panel", { width, height, bar }),
   updateState: () => invoke<UpdateState>("update_state"),

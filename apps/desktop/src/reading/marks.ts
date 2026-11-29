@@ -46,3 +46,18 @@ export function wordMark(highlight: HighlightSettings, box: Box): CSSProperties 
 export function sentenceMark(highlight: HighlightSettings, box: Box): CSSProperties | null {
   return highlight.sentenceBand ? { ...box, backgroundColor: `${highlight.color}1f` } : null;
 }
+
+/** `range` of the text node in `box` (its first child), as the page's Range, or null. Never throws. */
+export function rangeIn(box: HTMLElement | null, range: { start: number; end: number } | null): Range | null {
+  const node = box?.firstChild;
+  if (!range || !(node instanceof Text) || range.end > node.length) return null;
+  const dom = new Range();
+  dom.setStart(node, range.start);
+  dom.setEnd(node, range.end);
+  return dom;
+}
+
+/** The boxes of `range`'s lines, without the empty ones a line break leaves. */
+export function lines(range: Range | null): DOMRect[] {
+  return range ? Array.from(range.getClientRects()).filter((rect) => rect.width > 0) : [];
+}
