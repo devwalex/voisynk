@@ -8,6 +8,7 @@ Launch list item 9. Reported on 2026-11-20 (UI pass check, item 6): a reading of
 
 - Select the Try it sentence (all of it or part), press the shortcut: the blue selection goes, and the spoken word is marked on the sentence in the Highlight settings' style and colour, with the sentence band when it's on. The panel shows as the bar in the chosen corner.
 - When the reading ends (or the panel closes), the marks go; the bar closes on its own as usual.
+- Closing or finishing setup during a reading, or turning the highlight off, ends its marks, and the panel opens in full (as when an app's text goes away).
 - With the highlight in the app off, nothing is marked and the full panel shows, as in any app.
 - A selection in Voisynk that isn't in the sentence (the step's title, Settings' text), or a reading of Voisynk's own window with setup closed: the full panel, as today.
 
@@ -17,7 +18,7 @@ The panel doesn't change: Voisynk treats the reading as a highlight session whos
 
 1. **Voisynk (`lib.rs`, `read_selection`).** When the selection's app is Voisynk itself (`selection.pid` is its own process) and a session was made (`new_highlight`: the setting is on), the helper isn't started. If the setup window (`welcome`) is open, Voisynk sends it `try-reading` `{ session, text }` and remembers the session as setup's. Otherwise the panel gets `notPlaced` ("the text is in Voisynk itself") at once, as today.
 2. **Setup (`TryStep`)** finds `text` in its sentence: `text` without the spaces and line breaks at its ends, the first place it occurs. It answers with a new command, `try_it_answer(session, found)`, which only the setup window may call.
-3. **Voisynk** turns the answer into what the panel already understands: found → `placed` (way "Try it") and then `onScreen`, so the bar stays; not found → `notPlaced` ("the text isn't Try it's sentence"), so the panel opens in full. Both are logged as the highlight's answers are today.
+3. **Voisynk** turns the answer into what the panel already understands: found → `placed` (way "setup's own marks") and then `onScreen`, so the bar stays; not found → `notPlaced` ("the text isn't Try it's sentence"), so the panel opens in full. Both are logged as the highlight's answers are today.
 4. **The words.** `highlight_word` for setup's session goes to setup as `try-word` `{ session, word, sentence }` (spans in the copied text, as the helper gets them), and the session ending (`end_highlight`: the panel closed, a new reading) sends `try-end` `{ session }`.
 5. **Setup marks the word.** On a found reading, it clears the page's selection so the blue doesn't mix with the mark. For each `try-word`, it shifts the spans by where the text sits in the sentence, trims them (`marks.ts` `trimmed`), measures them with a DOM range (one box per line), and lays `wordMark` and `sentenceMark` behind the text, as the panel does. A null word or sentence hides that mark; `try-end`, or a word for another session, clears or is ignored. The settings come from what setup already loads and hears change.
 
