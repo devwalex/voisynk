@@ -5,6 +5,7 @@
 #
 # Needs APPLE_SIGNING_IDENTITY: "Voisynk Local" (the certificate the README makes), or "-" for an ad-hoc build.
 # macOS ties Accessibility and Screen Recording to the signature, and an ad-hoc one changes with every build.
+# Needs cargo-about (cargo install cargo-about --locked --features cli) for the notices inside the app.
 # The update archive is signed with the update key, ~/.tauri/voisynk-updater.key, its password in the keychain as
 # "voisynk-updater-key" (README: Making a release); TAURI_SIGNING_PRIVATE_KEY(_PASSWORD) replace them when set.
 # Without a key, the app is built without an update archive.
@@ -52,6 +53,18 @@ if [ "$(shasum -a 256 "$archive" | cut -d' ' -f1)" != "$UV_SHA256" ]; then
 fi
 tar -xzf "$archive" -C "$binaries" --strip-components 1 "uv-$TARGET/uv"
 mv "$binaries/uv" "$binaries/uv-$TARGET"
+
+echo "── The notices"
+# THIRD_PARTY_NOTICES.txt, inside the app (tauri.bundle.json): the licences of what it ships (scripts/notices.mjs).
+if ! cargo about --version > /dev/null 2>&1; then
+  echo "Building needs cargo-about, to list the Rust crates' licences: cargo install cargo-about --locked --features cli" >&2
+  exit 1
+fi
+notices="$desktop/src-tauri/target/notices"
+rm -rf "$notices"
+mkdir -p "$notices"
+(cd "$desktop/src-tauri" && cargo about generate -c "$desktop/notices/about.toml" "$desktop/notices/about.hbs" -o "$notices/rust.txt")
+node "$desktop/scripts/notices.mjs" "$notices/rust.txt" "$UV_VERSION" "$notices/THIRD_PARTY_NOTICES.txt"
 
 echo "── The app icon"
 # The Icon Composer icon (icons/Voisynk.icon) compiled into Assets.car, which macOS 26 shows in its own shape, with its

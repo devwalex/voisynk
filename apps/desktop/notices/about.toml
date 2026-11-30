@@ -1,0 +1,8 @@
+# cargo-about's settings for THIRD_PARTY_NOTICES.txt (package.sh): the Rust crates in Voisynk.app. Only these licences
+# are accepted, the ones the crates use today: a crate with another one stops the build until it's looked at.
+accepted = ["MIT", "Apache-2.0", "BSD-3-Clause", "ISC", "MPL-2.0", "Unicode-3.0", "Zlib"]
+targets = ["aarch64-apple-darwin"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Voisynk's own crate (publish = false) is under LICENSE.
+private = { ignore = true }
