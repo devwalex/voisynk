@@ -14,10 +14,11 @@
   <img src="https://img.shields.io/badge/platform-macOS%2015.2%2B%20%C2%B7%20Apple%20Silicon-lightgrey?style=flat" alt="Platform: macOS 15.2 or later, Apple Silicon">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow?style=flat" alt="License: MIT"></a>
   <a href="https://github.com/devwalex/voisynk/releases"><img src="https://img.shields.io/github/downloads/devwalex/voisynk/total?style=flat&label=downloads" alt="Downloads"></a>
+  <a href="https://voisynk.app"><img src="https://img.shields.io/badge/website-voisynk.app-blue?style=flat" alt="Website: voisynk.app"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/devwalex/voisynk/releases/latest/download/Voisynk.dmg"><b>Download for Mac</b></a> · <a href="https://voisynk.app">voisynk.app</a><br>
+  <a href="https://github.com/devwalex/voisynk/releases/latest/download/Voisynk.dmg"><b>Download for Mac</b></a><br>
   <sub>Apple Silicon · macOS 15.2 or later · 32 MB</sub><br>
   <sub>Available for Mac now. Windows and Linux are planned.</sub>
 </p>
@@ -38,7 +39,8 @@
 - **Select text anywhere and press ⌥Space.** Voisynk reads it aloud: a web page, an email, a document, a message.
 - **Or press ⌥⇧Space and pick text straight off the screen,** even in a picture, or a PDF that won't let you select it.
 - **Each word lights up as it's spoken,** right where you're reading, in the colour and style you choose. Where an app can't show it, a small panel shows the text with the highlight instead.
-- **Natural voices** at the speed you like. Click a word to read from there.
+- **Jump to any word.** Hold ⌥ (Option) and click a word in the text you're reading, or just click it in the panel, and Voisynk reads from there.
+- **Natural voices** at the speed you like.
 
 ## Install
 
