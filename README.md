@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/devwalex/voisynk/releases/latest/download/Voisynk.dmg"><b>Download for Mac</b></a><br>
-  <sub>Apple Silicon · macOS 15.2 or later · DMG_SIZE</sub><br>
+  <sub>Apple Silicon · macOS 15.2 or later · 32 MB</sub><br>
   <sub>Available for Mac now. Windows and Linux are planned.</sub>
 </p>
 
