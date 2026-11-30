@@ -319,7 +319,35 @@ const PROTOCOLS: &str = if cfg!(test) { "=http,https" } else { "=https" };
         }
 ```
 
-  Where exit codes are mapped, add `Some(63) => Err(Curl::TooBig),` beside `Some(33)`.
+  Where the exit codes are mapped, recognise curl refusing the size. Over HTTP/1.1 (the tests' server), that's exit 63. Over HTTP/2 (Hugging Face), the Mac's curl 8.7.1 says **exit 56** with `curl: (56) Maximum file size exceeded`, which was checked against a real catalog file. Exit 56 otherwise means a dropped connection, which is retried. Move the mapping into a small pure function, so the HTTP/2 case can be unit-tested:
+
+```rust
+/// How curl ended, from its exit code, what it wrote (`--write-out`: the HTTP status) and its last error line.
+fn ended(code: Option<i32>, stdout: &str, stderr: &str) -> Result<(), Curl> {
+    let message = stderr.lines().last().unwrap_or("").trim().to_string();
+    match code {
+        Some(0) => Ok(()),
+        Some(33) => Err(Curl::NoResume),
+        // Over the catalog's size (--max-filesize): exit 63 over HTTP/1.1; over HTTP/2 curl 8.7.1 says 56, which is
+        // otherwise a dropped connection.
+        Some(63) => Err(Curl::TooBig),
+        Some(56) if message.contains("Maximum file size exceeded") => Err(Curl::TooBig),
+        code => Err(Curl::Exit { code: code.unwrap_or(-1), status: stdout.trim().parse().unwrap_or(0), message }),
+    }
+}
+```
+
+  `curl` then ends with `ended(status.code(), &stdout, &stderr)`. Add a unit test:
+
+```rust
+    #[test]
+    fn knows_curl_refused_a_file_too_big_over_http_2_too() {
+        assert!(matches!(ended(Some(63), "200", "curl: (63) Maximum file size exceeded"), Err(Curl::TooBig)));
+        assert!(matches!(ended(Some(56), "200", "curl: (56) Maximum file size exceeded"), Err(Curl::TooBig)));
+        // A dropped connection is still retried.
+        assert!(ended(Some(56), "200", "curl: (56) Recv failure: Connection reset by peer").is_err_and(|err| err.is_passing()));
+    }
+```
 
   In `fetch`'s match, add an arm before `Err(err) if err.is_passing()`:
 
