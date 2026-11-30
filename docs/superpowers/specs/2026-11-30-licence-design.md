@@ -1,6 +1,6 @@
 # Voisynk's licence: MIT, with the notices for what the app ships
 
-> Status: Design approved, not built yet.
+> Status: Built (plan docs/superpowers/plans/2026-11-30-licence.md, decision log §40).
 
 Launch list item 3. The user chose **MIT** (over GPL-3 and Apache-2.0), with "Copyright (c) 2026 Usman Salami".
 

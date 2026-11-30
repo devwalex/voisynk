@@ -1320,3 +1320,21 @@ Spec: `docs/superpowers/specs/2026-11-29-try-it-highlight-design.md`; plan: `doc
 - Before launch: the Developer ID and notarization (the Apple account); the clean-Mac test; a licence; a new update key, the GitHub token and the first real release; `npm run release` doesn't check for the Sentry key; the changelog and a README for users.
 - After launch, maybe: more voices (the C+ rated ones, after listening).
 - From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; an engine update made offline leaves no speech (before the first engine update); native crash stacks; Intel, Windows and Linux.
+
+# 40. Voisynk is MIT-licensed, and the app carries the notices for what it ships (2026-11-30)
+
+Spec: `docs/superpowers/specs/2026-11-30-licence-design.md`; plan: `docs/superpowers/plans/2026-11-30-licence.md`. Needed before launch: there was no licence, so nobody could use the code, and the app didn't carry the licences of what it ships.
+
+- **MIT** (the user's choice, over GPL-3 and Apache-2.0): anyone may use, change and share Voisynk, also in closed products. `LICENSE`, "Copyright (c) 2026 Usman Salami"; `license` in the four `package.json` files, `Cargo.toml` (with `publish = false`) and the engine's `pyproject.toml` (setup's record hashes only `uv.lock` and the catalog, so installed engines aren't set up again).
+- **Why the choice was free:** the voice engine that setup downloads includes phonemizer and espeak-ng (GPL-3), loaded into the engine's process with Voisynk's scripts. MIT is a licence GPL-3 combines with, and Voisynk doesn't ship them (setup downloads each under its own licence), so they're no obstacle; keeping Voisynk closed would have been. The rest of the engine is Apache, MIT or BSD (Kokoro and misaki Apache-2.0), num2words LGPL.
+- **`THIRD_PARTY_NOTICES.txt` in the app** (`Contents/Resources`), made by `package.sh` at each build so it can't go stale (`scripts/notices.mjs`): uv's licence (its download has none, so a copy is kept in `notices/uv-LICENSE-MIT`, to refresh with uv's version; uv is MIT OR Apache-2.0, used under MIT); the front-end packages in the app's pages (`apps/desktop`'s dependencies, peer dependencies and theirs, each with its own licence file; Voisynk's own left out; checked against a Vite build's source maps: every bundled package is listed); the Rust crates by cargo-about (Apple Silicon, without build and dev dependencies). About 390 KB.
+- **Only seven licences are accepted for the crates,** those they use today (MIT, Apache-2.0, BSD-3-Clause, ISC, MPL-2.0, Unicode-3.0, Zlib): a crate with another one, or a front-end package without a licence file, stops the build until it's looked at.
+- **Building needs cargo-about** (`cargo install cargo-about --locked --features cli`; installed by the user, as installing tools isn't left to the agent): `package.sh` checks for it first; it may fetch a licence text from a crate's repository when the crate ships none, so the build needs the network.
+- **The README** has a Licence section and Credits: Kokoro and misaki for the voice; espeak-ng and phonemizer (GPL-3.0), downloaded by setup under their own licences, not included.
+- **Not done:** a "Licences" screen in the app (the file inside it is what the licences ask for); the notices of the crates inside the uv binary itself (Astral's download doesn't carry them; uv's own licence is included, as is common).
+- **Checked:** the signed app built by `package.sh` holds the notices (identical to the generated file; the signature verifies); a crate licence removed from the accepted list stops the build.
+
+**Still open:**
+- Before launch: the Developer ID and notarization (the Apple account); the clean-Mac test; a new update key, the GitHub token and the first real release; `npm run release` doesn't check for the Sentry key; the changelog and a README for users.
+- After launch, maybe: more voices (the C+ rated ones, after listening).
+- From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; an engine update made offline leaves no speech (before the first engine update); native crash stacks; Intel, Windows and Linux.
