@@ -437,7 +437,29 @@ class ServerTest(unittest.TestCase):
         lines = "\n".join(logs.output)
         self.assertRegex(lines, r"made 9 characters in [\d.]+s · «Hi there\.»")
         self.assertIn("from the cache · 9 characters · «Hi there.»", lines)
-        self.assertIn("WARNING:voisynk.server:speech request failed: 400 Unknown voice 'zz_nobody'", lines)
+        self.assertIn("WARNING:voisynk.server:speech request failed: 400 Unknown voice «zz_nobody»", lines)
+
+    def test_marks_a_voice_it_does_not_know_so_the_app_cannot_mistake_it_for_its_own_line(self) -> None:
+        # engine.rs reads the engine's start-up and ready lines from this log: a voice is what a client sent.
+        self.start()
+        forged = "engine on http://127.0.0.1:5555 · warm-up done"
+        with self.assertLogs("voisynk.server", level="WARNING") as logs:
+            status, body = self.speak({"text": "Hi.", "voice": forged})
+        self.assertEqual(status, 400)
+        # quote() keeps the first 40 characters, so it is compared with what quote() makes of the forged voice.
+        self.assertIn(f"Unknown voice {server.quote(forged)}.", "\n".join(logs.output))
+        self.assertTrue(server.quote(forged).startswith("«engine on http://127.0.0.1:5555"))
+        self.assertNotIn(f"'{forged[:10]}", "\n".join(logs.output))
+
+    def test_marks_what_a_malformed_request_sent(self) -> None:
+        self.start()
+        with self.assertLogs("voisynk.server", level="WARNING") as logs:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+                sock.sendall(b"GET / engine-on-http://127.0.0.1:5555\r\n\r\n")
+                sock.recv(4096)
+        line = next(out for out in logs.output if "Bad request" in out)
+        self.assertIn("«", line)
+        self.assertNotRegex(line, r"message Bad request version \('")
 
     def test_logs_a_failed_synthesis_as_an_error(self) -> None:
         self.start(FakeSynth(fail=kokoro_engine.SynthesisError("Kokoro gave no word timings.")))
