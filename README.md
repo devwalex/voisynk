@@ -19,6 +19,13 @@
   <img src="docs/readme/reading.gif" alt="Voisynk reading a paragraph aloud: each word is highlighted as it's spoken, and a small reading bar sits in the corner of the screen" width="720">
 </p>
 
+## Watch the demo
+
+<p align="center">
+  <a href="https://youtu.be/CEkwEDZzNCo"><img src="https://img.youtube.com/vi/CEkwEDZzNCo/maxresdefault.jpg" alt="Watch the Voisynk demo on YouTube" width="560"></a><br>
+  <sub>A short tour of Voisynk, with sound. Opens on YouTube.</sub>
+</p>
+
 ## What it does
 
 - **Select text anywhere and press ⌥Space.** Voisynk reads it aloud: a web page, an email, a document, a message.
