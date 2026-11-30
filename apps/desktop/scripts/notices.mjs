@@ -23,6 +23,11 @@ function find(name, dir) {
   }
 }
 
+/** The licence a package.json states, in words. */
+function licenceOf(pkg) {
+  return typeof pkg.license === "string" ? pkg.license : (pkg.license?.type ?? pkg.licenses?.map((l) => l.type ?? l).join(" OR ") ?? "see below");
+}
+
 /** Every package `packageJson` depends on, and theirs, by "name@version": its folder and licence. */
 function dependencies(packageJson, found = new Map()) {
   const own = JSON.parse(fs.readFileSync(packageJson, "utf8"));
@@ -32,7 +37,17 @@ function dependencies(packageJson, found = new Map()) {
     const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
     const key = `${pkg.name}@${pkg.version}`;
     if (found.has(key)) continue;
-    found.set(key, { name: pkg.name, version: pkg.version, licence: pkg.license, dir: path.dirname(file) });
+    found.set(key, { name: pkg.name, version: pkg.version, licence: licenceOf(pkg), dir: path.dirname(file) });
+    dependencies(file, found);
+  }
+  for (const name of Object.keys(own.peerDependencies ?? {})) {
+    if (own.peerDependenciesMeta?.[name]?.optional) continue;
+    const file = find(name, path.dirname(packageJson));
+    if (!file) continue;
+    const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+    const key = `${pkg.name}@${pkg.version}`;
+    if (found.has(key)) continue;
+    found.set(key, { name: pkg.name, version: pkg.version, licence: licenceOf(pkg), dir: path.dirname(file) });
     dependencies(file, found);
   }
   return found;
@@ -43,7 +58,7 @@ const packages = [...dependencies(path.join(desktop, "package.json")).values()]
   .sort((a, b) => a.name.localeCompare(b.name));
 const missing = [];
 const front = packages.map((pkg) => {
-  const files = fs.readdirSync(pkg.dir).filter((file) => /^(licen[cs]e|copying)/i.test(file)).sort();
+  const files = fs.readdirSync(pkg.dir).filter((file) => /^(licen[cs]e|copying)/i.test(file) && !/\.spdx$/i.test(file) && fs.statSync(path.join(pkg.dir, file)).isFile()).sort();
   if (files.length === 0) missing.push(`${pkg.name}@${pkg.version}`);
   const texts = files.map((file) => fs.readFileSync(path.join(pkg.dir, file), "utf8").trim()).join("\n\n");
   return `---- ${pkg.name} ${pkg.version} (${pkg.licence})\n\n${texts}\n`;
@@ -60,7 +75,7 @@ const notices = [
   "Voisynk itself is under the MIT licence (LICENSE in its source). The voice engine that setup downloads isn't part of",
   "the app: each of its packages comes with its own licence.",
   "",
-  `==== uv ${uvVersion}, the installer the app runs (https://github.com/astral-sh/uv)`,
+  `==== uv ${uvVersion} (MIT OR Apache-2.0, used under MIT), the installer the app runs (https://github.com/astral-sh/uv)`,
   "",
   uv,
   "",

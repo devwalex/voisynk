@@ -15,6 +15,7 @@
 set -euo pipefail
 
 UV_VERSION=0.11.23
+# A new version: refresh notices/uv-LICENSE-MIT from its tag (curl …/astral-sh/uv/<version>/LICENSE-MIT).
 UV_SHA256=71ef9de85db820749b3b12b7585624ee279e9c5afcbc6f8236bc3d628c4305b0
 TARGET=aarch64-apple-darwin
 
@@ -32,6 +33,10 @@ if [ "$APPLE_SIGNING_IDENTITY" = "-" ]; then
 fi
 if [ "$APPLE_SIGNING_IDENTITY" != "-" ] && ! security find-identity -v -p codesigning | grep -qF "\"$APPLE_SIGNING_IDENTITY\""; then
   echo "No valid code-signing identity \"$APPLE_SIGNING_IDENTITY\" in the keychain: see the README (Building Voisynk.app)." >&2
+  exit 1
+fi
+if ! cargo about --version > /dev/null 2>&1; then
+  echo "Building needs cargo-about, to list the Rust crates' licences: cargo install cargo-about --locked --features cli" >&2
   exit 1
 fi
 mkdir -p "$binaries"
@@ -56,13 +61,11 @@ mv "$binaries/uv" "$binaries/uv-$TARGET"
 
 echo "── The notices"
 # THIRD_PARTY_NOTICES.txt, inside the app (tauri.bundle.json): the licences of what it ships (scripts/notices.mjs).
-if ! cargo about --version > /dev/null 2>&1; then
-  echo "Building needs cargo-about, to list the Rust crates' licences: cargo install cargo-about --locked --features cli" >&2
-  exit 1
-fi
 notices="$desktop/src-tauri/target/notices"
 rm -rf "$notices"
 mkdir -p "$notices"
+# cargo-about may fetch a licence text from a crate's repository when the crate ships none (so this needs the network):
+# wanted, the full text over a generic one.
 (cd "$desktop/src-tauri" && cargo about generate -c "$desktop/notices/about.toml" "$desktop/notices/about.hbs" -o "$notices/rust.txt")
 node "$desktop/scripts/notices.mjs" "$notices/rust.txt" "$UV_VERSION" "$notices/THIRD_PARTY_NOTICES.txt"
 
