@@ -1,6 +1,6 @@
 # A README for users
 
-> Status: Design approved, not built yet.
+> Status: Built (plan docs/superpowers/plans/2026-11-30-readme.md, decision log §41).
 
 Launch list item 7. The README is the page people land on (the user's choice over a separate website), so it becomes a page for people who want to use Voisynk; everything for developers moves, unchanged, to `DEVELOPMENT.md`.
 
