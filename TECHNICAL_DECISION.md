@@ -1338,3 +1338,20 @@ Spec: `docs/superpowers/specs/2026-11-30-licence-design.md`; plan: `docs/superpo
 - Before launch: the Developer ID and notarization (the Apple account); the clean-Mac test; a new update key, the GitHub token and the first real release; `npm run release` doesn't check for the Sentry key; the changelog and a README for users.
 - After launch, maybe: more voices (the C+ rated ones, after listening).
 - From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; an engine update made offline leaves no speech (before the first engine update); native crash stacks; Intel, Windows and Linux.
+
+# 41. A README for people using Voisynk (2026-11-30)
+
+Spec: `docs/superpowers/specs/2026-11-30-readme-design.md`; plan: `docs/superpowers/plans/2026-11-30-readme.md`. The README was written for developers; it's the page people land on, so it's now for people who want to use Voisynk.
+
+- **The GitHub page is the download page** (the user's choice over a separate website for now); the user owns voisynk.app and is designing a site, which the README already links (a badge) before it resolves.
+- **Everything for developers moved, unchanged, to `DEVELOPMENT.md`** (layout, commands, the desktop app, building, releasing).
+- **The pitch isn't tied to the Mac:** "Reads any text aloud, and highlights each word as it speaks. Free, private, works offline." Only the download line says "Available for Mac now. Windows and Linux are planned."
+- **The size, honestly:** the first launch downloads about 600 MB (the model and voices 330 MB, PyTorch 127 MB, Python and the other packages about 130 MB, from `uv.lock` and the catalog); "1.2 GB" was the space on disk (1.3 GB measured). Said once, with "then works offline"; the `.dmg` the Download link gets is 32 MB (a `package.sh` build), the app 68 MB.
+- **A GIF and the demo video:** the user's screen recording made into `docs/readme/reading.gif` (ffmpeg, 1080 px shown at 720, 0.8 MB); the demo is on YouTube (GitHub doesn't play embedded players, and uploads are capped at 10 MB), shown as its own thumbnail (`docs/readme/demo.jpg`: YouTube served the custom thumbnail only in its 4:3 sizes, with bars, so it's cropped and kept in the repo).
+- **Badges** (flat): release, platform, licence, downloads, website. Release and downloads read GitHub, so they show "repo not found" until the repo is public. No CI badge: there's no CI yet.
+- **Sections:** what it does (with ⌥-click on a word to read from there, plain click in the panel), install, what you need, privacy (online by itself only to check for updates), the two permissions in plain words, help (shortcut, highlight, voice, uninstalling with its four folders), contributing, licence, credits.
+
+**Still open:**
+- Before launch: the Developer ID and notarization (applied 2026-11-30, waiting for Apple); the clean-Mac test; a new update key, the GitHub token and the first real release; `npm run release` doesn't check for the Sentry key; the changelog; a security check of the repo; Show log out of the app; a disk image that shows how to drag Voisynk into Applications; the website at voisynk.app.
+- After launch: Homebrew; a Docker image; a smaller engine (ONNX); more voices (the C+ rated ones, after listening).
+- From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; an engine update made offline leaves no speech (before the first engine update); native crash stacks; Intel, Windows and Linux.

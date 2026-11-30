@@ -1,115 +1,101 @@
-# Voisynk
+<p align="center">
+  <img src="assets/brand/app/voisynk-icon-256.png" alt="" width="96" height="96">
+</p>
 
-A free, offline reading tool: it reads text aloud and highlights each word as it is spoken.
-See [PROJECT_DEFINITION.md](PROJECT_DEFINITION.md), [ARCHICTECTURE.md](ARCHICTECTURE.md) and [TECHNICAL_DECISION.md](TECHNICAL_DECISION.md).
+<h1 align="center">Voisynk</h1>
 
-Voisynk sends nothing about you or what you read by itself. If something goes wrong, you can send a report: you see all of it first, and it never includes what you've read.
+<p align="center">
+  Reads any text aloud, and highlights each word as it speaks.<br>
+  Free, private, works offline.
+</p>
 
-## Layout
+<p align="center">
+  <a href="https://github.com/devwalex/voisynk/releases/latest"><img src="https://img.shields.io/github/v/release/devwalex/voisynk?style=flat&label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%2015.2%2B%20%C2%B7%20Apple%20Silicon-lightgrey?style=flat" alt="Platform: macOS 15.2 or later, Apple Silicon">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow?style=flat" alt="License: MIT"></a>
+  <a href="https://github.com/devwalex/voisynk/releases"><img src="https://img.shields.io/github/downloads/devwalex/voisynk/total?style=flat&label=downloads" alt="Downloads"></a>
+  <a href="https://voisynk.app"><img src="https://img.shields.io/badge/website-voisynk.app-blue?style=flat" alt="Website: voisynk.app"></a>
+</p>
 
-| Folder | What it is |
-| --- | --- |
-| `core/` | `@voisynk/core`: speakable text, sentences and word timing; speech documents made piece by piece through a `SpeechEngine`; and a `Reader` that plays them, driving audio through an `AudioPort`. TypeScript, no DOM or Node. |
-| `interfaces/browser/` | `@voisynk/browser`: Core's adapters for a web view: audio through an `<audio>` element, the speech engine over HTTP, and voice labels. |
-| `apps/desktop/` | The desktop app (Tauri + React): a macOS menu-bar app that reads selected text, a part of the screen, the clipboard or a file, with the moving word highlighted in a small panel. |
-| `adapters/speech/kokoro/` | The Kokoro speech engine: a local Python HTTP server behind Core's `SpeechEngine`. |
-| `adapters/macos/` | `voisynk-mac`, the desktop app's macOS helper (Swift): the selected text, the text in part of the screen (on-device OCR), and permissions. |
-| `experiments/day3-timing/` | The Day 3 experiment: Kokoro speech generation (`speech/`) and a test page (`web/`) that uses Core. See its [FINDINGS.md](experiments/day3-timing/FINDINGS.md). |
-| `docs/superpowers/` | Design specs and implementation plans. |
+<p align="center">
+  <a href="https://github.com/devwalex/voisynk/releases/latest/download/Voisynk.dmg"><b>Download for Mac</b></a><br>
+  <sub>Apple Silicon · macOS 15.2 or later · 32 MB</sub><br>
+  <sub>Available for Mac now. Windows and Linux are planned.</sub>
+</p>
 
-## Commands
+<p align="center">
+  <img src="docs/readme/reading.gif" alt="Voisynk reading a paragraph aloud: each word is highlighted as it's spoken, and a small reading bar sits in the corner of the screen" width="720">
+</p>
 
-Run these from the repo root, which is an npm workspace with one lockfile.
+## Watch the demo
 
-```bash
-npm install                                  # installs every workspace (Node 24)
-npm test                                     # tests for every workspace
-npm run typecheck                            # typecheck for every workspace
-npm test -w core                             # Core's tests only
-npm run dev -w experiments/day3-timing/web   # the experiment page
-```
+<p align="center">
+  <a href="https://youtu.be/CEkwEDZzNCo"><img src="docs/readme/demo.jpg" alt="Watch the Voisynk demo on YouTube" width="560"></a><br>
+  <sub>A short tour of Voisynk, with sound. Opens on YouTube.</sub>
+</p>
 
-The page reads text through the local speech engine. Start it in a second terminal (it needs [uv](https://docs.astral.sh/uv/); the first run downloads about 1 GB of Python packages and the Kokoro model):
+## What it does
 
-```bash
-cd adapters/speech/kokoro
-uv run server.py                             # http://127.0.0.1:8787, cached in ~/Library/Caches/voisynk/speech
-uv run server.py --help                      # --device (GPU when there is one), --no-warm-up, --log-level, --idle-exit,
-                                             # and for the desktop app: --allow-origin, --exit-with, --keep-warm, --models-dir,
-                                             # --voice (warmed up first, and kept warm)
-uv run python -m unittest                    # the engine's tests (no model needed)
-```
+- **Select text anywhere and press ⌥Space.** Voisynk reads it aloud: a web page, an email, a document, a message.
+- **Or press ⌥⇧Space and pick text straight off the screen,** even in a picture, or a PDF that won't let you select it.
+- **Each word lights up as it's spoken,** right where you're reading, in the colour and style you choose. Where an app can't show it, a small panel shows the text with the highlight instead.
+- **Jump to any word.** Hold ⌥ (Option) and click a word in the text you're reading, or just click it in the panel, and Voisynk reads from there.
+- **Natural voices** at the speed you like.
 
-### The desktop app (macOS 15.2 or later)
+## Install
 
-It needs [Rust](https://rustup.rs), [uv](https://docs.astral.sh/uv/) and Xcode's Swift. The app sets the speech engine up and starts it itself. Its first start downloads Python, the engine's packages and the Kokoro model (about 1.2 GB) into `~/Library/Application Support/Voisynk Dev`, with a step-by-step setup window showing the progress (and a coloured dot on the menu bar icon while it sets up); later starts need no network. Setup shows at each launch until it is finished: to see it again, quit Voisynk and set `"setup": "started"` in `~/Library/Application Support/dev.voisynk.desktop/settings.json`.
+1. Download Voisynk, open the file, and drag Voisynk into your Applications folder.
+2. Open Voisynk. It lives in the menu bar at the top of your screen, not in the Dock.
+3. Setup takes you through the rest: it asks for two permissions (below), and downloads the voice once, about 600 MB, while you choose your shortcut and how the highlight looks.
 
-```bash
-(cd adapters/macos && swift build -c release)   # the macOS helper; swift test runs its tests
-# The app prefers the release build when there is one, so rebuild with -c release after changing the helper.
-cd apps/desktop
-npx tauri dev                                    # the menu-bar app: ⌥Space reads the selection, ⌥⇧Space picks from the screen
-(cd src-tauri && cargo test)                     # the app's Rust tests
-```
+When there's a new version, Voisynk asks before installing it.
 
-One Rust test runs the real engine (a report built from its log holds nothing it read): it needs the engine's `.venv` (`cd adapters/speech/kokoro && uv sync`) and Kokoro's model in the Hugging Face cache, which the engine downloads when it starts with `uv run server.py`.
+## What you need
 
-"Report this problem" sends to a Sentry project whose key (its DSN) is read when the app is built: `VOISYNK_SENTRY_DSN="https://…" npx tauri dev`, and the same for `npm run package` and `npm run release`. A build without it shows no Report buttons and sends nothing. In that Sentry project, once (Settings → Security & Privacy): turn on "Prevent Storing of IP Addresses", and add `lines` and `detail` to "Safe Fields". Voisynk cleans those itself; without them, Sentry's password rule blanks the whole log whenever a line holds a word such as "token" (a package called `tokenizers`) or "secret".
+- A Mac with Apple Silicon (M1 or later), on macOS 15.2 or later.
+- An internet connection the first time you open it. After that, Voisynk works offline.
+- About 1.5 GB of free space.
 
-Launch at login only works with a built app (below); turn it off before going back to `tauri dev`, as a dev build's login item opens blank windows.
+## Privacy
 
-Only one copy of Voisynk runs at a time: opening it again opens Settings in the copy that runs. A development copy and an installed Voisynk count as one, so quit an installed Voisynk before `tauri dev` (otherwise `tauri dev` opens its Settings and stops).
+Voisynk sends nothing about you or what you read. There's no account and no tracking, and the voice runs on your Mac. The only time it goes online by itself is to check for a new version, which you can turn off in Settings → Updates.
 
-macOS asks for Accessibility (to read the selection) and Screen Recording (to read the screen). While developing, it gives them to the app Voisynk was started from, such as Terminal or VS Code. The engine's log, with a header for each reading, is in `~/Library/Logs/Voisynk/engine.log` (`~/Library/Logs/Voisynk Dev/engine.log` under `tauri dev`).
+If something goes wrong, you can send a problem report: you see everything in it first, it never includes what you read, and nothing is sent unless you click Send.
 
-### Building Voisynk.app
+## The two permissions
 
-```bash
-APPLE_SIGNING_IDENTITY="Voisynk Local" npm run package -w apps/desktop
-```
+- **Accessibility** lets Voisynk read the text you select, and highlight the words in the app you're reading.
+- **Screen Recording** lets it read text off the screen when you pick it with ⌥⇧Space. Nothing is recorded or kept: it looks once at the part you pick.
 
-This builds `Voisynk.app` and `Voisynk_0.1.0_aarch64.dmg` (Apple Silicon) in `apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/`, as `macos/Voisynk.app` and `dmg/Voisynk_0.1.0_aarch64.dmg`, with the helper, a pinned `uv` and the engine's code inside the app. Install it by dragging Voisynk.app into Applications, and update it by dragging the new one over it: the settings, the installed engine and the speech cache live outside the app, and stay. On its first launch the app downloads the speech engine into `~/Library/Application Support/Voisynk` (about 1.2 GB) and works offline after that. uv's download cache, `~/Library/Caches/Voisynk/uv`, is safe to delete.
+You can turn either off at any time in System Settings → Privacy & Security. Voisynk tells you when a feature needs one.
 
-Building needs [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`), which lists the licences of the Rust crates in the app's `THIRD_PARTY_NOTICES.txt`.
+## Help
 
-The app is signed with a certificate of your own, so that macOS keeps its Accessibility and Screen Recording permissions from one build to the next. Make it once, in Keychain Access:
-1. Keychain Access → Certificate Assistant → Create a Certificate…
-2. Name: `Voisynk Local`; Identity Type: Self-Signed Root; Certificate Type: Code Signing; tick "Let me override defaults" and set the validity period to 3650 days (a certificate expires after a year by default, and a new one makes macOS ask for the permissions again). Create.
-3. Open the new certificate, and under Trust set Code Signing to Always Trust.
+**Nothing happens when I press the shortcut.**
+Check that Voisynk is allowed in System Settings → Privacy & Security → Accessibility. A coloured dot on Voisynk's menu bar icon means something needs your attention: click the icon to see what. If another app uses the same keys, choose another shortcut in Voisynk's Settings → General.
 
-The first build asks for keychain access to the certificate: choose Always Allow.
+**The highlight doesn't show on the text.**
+Some apps don't let other apps see where their words are. Voisynk then shows the text in its panel, with the highlight there. Picking the text off the screen (⌥⇧Space) works in more apps.
 
-`APPLE_SIGNING_IDENTITY="-"` signs ad-hoc instead: the app works, but macOS asks for its permissions again after every update.
+**How do I change the voice or the speed?**
+With the voice and speed buttons on the reading bar. How the highlight looks is in Settings → Highlight.
 
-With the update key (below), the build also signs an update archive (`macos/Voisynk.app.tar.gz`); without it, the app is built without one.
+**How do I uninstall Voisynk?**
+Quit it from its menu bar icon, then drag Voisynk from Applications to the Trash. To remove the voice and everything else it saved, also delete these folders (in Finder: Go → Go to Folder…):
 
-### Making a release
+- `~/Library/Application Support/Voisynk`
+- `~/Library/Application Support/dev.voisynk.desktop`
+- `~/Library/Caches/Voisynk`
+- `~/Library/Logs/Voisynk`
 
-Every copy of Voisynk checks `https://github.com/devwalex/voisynk/releases/latest/download/latest.json` at launch and every 6 hours, and offers a newer version in its menu and in Settings. Releases are published from this Mac.
+**Something else?**
+[Tell us about it](https://github.com/devwalex/voisynk/issues), or use "Report this problem" in Voisynk when it shows an error.
 
-Once, before the first release:
-1. The update key, which signs every update (copies of Voisynk accept only updates signed with it):
-   ```bash
-   npx tauri signer generate -w ~/.tauri/voisynk-updater.key          # asks for a password
-   security add-generic-password -s voisynk-updater-key -a "$USER" -w  # asks for that password again
-   ```
-   Its public half, `~/.tauri/voisynk-updater.key.pub`, goes in `apps/desktop/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`) through a PR. **Back up the key file and its password**, in a password manager: if they're lost, no installed copy can update itself again, and everyone has to download the new version by hand.
-2. A GitHub token: GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token, with access to `devwalex/voisynk` only, the permission Contents: Read and write, and an expiry date. Then:
-   ```bash
-   security add-generic-password -s voisynk-github-token -a "$USER" -w  # paste the token
-   ```
+## Contributing
 
-Each release:
-1. Through a PR: `npm run set-version -w apps/desktop -- 0.2.0`, and a `## 0.2.0` section in `CHANGELOG.md`, whose text becomes the release's notes (Settings shows them too).
-2. Once it's merged, on main: `npm run release -w apps/desktop`. It checks that everything is in place, builds and signs the app and its update, and publishes `Voisynk.dmg`, `Voisynk.app.tar.gz` and `latest.json` as the newest release. If it stops partway, run it again: it finishes the draft it left.
-
-`https://github.com/devwalex/voisynk/releases/latest/download/Voisynk.dmg` is always the newest installer.
-
-To try an update without publishing anything, `npm run release -w apps/desktop -- --local http://127.0.0.1:8765` builds a test app that checks that address instead of GitHub, and prints how to serve its update there.
-
-Notarization, once there's an Apple Developer account: set `APPLE_SIGNING_IDENTITY` to the Developer ID certificate, and `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_PATH` to an App Store Connect API key. The app and the disk image are then notarized as they're built; without them, the build says it isn't notarized and carries on.
-
-`experiments/day3-timing/generate-all.sh` still generates audio ahead of time into `experiments/day3-timing/out/` (gitignored); the page no longer needs it.
+- **Tell us what goes wrong.** Report a bug or suggest an idea in [Issues](https://github.com/devwalex/voisynk/issues). Apps where the highlight doesn't show on the text are especially useful to hear about.
+- **Help build it.** [DEVELOPMENT.md](DEVELOPMENT.md) explains how to run Voisynk from the source. For anything bigger than a small fix, open an issue first so we can agree on the approach, then send a pull request from a branch.
+- Contributions are under the same [MIT licence](LICENSE) as Voisynk.
 
 ## Licence
 
