@@ -1766,6 +1766,11 @@ mod tests {
         let bundle: serde_json::Value = serde_json::from_str(include_str!("../tauri.bundle.json")).unwrap();
         let resources = bundle["bundle"]["resources"].as_object().unwrap();
         for (source, target) in resources {
+            // The notices are made by package.sh at build time (so they're missing from a fresh checkout), at the top.
+            if source == "target/notices/THIRD_PARTY_NOTICES.txt" {
+                assert_eq!(target, "THIRD_PARTY_NOTICES.txt");
+                continue;
+            }
             assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join(source).is_file(), "{source} is missing");
             assert!(target.as_str().unwrap().starts_with("engines/"), "{target}");
         }
