@@ -10,6 +10,13 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/devwalex/voisynk/releases/latest"><img src="https://img.shields.io/github/v/release/devwalex/voisynk?style=flat&label=release" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-macOS%2015.2%2B%20%C2%B7%20Apple%20Silicon-lightgrey?style=flat" alt="Platform: macOS 15.2 or later, Apple Silicon">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow?style=flat" alt="License: MIT"></a>
+  <a href="https://github.com/devwalex/voisynk/releases"><img src="https://img.shields.io/github/downloads/devwalex/voisynk/total?style=flat&label=downloads" alt="Downloads"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/devwalex/voisynk/releases/latest/download/Voisynk.dmg"><b>Download for Mac</b></a><br>
   <sub>Apple Silicon · macOS 15.2 or later · 32 MB</sub><br>
   <sub>Available for Mac now. Windows and Linux are planned.</sub>
@@ -82,6 +89,12 @@ Quit it from its menu bar icon, then drag Voisynk from Applications to the Trash
 **Something else?**
 [Tell us about it](https://github.com/devwalex/voisynk/issues), or use "Report this problem" in Voisynk when it shows an error.
 
+## Contributing
+
+- **Tell us what goes wrong.** Report a bug or suggest an idea in [Issues](https://github.com/devwalex/voisynk/issues). Apps where the highlight doesn't show on the text are especially useful to hear about.
+- **Help build it.** [DEVELOPMENT.md](DEVELOPMENT.md) explains how to run Voisynk from the source. For anything bigger than a small fix, open an issue first so we can agree on the approach, then send a pull request from a branch.
+- Contributions are under the same [MIT licence](LICENSE) as Voisynk.
+
 ## Licence
 
 Voisynk is under the [MIT licence](LICENSE).
@@ -92,7 +105,3 @@ The app includes other open-source software, each under its own licence: `Voisyn
 
 - The voice is [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), with [misaki](https://github.com/hexgrad/misaki) (Apache-2.0) turning words into sounds.
 - misaki uses [espeak-ng](https://github.com/espeak-ng/espeak-ng) and [phonemizer](https://github.com/bootphon/phonemizer), both GPL-3.0. Voisynk doesn't include them: setup downloads them onto your Mac, with the rest of the voice engine, each under its own licence.
-
-## Building Voisynk
-
-To build Voisynk yourself or help make it, see [DEVELOPMENT.md](DEVELOPMENT.md).
