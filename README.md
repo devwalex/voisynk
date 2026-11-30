@@ -70,6 +70,8 @@ APPLE_SIGNING_IDENTITY="Voisynk Local" npm run package -w apps/desktop
 
 This builds `Voisynk.app` and `Voisynk_0.1.0_aarch64.dmg` (Apple Silicon) in `apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/`, as `macos/Voisynk.app` and `dmg/Voisynk_0.1.0_aarch64.dmg`, with the helper, a pinned `uv` and the engine's code inside the app. Install it by dragging Voisynk.app into Applications, and update it by dragging the new one over it: the settings, the installed engine and the speech cache live outside the app, and stay. On its first launch the app downloads the speech engine into `~/Library/Application Support/Voisynk` (about 1.2 GB) and works offline after that. uv's download cache, `~/Library/Caches/Voisynk/uv`, is safe to delete.
 
+Building needs [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`), which lists the licences of the Rust crates in the app's `THIRD_PARTY_NOTICES.txt`.
+
 The app is signed with a certificate of your own, so that macOS keeps its Accessibility and Screen Recording permissions from one build to the next. Make it once, in Keychain Access:
 1. Keychain Access → Certificate Assistant → Create a Certificate…
 2. Name: `Voisynk Local`; Identity Type: Self-Signed Root; Certificate Type: Code Signing; tick "Let me override defaults" and set the validity period to 3650 days (a certificate expires after a year by default, and a new one makes macOS ask for the permissions again). Create.
@@ -108,3 +110,14 @@ To try an update without publishing anything, `npm run release -w apps/desktop -
 Notarization, once there's an Apple Developer account: set `APPLE_SIGNING_IDENTITY` to the Developer ID certificate, and `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_PATH` to an App Store Connect API key. The app and the disk image are then notarized as they're built; without them, the build says it isn't notarized and carries on.
 
 `experiments/day3-timing/generate-all.sh` still generates audio ahead of time into `experiments/day3-timing/out/` (gitignored); the page no longer needs it.
+
+## Licence
+
+Voisynk is under the [MIT licence](LICENSE).
+
+The app includes other open-source software, each under its own licence: `Voisynk.app/Contents/Resources/THIRD_PARTY_NOTICES.txt` lists them, with their licences in full.
+
+## Credits
+
+- The voice is [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), with [misaki](https://github.com/hexgrad/misaki) (Apache-2.0) turning words into sounds.
+- misaki uses [espeak-ng](https://github.com/espeak-ng/espeak-ng) and [phonemizer](https://github.com/bootphon/phonemizer), both GPL-3.0. Voisynk doesn't include them: setup downloads them onto your Mac, with the rest of the voice engine, each under its own licence.
