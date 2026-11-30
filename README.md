@@ -22,7 +22,7 @@
 ## Watch the demo
 
 <p align="center">
-  <a href="https://youtu.be/CEkwEDZzNCo"><img src="https://img.youtube.com/vi/CEkwEDZzNCo/maxresdefault.jpg" alt="Watch the Voisynk demo on YouTube" width="560"></a><br>
+  <a href="https://youtu.be/CEkwEDZzNCo"><img src="docs/readme/demo.jpg" alt="Watch the Voisynk demo on YouTube" width="560"></a><br>
   <sub>A short tour of Voisynk, with sound. Opens on YouTube.</sub>
 </p>
 
