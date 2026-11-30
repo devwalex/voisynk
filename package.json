@@ -1,5 +1,6 @@
 {
   "name": "voisynk",
+  "license": "MIT",
   "private": true,
   "workspaces": [
     "core",
