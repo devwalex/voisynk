@@ -10,7 +10,7 @@ Tauri's own `.dmg` bundler lays the window out by scripting Finder, and that tim
 
 ## What the person sees
 
-A 660 × 400 window, no toolbar, sidebar or status bar, on a light background:
+A window showing the 660 × 400 picture (431 points tall: Finder counts its 31-point title bar inside), no toolbar, sidebar or status bar, on a light background:
 
 - the Voisynk icon on the left, centred at (170, 190), named "Voisynk";
 - the Applications folder on the right, centred at (490, 190), named "Applications";
@@ -43,7 +43,7 @@ The icon names are drawn by Finder, not by the picture.
 
 ### The layout: `apps/desktop/dmg/`
 
-- `settings.py`: dmgbuild's settings. Values from the command line (`-D app=… -D background=… -D icon=…`); volume name `Voisynk`; format `UDZO` (as today); `files` = the app; `symlinks` = `Applications` → `/Applications`; `icon_locations` as above; `window_rect` origin (200, 120), size (660, 400); `icon_size` 128; `text_size` 13; toolbar, sidebar, status bar, path bar and tab view hidden; `background` the picture; `icon` = `apps/desktop/src-tauri/icons/icon.icns` (the volume icon).
+- `settings.py`: dmgbuild's settings. Values from the command line (`-D app=… -D background=… -D icon=…`); volume name `Voisynk`; format `UDZO` (as today); `files` = the app; `symlinks` = `Applications` → `/Applications`; `icon_locations` as above; `window_rect` origin (200, 120), size (660, 431) (the title bar is inside it); `icon_size` 128; `text_size` 13; toolbar, sidebar, status bar, path bar and tab view hidden; `background` the picture; `icon` = `apps/desktop/src-tauri/icons/icon.icns` (the volume icon).
 - `pyproject.toml`: one dependency, `dmgbuild==2.0.0`; `uv.lock` beside it (hash-checked, as the engine's); `.python-version`.
 - The environment lives in `apps/desktop/src-tauri/target/dmg-env` (`UV_PROJECT_ENVIRONMENT`), so nothing new appears in the source tree and `target/` is already ignored.
 
