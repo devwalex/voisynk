@@ -809,12 +809,6 @@ fn repair_engine(app: AppHandle) {
     });
 }
 
-/// Open the engine log (setup's and the engine's lines) in Console.
-#[tauri::command]
-fn show_log(app: AppHandle) {
-    let _ = std::process::Command::new("open").arg(&app.state::<AppState>().paths.log).spawn();
-}
-
 /// The most of a window's note the engine log takes: 4 KB.
 const LOG_NOTE_LIMIT: usize = 4096;
 
@@ -1479,7 +1473,6 @@ pub fn run() {
             engine_status,
             restart_engine,
             repair_engine,
-            show_log,
             log_note,
             log_problem,
             report_preview,
@@ -1663,8 +1656,18 @@ mod tests {
     }
 
     #[test]
+    fn no_window_can_open_the_log() {
+        // Users don't see the log (Report sends the lines that matter): no command opens it, and no window may ask.
+        assert!(!include_str!("lib.rs").contains(&["fn show", "_log"].concat()));
+        assert!(!include_str!("../build.rs").contains(&["\"show", "_log\""].concat()));
+        for capability in [include_str!("../capabilities/settings.json"), include_str!("../capabilities/panel.json"), include_str!("../capabilities/welcome.json")] {
+            assert!(!capability.contains(&["allow-show", "-log"].concat()));
+        }
+    }
+
+    #[test]
     fn each_window_may_call_only_the_commands_it_uses() {
-        let reading = ["engine_status", "get_settings", "log_note", "log_problem", "open_report", "repair_engine", "restart_engine", "show_log", "update_settings"];
+        let reading = ["engine_status", "get_settings", "log_note", "log_problem", "open_report", "repair_engine", "restart_engine", "update_settings"];
         let with = |extra: &[&str]| {
             let mut all: Vec<String> = reading.iter().chain(extra).map(|c| c.to_string()).collect();
             all.sort();
@@ -1693,7 +1696,6 @@ mod tests {
                 "repair_engine",
                 "restart_engine",
                 "resume_shortcuts",
-                "show_log",
                 "update_settings",
                 "update_state"
             ]
@@ -1713,7 +1715,6 @@ mod tests {
                 "repair_engine",
                 "restart_engine",
                 "resume_shortcuts",
-                "show_log",
                 "try_it_answer",
                 "update_settings"
             ]
@@ -1738,7 +1739,7 @@ mod tests {
                 commands.push(name);
             }
         }
-        assert_eq!(commands.len(), 25, "found: {commands:?}");
+        assert_eq!(commands.len(), 24, "found: {commands:?}");
         let build = include_str!("../build.rs");
         for name in commands {
             assert!(build.contains(&format!("\"{name}\",")), "{name} is not declared in build.rs");
