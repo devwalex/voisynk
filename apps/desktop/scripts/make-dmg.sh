@@ -14,7 +14,7 @@ if [ $# -ne 2 ]; then
   echo "Usage: $0 <Voisynk.app> <out.dmg>" >&2
   exit 2
 fi
-app="$1"
+app="${1%/}"
 dmg="$2"
 desktop="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$desktop/../.." && pwd)"
@@ -35,23 +35,34 @@ UV_PROJECT_ENVIRONMENT="$desktop/src-tauri/target/dmg-env" "$uv" run --locked --
   -D app="$app" \
   -D background="$repo/assets/brand/dmg/background.png" \
   -D icon="$desktop/src-tauri/icons/icon.icns" \
-  Voisynk "$dmg"
+  Voisynk "$dmg" || {
+  echo "dmgbuild couldn't make the disk image (its output is above)." >&2
+  exit 1
+}
 
 # The checks: mounted read-only where Finder won't show it, and always detached.
-mnt="$(mktemp -d)"
-cleanup() {
-  hdiutil detach "$mnt" -quiet > /dev/null 2>&1 || true
-  rmdir "$mnt" 2> /dev/null || true
-}
-trap cleanup EXIT
-hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$mnt" -quiet
-
 wrong() {
   echo "The disk image isn't right: $1" >&2
   exit 1
 }
+mnt="$(mktemp -d)"
+cleanup() {
+  if ! hdiutil detach "$mnt" -quiet > /dev/null 2>&1; then
+    if ! hdiutil detach "$mnt" -force -quiet > /dev/null 2>&1; then
+      echo "Couldn't detach the disk image from $mnt." >&2
+    fi
+  fi
+  rmdir "$mnt" 2> /dev/null || true
+}
+trap cleanup EXIT
+hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$mnt" -quiet ||
+  wrong "it couldn't be mounted to check it."
+
 [ -d "$mnt/Voisynk.app" ] || wrong "Voisynk.app is missing."
-codesign --verify --deep --strict "$mnt/Voisynk.app" 2> /dev/null || wrong "Voisynk.app's signature doesn't verify."
+if ! reason="$(codesign --verify --deep --strict "$mnt/Voisynk.app" 2>&1)"; then
+  echo "$reason" >&2
+  wrong "Voisynk.app's signature doesn't verify."
+fi
 { [ -L "$mnt/Applications" ] && [ "$(readlink "$mnt/Applications")" = /Applications ]; } ||
   wrong "the link to Applications is missing."
 [ -f "$mnt/.DS_Store" ] || wrong "the window layout (.DS_Store) is missing."

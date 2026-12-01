@@ -6,6 +6,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
+work_real="$(cd "$work" && pwd -P)"
 trap 'rm -rf "$work"' EXIT
 failures=0
 
@@ -47,6 +48,14 @@ else
   cat "$work/again.log" >&2
 fi
 
+# 2b. A trailing slash on the app path (tab-completion adds one) works too.
+if "$here/make-dmg.sh" "$work/good/Voisynk.app/" "$work/out/slash.dmg" > "$work/slash.log" 2>&1 && [ -f "$work/out/slash.dmg" ]; then
+  pass "an app path with a trailing slash works"
+else
+  fail "an app path with a trailing slash works"
+  cat "$work/slash.log" >&2
+fi
+
 # 3. A tampered app (Info.plist changed after signing): refused, and the message names the signature.
 mkdir -p "$work/bad"
 make_app "$work/bad"
@@ -69,6 +78,13 @@ if [ "$status" -eq 2 ] && grep -q "Usage:" "$work/usage.log"; then
   pass "a wrong call prints the usage and exits 2"
 else
   fail "a wrong call prints the usage and exits 2 (got $status)"
+fi
+
+# 5. Nothing from the test is left mounted (hdiutil may print /private/var/... for /var/...).
+if hdiutil info | grep -qF -e "$work" -e "$work_real"; then
+  fail "an image from the test is still mounted"
+else
+  pass "nothing is left mounted"
 fi
 
 if [ "$failures" -gt 0 ]; then
