@@ -261,24 +261,23 @@ tauri_nspanel::tauri_panel! {
 /// The panel as a non-activating NSPanel that can't become key (BarPanel): a click on it doesn't activate Voisynk,
 /// which closed a <select>'s menu as it opened, and it never takes the focus from the app being read, where the
 /// highlight is. The same window, its class changed; if that fails it stays an ordinary window (the menus then
-/// need a second click), and the log says why.
+/// need a second click), and what failed is returned for the log (which isn't open yet when the windows are made).
 #[cfg(target_os = "macos")]
-fn make_panel(app: &AppHandle, window: &WebviewWindow) {
+fn make_panel(window: &WebviewWindow) -> Result<(), String> {
     use tauri_nspanel::WebviewWindowExt;
-    match window.to_panel::<BarPanel>() {
-        Ok(panel) => {
-            if let Err(err) = panel.add_style_mask(objc2_app_kit::NSWindowStyleMask::NonactivatingPanel) {
-                log_detail(app, &format!("Couldn't make the panel non-activating: {err:?}"));
-            }
-        }
-        Err(err) => log_detail(app, &format!("Couldn't make the panel a panel: {err}")),
-    }
+    let panel = window.to_panel::<BarPanel>().map_err(|err| format!("Couldn't make the panel a panel: {err}"))?;
+    panel
+        .add_style_mask(objc2_app_kit::NSWindowStyleMask::NonactivatingPanel)
+        .map_err(|err| format!("Couldn't make the panel non-activating: {err:?}"))
 }
 
 #[cfg(not(target_os = "macos"))]
-fn make_panel(_app: &AppHandle, _window: &WebviewWindow) {}
+fn make_panel(_window: &WebviewWindow) -> Result<(), String> {
+    Ok(())
+}
 
-fn create_windows(app: &AppHandle) -> tauri::Result<()> {
+/// The app's windows, hidden; what went wrong making the panel a panel, if anything, for the log.
+fn create_windows(app: &AppHandle) -> tauri::Result<Option<String>> {
     // The panel takes the click that activates it as a click on the page too (macOS gives it only to the window by
     // default), so pause and play work on the first click.
     let panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
@@ -293,7 +292,7 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .visible(false)
         .build()?;
-    make_panel(app, &panel);
+    let panel_problem = make_panel(&panel).err();
     float_everywhere(&panel);
     round_corners(&panel);
     let picker = WebviewWindowBuilder::new(app, "picker", WebviewUrl::App("picker.html".into()))
@@ -326,7 +325,7 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
         .resizable(false)
         .visible(false)
         .build()?;
-    Ok(())
+    Ok(panel_problem)
 }
 
 fn show_and_focus(app: &AppHandle, label: &str) {
@@ -1515,7 +1514,7 @@ pub fn run() {
             let last_log_written = last_log_meta.and_then(|meta| meta.modified().ok());
             app.manage(Updates::default());
             let settings = load_settings(&handle);
-            create_windows(&handle)?;
+            let panel_problem = create_windows(&handle)?;
             let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
             let reports = Arc::new(Reports::new(report::Dsn::built_in()));
             let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin(), &paths.log, reports.clone());
@@ -1524,6 +1523,10 @@ pub fn run() {
                 if let Err(error) = found {
                     engine.note(&format!("── Not found: {part}: {error} ──"));
                 }
+            }
+            // The panel stayed an ordinary window (its menus need a second click): why, now that the log is open.
+            if let Some(problem) = panel_problem {
+                engine.note(&format!("── {problem} ──"));
             }
             // Reports clicked Send on earlier and not sent yet go now, or once the Mac is online.
             let outbox = Outbox::new(paths.data.join("reports"));
@@ -1770,13 +1773,17 @@ mod tests {
         assert!(class.contains("is_floating_panel: true"), "{class}");
         let create = &source[source.find("fn create_windows(").expect("create_windows")..];
         let (made, floated, rounded) = (
-            create.find("make_panel(app, &panel)").expect("made a panel"),
+            create.find("make_panel(&panel)").expect("made a panel"),
             create.find("float_everywhere(&panel)").expect("floated"),
             create.find("round_corners(&panel)").expect("rounded"),
         );
         assert!(made < floated && made < rounded, "converted before its level and corners are set");
         let make = &source[source.find("fn make_panel(").expect("make_panel")..];
         assert!(make[..make.find("\n}\n").unwrap()].contains("NonactivatingPanel"));
+        // A failure reaches the log: noted once the engine (and its log) exists, not before.
+        let run = &source[source.find("pub fn run() {").expect("run")..];
+        let (engine, noted) = (run.find("Engine::new(").expect("the engine"), run.find("if let Some(problem) = panel_problem").expect("noted"));
+        assert!(engine < noted);
     }
 
     #[test]
