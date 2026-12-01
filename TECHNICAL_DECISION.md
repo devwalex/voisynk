@@ -1490,7 +1490,7 @@ Spec: `docs/superpowers/specs/2026-12-01-designed-dmg-design.md`; plan: `docs/su
 
 **Before:** `package.sh` made the `.dmg` with `hdiutil` from a folder holding the app and a link to Applications. Opened, it showed a plain Finder window with the two icons wherever Finder put them.
 
-**Now:** a 660 × 400 window with no toolbar or sidebar: Voisynk on the left, Applications on the right, a brand-blue arrow between them and "Drag Voisynk into Applications" under them, on a light wash (the user chose this look from three). The disk's own icon is Voisynk's.
+**Now:** a window showing a 660 × 400 picture, with no toolbar or sidebar: Voisynk on the left, Applications on the right, a brand-blue arrow between them and "Drag Voisynk into Applications" under them, on a light wash (the user chose this look from three). The disk's own icon is Voisynk's.
 
 - **The picture:** `assets/brand/dmg/background.svg`, rendered to `background.png` and `@2x` and committed; joined into one Retina TIFF in the image.
 - **The layout: dmgbuild 2.0.0** (MIT; `ds_store` and `mac_alias`, same author, MIT), pinned with hashes in `apps/desktop/dmg/uv.lock` and run with the pinned uv. It writes Finder's window settings (`.DS_Store`) itself, so nothing scripts Finder and no Automation permission is asked. It copies the app with `ditto`, which keeps its signature. It runs at build time only: nothing of it ships, so `THIRD_PARTY_NOTICES.txt` doesn't change.
@@ -1500,4 +1500,6 @@ Spec: `docs/superpowers/specs/2026-12-01-designed-dmg-design.md`; plan: `docs/su
 - Scripting Finder (Tauri's dmg bundler, `create-dmg`): times out without the Automation permission (§23).
 - A `.DS_Store` arranged once by hand and committed: no dependency, but a binary nobody can review, which breaks silently if the volume name or picture path changes, and is redone by hand.
 
-**Checked on the user's Mac:** RESULT_OF_TASK_5
+**Found by eye:** Finder counts the title bar (31 points on macOS 26) inside dmgbuild's window height, so a 400-point window cut the line under the icons off. The window is 431 points tall. Finder also shows its path bar (27 points) to someone who turned it on for every window, as the user has; the line, at 350, stays clear of it.
+
+**Checked on the user's Mac:** a full `package.sh` build (signed "Voisynk Local", not notarized: no Apple credentials yet), its checks passing; the window in Dark and Light Mode: the picture sharp, the icons on the arrow's ends, the names and the line readable; a drag into Applications (the installed copy is the build's, same code hash), and Voisynk running from the build. `make-dmg.test.sh` passes.
