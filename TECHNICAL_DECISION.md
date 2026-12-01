@@ -1449,7 +1449,7 @@ Spec: `docs/superpowers/specs/2026-12-01-security-fixes-c-design.md`; plan: `doc
 - **With a key,** every request but `GET /api/audio/…` needs `Authorization: Bearer <key>`, compared with `compare_digest`. Without it, the request gets 401 "This engine answers only Voisynk.", does nothing, doesn't count as activity, and is logged without anything it sent.
   - Audio is the exception: its names are keyed with the cache's secret, so they can't be guessed, and they come only from `/api/speech`. An `<audio>` element can't send a header.
   - Preflight allows `Authorization`.
-- **An engine started by hand** has no key and answers as before.
+- **An engine started by hand** has no key and answers as before. **The app passes `--require-key`,** so a key lost on the way, through a change to the helper or to how the engine is started, stops the engine instead of leaving it open; a test also checks that the helper passes the environment on.
 - **The windows:** `createHttpEngine` and `createHttpCache` take `options.key` and send the header on every call. The reading view and Settings' cache row pass the one in `Ready`, and make a new client when it changes.
 
 **Checked.** On the real engine, started with a key through the helper:
