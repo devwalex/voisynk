@@ -1355,3 +1355,40 @@ Spec: `docs/superpowers/specs/2026-11-30-readme-design.md`; plan: `docs/superpow
 - Before launch: the Developer ID and notarization (applied 2026-11-30, waiting for Apple); the clean-Mac test; a new update key, the GitHub token and the first real release; `npm run release` doesn't check for the Sentry key; the changelog; a security check of the repo; Show log out of the app; a disk image that shows how to drag Voisynk into Applications; the website at voisynk.app.
 - After launch: Homebrew; a Docker image; a smaller engine (ONNX); more voices (the C+ rated ones, after listening).
 - From earlier sections: text in two columns; the installed engine's slower first piece on the Apple GPU; an engine update made offline leaves no speech (before the first engine update); native crash stacks; Intel, Windows and Linux.
+
+# 42. A security check before launch (2026-11-30)
+
+Spec: `docs/superpowers/specs/2026-11-30-security-fixes-a-design.md`; plan: `docs/superpowers/plans/2026-11-30-security-fixes-a.md`.
+
+**The checks:**
+- **gitleaks** over the whole git history (every branch, 550 commits): no secrets. Its 8 hits on disk were in Rust build output, which git ignores.
+- **Dependency audits** (`npm audit`, `cargo audit`, `pip-audit` on the engine's lock for Python 3.12): fixed by patch and minor updates in PR #30:
+  - vite 8.4.0;
+  - cookie, tokio (1.54.0 was yanked), url and rustix;
+  - certifi, filelock and setuptools in the engine.
+  - The remaining cargo-audit warnings are unmaintained or unsound crates that are Linux-only or deep inside Tauri.
+- **Claude Security** (the plugin, medium effort):
+  - Run twice; both runs were cut short by the account's usage limit.
+  - The first run read every component once (216 files); the second re-read six, followed 15 leads, and checked the first run's findings again.
+  - The three leads left unfollowed were looked at by hand: nothing new.
+  - Five findings, four problems, all real once checked against the code. None critical; each needs another program already running on the Mac.
+
+**Fixed here (PR A):**
+- **The engine's address (F1/F3, medium).**
+  - A local program that reached the engine's port could make it log a line, through an unknown voice or a malformed request, that the app took for the engine's start-up and ready lines. The app then sent every text it read to that program's port.
+  - Now the app takes the address only from a whole start-up line (its time, then `engine on http://127.0.0.1:<port> · device`), rebuilt from the port. It takes it once per start (`spawn` resets it, restarts included), and the engine logs that line before it answers any request. Ready counts only when a line's message starts with `warm-up done` or `warm-up failed`.
+  - The engine marks what a request sent «…» in its log.
+  - Either side alone closes the hole.
+  - The real logs had three lines where read text holding "warm-up done" counted as ready; that's gone too.
+- **Download sizes (F5, low).**
+  - curl may use https only, also after a redirect (test builds also allow http and file, for their local servers). It gets `--max-filesize` with the catalog's size.
+  - The progress poll stops a body that outgrows the file: curl's own cap counts only the current transfer, so the poll guards a resumed one.
+  - The `.part` is deleted, and the log says "sent more than the N bytes".
+  - The Mac's curl 8.7.1 reports the size refused over HTTP/2 as exit 56 (otherwise a dropped connection, which is retried); that's recognised by its message.
+
+**Still open:**
+- Security, next:
+  - B: the engine's Python and packages live in a folder any program of the user's can write. Code planted there would run with Voisynk's Accessibility and Screen Recording grants. The fix is to start the engine (and uv) with that responsibility disclaimed.
+  - C: any local program can use the engine without asking (tell whether a guessed sentence was read and when, clear the cache, keep it busy). The fix is a secret made at each launch, required on every request.
+  - A scoped Claude Security scan of `server.py` and `engine.rs` after B and C, if wanted.
+- The rest is as in §41: before launch, the Developer ID and notarization (waiting for Apple), the clean-Mac test, a new update key, the GitHub token and the first real release, the Sentry key check, the changelog, Show log out of the app, the disk image, and the website. After launch: Homebrew, and a Docker image.

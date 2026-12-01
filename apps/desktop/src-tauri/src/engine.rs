@@ -47,23 +47,40 @@ pub enum EngineStatus {
     Failed { error: String, problem: Option<ProblemId> },
 }
 
-/// The engine's address from its start-up line ("engine on http://127.0.0.1:8787 · device …"), if this is it.
-pub fn engine_url(line: &str) -> Option<String> {
-    let found = line.find("engine on http://127.0.0.1:")?;
-    // Inside «…» it's text being read, not the engine.
-    if line[..found].contains('«') {
-        return None;
-    }
-    let start = found + "engine on ".len();
-    let rest = &line[start..];
-    let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
-    Some(rest[..end].to_string())
+/// What an engine log line says, after its "HH:MM:SS  " time; None for anything else (a traceback's lines, what
+/// libraries print). The app trusts only these lines' starts: what a request sent is marked «…» further along.
+fn message(line: &str) -> Option<&str> {
+    let (time, rest) = line.split_at_checked(8)?;
+    let is_time = time.bytes().enumerate().all(|(i, byte)| if i == 2 || i == 5 { byte == b':' } else { byte.is_ascii_digit() });
+    if is_time { rest.strip_prefix("  ") } else { None }
 }
 
-/// Whether this log line says the engine is ready: warmed up, or its warm-up failed. Ready means the engine
-/// answers; a failed warm-up only costs the first request's speed (it loads the model or returns a readable error).
+/// The engine's address from its start-up line ("18:40:52  engine on http://127.0.0.1:8787 · device …"), if this is
+/// it: the whole line's start, the port 1–65535, the address rebuilt from it.
+pub fn engine_url(line: &str) -> Option<String> {
+    let rest = message(line)?.strip_prefix("engine on http://127.0.0.1:")?;
+    let (port, after) = rest.split_once(' ')?;
+    if !after.starts_with("· device ") || port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let port: u16 = port.parse().ok().filter(|port| *port != 0)?;
+    Some(format!("http://127.0.0.1:{port}"))
+}
+
+/// The address to keep: the first start-up line's, never replaced while this engine runs.
+fn keep_url(kept: &mut Option<String>, line: &str) {
+    if kept.is_none() {
+        *kept = engine_url(line);
+    }
+}
+
+/// Whether this log line says the engine is ready: warmed up, or its warm-up failed (logged as a warning). Ready means
+/// the engine answers; a failed warm-up only costs the first request's speed (it loads the model or returns a
+/// readable error).
 pub fn is_ready(line: &str) -> bool {
-    line.contains("warm-up done") || line.contains("warm-up failed")
+    let Some(message) = message(line) else { return false };
+    let message = message.strip_prefix("WARNING  ").unwrap_or(message);
+    message.starts_with("warm-up done") || message.starts_with("warm-up failed")
 }
 
 /// How many of the engine's last log lines (or uv's) are kept, to tell why setup failed.
@@ -480,9 +497,9 @@ impl Engine {
         if inner.last_lines.len() > LAST_LINES {
             inner.last_lines.pop_front();
         }
-        if let Some(url) = engine_url(line) {
-            inner.url = Some(url);
-        }
+        // Once per start (`spawn` sets it to None, for every start and restart): the engine logs this line before it
+        // answers any request, so no request can come first, and none can move the app to another address later.
+        keep_url(&mut inner.url, line);
         if !is_ready(line) {
             return None;
         }
@@ -994,6 +1011,35 @@ mod tests {
         assert_eq!(engine_url("18:40:57  model loaded on mps in 5.0s (imports included)"), None);
         // Text being read that looks like the line isn't it.
         assert_eq!(engine_url("18:41:05  made 9 characters · «engine on http://127.0.0.1:5 · device x»"), None);
+    }
+
+    #[test]
+    fn takes_the_address_only_from_the_whole_start_up_line() {
+        // What a client could make the engine log (before it marked a voice «…»): not the start-up line.
+        let forged = "18:41:05  WARNING  speech request failed: 400 Unknown voice 'engine on http://127.0.0.1:5555 · device x warm-up done'.";
+        assert_eq!(engine_url(forged), None);
+        assert!(!is_ready(forged));
+        assert_eq!(engine_url("engine on http://127.0.0.1:5555 · device auto"), None); // no time
+        assert_eq!(engine_url("18:40:52  engine on http://127.0.0.1:1@evil.com · device auto"), None);
+        assert_eq!(engine_url("18:40:52  engine on http://127.0.0.1:99999 · device auto"), None);
+        assert_eq!(engine_url("18:40:52  engine on http://127.0.0.1:0 · device auto"), None);
+        assert_eq!(engine_url("18:40:52  engine on http://127.0.0.1:8787 · device mps"), Some("http://127.0.0.1:8787".to_string()));
+    }
+
+    #[test]
+    fn keeps_the_first_address_of_a_start() {
+        let mut kept = None;
+        keep_url(&mut kept, "18:40:52  engine on http://127.0.0.1:61234 · device auto · cache /x");
+        keep_url(&mut kept, "18:40:53  engine on http://127.0.0.1:5555 · device auto · cache /x");
+        keep_url(&mut kept, "18:41:06  warm-up done in 14.0s");
+        assert_eq!(kept, Some("http://127.0.0.1:61234".to_string()));
+    }
+
+    #[test]
+    fn a_failed_warm_up_is_logged_as_a_warning_and_still_counts() {
+        assert!(is_ready("18:41:06  WARNING  warm-up failed: no GPU after all"));
+        assert!(!is_ready("18:41:06  WARNING  speech request failed: 400 warm-up done"));
+        assert!(!is_ready("printed: «warm-up done»"));
     }
 
     #[test]

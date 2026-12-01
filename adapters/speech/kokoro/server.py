@@ -216,7 +216,7 @@ class SpeechService:
         if len(text) > MAX_TEXT:
             raise RequestError(413, f"text is longer than {MAX_TEXT} characters.")
         if voice not in self.voices:
-            raise RequestError(400, f"Unknown voice {voice!r}. Available: {', '.join(self.voices)}.")
+            raise RequestError(400, f"Unknown voice {quote(voice)}. Available: {', '.join(self.voices)}.")
 
         started = time.perf_counter()
         about = f"{len(text):,} characters · {quote(text)}"
@@ -329,8 +329,10 @@ class Handler(BaseHTTPRequestHandler):
         log.debug("%s %s", self.address_string(), format % args)
 
     def log_error(self, format: str, *args: object) -> None:
-        # Malformed requests and the like: worth seeing at the default level.
-        log.warning("%s %s", self.address_string(), format % args)
+        # Malformed requests and the like: worth seeing at the default level. What the client sent is marked «…»: the
+        # app reads the engine's own lines from this log (engine.rs), and a report leaves out what's marked.
+        marked = tuple(quote(arg) if isinstance(arg, str) else arg for arg in args)
+        log.warning("%s %s", self.address_string(), format % marked)
 
     def setup(self) -> None:
         # A socket timeout, so a client that stalls mid-request can't hold a handler (and idle exit) forever.
