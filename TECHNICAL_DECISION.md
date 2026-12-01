@@ -1483,3 +1483,11 @@ Spec: `docs/superpowers/specs/2026-12-01-bar-panel-design.md`; plan: `docs/super
 With `can_become_key_window: false`, highlighting works again and the menus open on the first click. Nothing in the app focuses the panel.
 
 **The other choice,** Voisynk's own drawn menus instead of native ones, wasn't needed: it would have been more code, and the menus would no longer be macOS's own.
+
+# 46. Users don't see the log (2026-12-01)
+
+Settings had a Show log button in every engine state: it opened the engine log in Console. Launch item 13 (the user, 2026-11-30): users shouldn't see logs. The log is technical (paths, Python's and uv's lines), against the rule that the screens use plain words, and it already reaches the developer the way it should: Report sends the lines that matter for a problem.
+
+**What went:** the button, the `log` engine action, `commands.showLog`, the Rust command `show_log`, its entry in `build.rs`, and its permission in the Settings, panel and welcome capabilities. It's removed, not hidden: no window can ask the app to open the log. A test checks that, and the window permissions test no longer lists it.
+
+**What stays:** the log is still written and kept to its size limit, and Report still reads it. Retry, Restart engine, Repair and Report are unchanged. While the voice is being set up, Settings' Speech engine row has no buttons (a restart would cancel the setup); its status and progress still show.

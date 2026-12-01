@@ -156,7 +156,6 @@ export const commands = {
   restartEngine: () => invoke<void>("restart_engine"),
   /** Installs the engine's environment again, then starts it. */
   repairEngine: () => invoke<void>("repair_engine"),
-  /** Opens the engine log in Console. */
   logNote: (text: string) => invoke<void>("log_note", { text }),
   /** Logs a failure that shouldn't happen: its id, or null in a build that can't report. */
   logProblem: (kind: ProblemKind, shown: string, detail: string) => invoke<number | null>("log_problem", { kind, shown, detail }),
