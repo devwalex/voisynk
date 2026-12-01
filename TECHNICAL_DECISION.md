@@ -1392,3 +1392,36 @@ Spec: `docs/superpowers/specs/2026-11-30-security-fixes-a-design.md`; plan: `doc
   - C: any local program can use the engine without asking (tell whether a guessed sentence was read and when, clear the cache, keep it busy). The fix is a secret made at each launch, required on every request.
   - A scoped Claude Security scan of `server.py` and `engine.rs` after B and C, if wanted.
 - The rest is as in §41: before launch, the Developer ID and notarization (waiting for Apple), the clean-Mac test, a new update key, the GitHub token and the first real release, the Sentry key check, the changelog, Show log out of the app, the disk image, and the website. After launch: Homebrew, and a Docker image.
+
+# 43. The engine runs without Voisynk's permissions (2026-12-01)
+
+Spec: `docs/superpowers/specs/2026-12-01-security-fixes-b-design.md`; plan: `docs/superpowers/plans/2026-12-01-security-fixes-b.md`. This is security fix B, scan finding F2 (§42).
+
+**The problem.**
+- The engine's Python and uv run from `~/Library/Application Support/Voisynk`, which any program the user runs can write to.
+- macOS counts a program an app starts as part of that app, and gives it the app's grants.
+- So code planted there (a `.pth` file, a changed package) would run with Voisynk's Accessibility and Screen Recording, without a prompt.
+- Checked on this Mac: the engine's Python, started directly by a process holding both grants, had both (`AXIsProcessTrusted`, `CGPreflightScreenCaptureAccess`).
+
+**The fix.**
+- The helper gets a mode, `voisynk-mac run-disclaimed <program> [args…]`. It calls `posix_spawn` with responsibility disclaimed (`responsibility_spawnattrs_setdisclaim`, found at run time) and `POSIX_SPAWN_SETEXEC`, so it becomes the program:
+  - the same process, so the app's pipes, process group, stopping and restarts don't change;
+  - with no signal blocked, and every signal's default action;
+  - with only the standard input, output and error passed on.
+- The app starts the engine (`engine_command`) and uv (`uv_sync`: setup, and updates prepared ahead) through it.
+- Rust's `Command` can't set the attribute; the helper is already signed, bundled, and found in development too.
+- No helper, no start: there's no fallback to a direct start.
+- The helper's own modes need the grants, and keep them.
+
+**Checked.**
+- Through `run-disclaimed`, the engine's Python and the helper itself (`permissions`) report neither grant, where a direct start reports both.
+- The pid is kept, and only fds 0–2 are open.
+- Signals that the parent ignored are back to their defaults.
+- Bad arguments give one line on stderr and exit 127. That's never JSON on stdout, which is the engine's log, and the log can't take it for the engine's lines (§42).
+- The Rust tests check the commands, refuse to start without a helper, and ask the real helper.
+- To check again in the signed, notarized build (the clean-Mac test):
+  - reading, and a first voice download;
+  - no code-signing complaints about python or uv in Console;
+  - no new permission prompts.
+
+**Still open:** fix C (a per-launch secret for the engine), then the rest of §42's list.

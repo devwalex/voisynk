@@ -443,10 +443,14 @@ impl Engine {
     fn spawn(&self, install: &Install, device: &str) {
         self.note("── Starting the speech engine ──");
         let voice = self.voice.lock().unwrap().clone();
-        let spawned = engine_command(install, device, &voice, &self.origin, std::process::id()).spawn().map_err(|err| {
-            let shown = "Couldn't start the speech engine. Repair installs it again.";
-            (shown.to_string(), self.problem(Kind::EngineStart, shown, &format!("Couldn't start the speech engine: {err}")))
-        });
+        let spawned = match engine_command(install, device, &voice, &self.origin, std::process::id()) {
+            Ok(mut command) => command.spawn().map_err(|err| {
+                let shown = "Couldn't start the speech engine. Repair installs it again.";
+                (shown.to_string(), self.problem(Kind::EngineStart, shown, &format!("Couldn't start the speech engine: {err}")))
+            }),
+            // No helper: its error is for the windows already (paths.rs).
+            Err(err) => Err((err.clone(), self.problem(Kind::EngineStart, &err, &format!("Couldn't start the speech engine: {err}")))),
+        };
         let mut inner = self.inner.lock().unwrap();
         inner.generation += 1;
         inner.url = None;
@@ -640,9 +644,11 @@ impl Throttle {
 }
 
 /// The installed engine on `device`, warmed up and kept warm with `voice` ("": the engine's first): its own Python
-/// running the catalog's arguments, then the app's.
-pub fn engine_command(install: &Install, device: &str, voice: &str, origin: &str, app_pid: u32) -> Command {
-    let mut command = Command::new(install.interpreter());
+/// running the catalog's arguments, then the app's. Started through the helper, without the app's permissions (see
+/// setup::disclaimed); no helper, no engine.
+pub fn engine_command(install: &Install, device: &str, voice: &str, origin: &str, app_pid: u32) -> Result<Command, String> {
+    let helper = install.helper.as_ref().map_err(|err| err.clone())?;
+    let mut command = crate::setup::disclaimed(helper, &install.interpreter());
     command
         .args(catalog::run_args(&install.platform.run, &install.files()))
         // --exit-with: if the app crashes or is killed, the engine (about 2 GB) doesn't stay behind.
@@ -664,7 +670,7 @@ pub fn engine_command(install: &Install, device: &str, voice: &str, origin: &str
     // Its own process group, so stopping it (see `terminate`) reaches anything it starts too.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    command
+    Ok(command)
 }
 
 /// Stop a process group (the engine, or uv during setup): SIGTERM, then SIGKILL if it hasn't exited within 5 s.
@@ -834,6 +840,7 @@ mod tests {
             source: PathBuf::from("/App/Resources/engines/kokoro"),
             home: PathBuf::from("/Data/engines/kokoro"),
             python: PathBuf::from("/Data/python"),
+            helper: Ok(PathBuf::from("/App/MacOS/voisynk-mac")),
             uv: Ok(PathBuf::from("/App/MacOS/uv")),
             uv_cache: PathBuf::from("/Caches/uv"),
         }
@@ -847,13 +854,14 @@ mod tests {
     }
 
     #[test]
-    fn runs_the_installed_engine_with_its_own_python() {
-        let command = engine_command(&install(), "mps", "af_heart", "tauri://localhost", 4242);
-        assert_eq!(command.get_program(), "/Data/engines/kokoro/env/bin/python");
+    fn runs_the_installed_engine_with_its_own_python_without_the_apps_permissions() {
+        let command = engine_command(&install(), "mps", "af_heart", "tauri://localhost", 4242).unwrap();
+        assert_eq!(command.get_program(), "/App/MacOS/voisynk-mac");
         let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         assert_eq!(
             args,
             [
+                "run-disclaimed", "/Data/engines/kokoro/env/bin/python",
                 "server.py", "--models-dir", "/Data/engines/kokoro/files", "--port", "0", "--device", "mps",
                 "--allow-origin", "tauri://localhost", "--exit-with", "4242", "--keep-warm", "3", "--voice=af_heart",
             ]
@@ -864,8 +872,40 @@ mod tests {
     }
 
     #[test]
+    fn does_not_start_the_engine_without_the_helper() {
+        let message = "Part of Voisynk is missing. Install Voisynk again.";
+        let install = Install { helper: Err(message.into()), ..install() };
+        assert_eq!(engine_command(&install, "mps", "", "tauri://localhost", 4242).unwrap_err(), message);
+    }
+
+    /// The real helper (built by `swift build -c release` in adapters/macos), asked through `run-disclaimed` what
+    /// it's allowed: nothing, whatever the app (here, whatever ran the tests) holds. And it stays the same process.
+    #[test]
+    fn the_engine_runs_without_the_apps_permissions() {
+        let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../adapters/macos/.build/release/voisynk-mac");
+        if !helper.is_file() {
+            eprintln!("skipped: no helper at {} (swift build -c release in adapters/macos)", helper.display());
+            return;
+        }
+        let none = serde_json::json!({"accessibility": false, "screenRecording": false});
+        // What whatever ran the tests holds: if nothing, the disclaimed answer below can't show a difference.
+        let direct = Command::new(&helper).arg("permissions").output().unwrap();
+        let held: serde_json::Value = serde_json::from_slice(&direct.stdout).unwrap();
+        if held == none {
+            eprintln!("note: whatever ran the tests holds neither permission, so this doesn't show they're dropped");
+        }
+        let asked = crate::setup::disclaimed(&helper, &helper).arg("permissions").output().unwrap();
+        let said: serde_json::Value = serde_json::from_slice(&asked.stdout).unwrap();
+        assert_eq!(said, none);
+        let child = crate::setup::disclaimed(&helper, Path::new("/bin/sh")).args(["-c", "echo $$"]).stdout(Stdio::piped()).spawn().unwrap();
+        let pid = child.id();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), pid.to_string());
+    }
+
+    #[test]
     fn leaves_the_voice_to_the_engine_when_there_is_none() {
-        let command = engine_command(&install(), "mps", "", "tauri://localhost", 4242);
+        let command = engine_command(&install(), "mps", "", "tauri://localhost", 4242).unwrap();
         assert!(!command.get_args().any(|arg| arg.to_string_lossy().starts_with("--voice")));
     }
 

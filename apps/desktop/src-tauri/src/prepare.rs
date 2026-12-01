@@ -290,7 +290,12 @@ mod tests {
         ]);
         let (note, cancelled, working) = (|_: &str| {}, || false, || {});
         let host = Preparing::new(&note, &cancelled, &working);
-        prepare_update(&update, &paths(&data, "/usr/bin/true"), &host).unwrap(); // a uv that succeeds and installs nothing
+        // A helper that runs what it's given (`run-disclaimed <program> …`), and a uv that succeeds and installs nothing.
+        let helper = data.join("helper.sh");
+        fs::write(&helper, "#!/bin/sh\nshift\nexec \"$@\"\n").unwrap();
+        fs::set_permissions(&helper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let paths = Paths { helper: Ok(helper), ..paths(&data, "/usr/bin/true") };
+        prepare_update(&update, &paths, &host).unwrap();
         let envs: Vec<_> = fs::read_dir(home.join("envs")).unwrap().map(|entry| entry.unwrap().path()).collect();
         assert_eq!(envs.len(), 1);
         assert!(envs[0].join(".voisynk-ready").is_file());
