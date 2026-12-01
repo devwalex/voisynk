@@ -42,9 +42,29 @@ pub enum EngineStatus {
     /// Setup couldn't reach the internet: it runs again by itself once the Mac is online. `update`: as for Installing.
     WaitingForInternet { update: bool },
     Starting,
-    Ready { url: String },
+    Ready { url: String, key: EngineKey },
     Stopped,
     Failed { error: String, problem: Option<ProblemId> },
+}
+
+/// The key the engine answers to (VOISYNK_ENGINE_KEY; `Authorization: Bearer <key>`), new at each start: other
+/// programs on the Mac can reach its port too. Sent to the windows with the address; never written to a log, so its
+/// Debug doesn't show it.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EngineKey(pub String);
+
+impl std::fmt::Debug for EngineKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EngineKey(…)")
+    }
+}
+
+/// 32 random bytes, in hex.
+fn new_key() -> std::io::Result<EngineKey> {
+    let mut bytes = [0u8; 32];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(EngineKey(crate::download::hex(&bytes)))
 }
 
 /// What an engine log line says, after its "HH:MM:SS  " time; None for anything else (a traceback's lines, what
@@ -106,6 +126,8 @@ struct Inner {
     /// Bumped by every status change, so an older change is never emitted after a newer one.
     version: u64,
     url: Option<String>,
+    /// The key of the engine started last (see `EngineKey`).
+    key: Option<EngineKey>,
     /// Unexpected exits since the engine was last ready or started by hand.
     restarts: u32,
     /// Bumped by every start and stop; the threads of an older process (or setup) do nothing.
@@ -164,6 +186,7 @@ impl Engine {
             status: EngineStatus::Stopped,
             version: 0,
             url: None,
+            key: None,
             restarts: 0,
             generation: 0,
             last_lines: VecDeque::new(),
@@ -443,17 +466,31 @@ impl Engine {
     fn spawn(&self, install: &Install, device: &str) {
         self.note("── Starting the speech engine ──");
         let voice = self.voice.lock().unwrap().clone();
-        let spawned = match engine_command(install, device, &voice, &self.origin, std::process::id()) {
-            Ok(mut command) => command.spawn().map_err(|err| {
+        let fail = |shown: &str, detail: String| (shown.to_string(), self.problem(Kind::EngineStart, shown, &detail));
+        let started = new_key()
+            .map_err(|err| {
                 let shown = "Couldn't start the speech engine. Repair installs it again.";
-                (shown.to_string(), self.problem(Kind::EngineStart, shown, &format!("Couldn't start the speech engine: {err}")))
-            }),
-            // No helper: its error is for the windows already (paths.rs).
-            Err(err) => Err((err.clone(), self.problem(Kind::EngineStart, &err, &format!("Couldn't start the speech engine: {err}")))),
+                fail(shown, format!("Couldn't start the speech engine: no key: {err}"))
+            })
+            .and_then(|key| {
+                match engine_command(install, device, &voice, &self.origin, std::process::id(), &key) {
+                    Ok(mut command) => command.spawn().map_err(|err| {
+                        let shown = "Couldn't start the speech engine. Repair installs it again.";
+                        fail(shown, format!("Couldn't start the speech engine: {err}"))
+                    }),
+                    // No helper: its error is for the windows already (paths.rs).
+                    Err(err) => Err(fail(&err, format!("Couldn't start the speech engine: {err}"))),
+                }
+                .map(|child| (child, key))
+            });
+        let (spawned, key) = match started {
+            Ok((child, key)) => (Ok(child), Some(key)),
+            Err(failure) => (Err(failure), None),
         };
         let mut inner = self.inner.lock().unwrap();
         inner.generation += 1;
         inner.url = None;
+        inner.key = key;
         inner.last_lines.clear();
         let generation = inner.generation;
         let mut child = match spawned {
@@ -508,8 +545,9 @@ impl Engine {
             return None;
         }
         let url = inner.url.clone()?;
+        let key = inner.key.clone()?;
         inner.restarts = 0;
-        Some(inner.set_status(EngineStatus::Ready { url }))
+        Some(inner.set_status(EngineStatus::Ready { url, key }))
     }
 
     /// Wait for the engine to exit; an exit nobody asked for restarts it once, then counts as a failure.
@@ -646,7 +684,7 @@ impl Throttle {
 /// The installed engine on `device`, warmed up and kept warm with `voice` ("": the engine's first): its own Python
 /// running the catalog's arguments, then the app's. Started through the helper, without the app's permissions (see
 /// setup::disclaimed); no helper, no engine.
-pub fn engine_command(install: &Install, device: &str, voice: &str, origin: &str, app_pid: u32) -> Result<Command, String> {
+pub fn engine_command(install: &Install, device: &str, voice: &str, origin: &str, app_pid: u32, key: &EngineKey) -> Result<Command, String> {
     let helper = install.helper.as_ref().map_err(|err| err.clone())?;
     let mut command = crate::setup::disclaimed(helper, &install.interpreter());
     command
@@ -655,6 +693,8 @@ pub fn engine_command(install: &Install, device: &str, voice: &str, origin: &str
         // --keep-warm: macOS pages an idle engine out, and the next reading would wait seconds for it.
         .args(["--port", "0", "--device", device, "--allow-origin", origin, "--exit-with", &app_pid.to_string()])
         .args(["--keep-warm", KEEP_WARM_MINUTES])
+        // Fail closed: without its key (VOISYNK_ENGINE_KEY, below) the engine refuses to start rather than answer anyone.
+        .arg("--require-key")
         // One argument, so a voice can't be read as an option of its own.
         .args(if voice.is_empty() { vec![] } else { vec![format!("--voice={voice}")] })
         .current_dir(&install.source)
@@ -664,6 +704,8 @@ pub fn engine_command(install: &Install, device: &str, voice: &str, origin: &str
         // No __pycache__ beside the engine's code: inside the app that's the signed bundle, which a new file breaks.
         // The packages' bytecode was compiled at setup.
         .env("PYTHONDONTWRITEBYTECODE", "1")
+        // The key in the environment, not an argument: other accounts can read arguments (ps), not the environment.
+        .env("VOISYNK_ENGINE_KEY", &key.0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -855,7 +897,7 @@ mod tests {
 
     #[test]
     fn runs_the_installed_engine_with_its_own_python_without_the_apps_permissions() {
-        let command = engine_command(&install(), "mps", "af_heart", "tauri://localhost", 4242).unwrap();
+        let command = engine_command(&install(), "mps", "af_heart", "tauri://localhost", 4242, &EngineKey("the-key".into())).unwrap();
         assert_eq!(command.get_program(), "/App/MacOS/voisynk-mac");
         let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
         assert_eq!(
@@ -863,19 +905,44 @@ mod tests {
             [
                 "run-disclaimed", "/Data/engines/kokoro/env/bin/python",
                 "server.py", "--models-dir", "/Data/engines/kokoro/files", "--port", "0", "--device", "mps",
-                "--allow-origin", "tauri://localhost", "--exit-with", "4242", "--keep-warm", "3", "--voice=af_heart",
+                "--allow-origin", "tauri://localhost", "--exit-with", "4242", "--keep-warm", "3", "--require-key", "--voice=af_heart",
             ]
         );
         assert_eq!(command.get_current_dir(), Some(Path::new("/App/Resources/engines/kokoro")));
         let envs: Vec<_> = command.get_envs().map(|(key, value)| (key.to_owned(), value.map(|v| v.to_owned()))).collect();
-        assert_eq!(envs, [("PYTHONDONTWRITEBYTECODE".into(), Some("1".into())), ("PYTHONHOME".into(), None), ("PYTHONPATH".into(), None)]);
+        assert_eq!(
+            envs,
+            [
+                ("PYTHONDONTWRITEBYTECODE".into(), Some("1".into())),
+                ("PYTHONHOME".into(), None),
+                ("PYTHONPATH".into(), None),
+                ("VOISYNK_ENGINE_KEY".into(), Some("the-key".into())),
+            ]
+        );
+        // Other accounts can read arguments (ps), not the environment.
+        assert!(!args.iter().any(|arg| arg.contains("the-key")));
+    }
+
+    #[test]
+    fn a_status_never_shows_its_key_when_printed() {
+        let shown = format!("{:?}", EngineStatus::Ready { url: "u".into(), key: EngineKey("secret-key".into()) });
+        assert!(!shown.contains("secret-key"));
+        assert!(shown.contains("EngineKey(…)"));
+    }
+
+    #[test]
+    fn makes_a_new_64_hex_key_each_time() {
+        let (a, b) = (new_key().unwrap(), new_key().unwrap());
+        assert_eq!(a.0.len(), 64);
+        assert!(a.0.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)));
+        assert_ne!(a, b);
     }
 
     #[test]
     fn does_not_start_the_engine_without_the_helper() {
         let message = "Part of Voisynk is missing. Install Voisynk again.";
         let install = Install { helper: Err(message.into()), ..install() };
-        assert_eq!(engine_command(&install, "mps", "", "tauri://localhost", 4242).unwrap_err(), message);
+        assert_eq!(engine_command(&install, "mps", "", "tauri://localhost", 4242, &EngineKey("k".into())).unwrap_err(), message);
     }
 
     /// The real helper (built by `swift build -c release` in adapters/macos), asked through `run-disclaimed` what
@@ -901,11 +968,17 @@ mod tests {
         let pid = child.id();
         let out = child.wait_with_output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), pid.to_string());
+        // The key reaches the engine only because run-disclaimed passes the environment on; the engine's
+        // --require-key makes a lost key fail closed, and this test catches it first.
+        let out = crate::setup::disclaimed(&helper, Path::new("/bin/sh"))
+            .args(["-c", "printf %s \"$VOISYNK_ENGINE_KEY\""]).env("VOISYNK_ENGINE_KEY", "passed")
+            .output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "passed");
     }
 
     #[test]
     fn leaves_the_voice_to_the_engine_when_there_is_none() {
-        let command = engine_command(&install(), "mps", "", "tauri://localhost", 4242).unwrap();
+        let command = engine_command(&install(), "mps", "", "tauri://localhost", 4242, &EngineKey("k".into())).unwrap();
         assert!(!command.get_args().any(|arg| arg.to_string_lossy().starts_with("--voice")));
     }
 
@@ -1099,8 +1172,10 @@ mod tests {
 
     #[test]
     fn reports_its_status_as_tagged_json() {
-        let ready = serde_json::to_value(EngineStatus::Ready { url: "http://127.0.0.1:1".into() }).unwrap();
-        assert_eq!(ready, serde_json::json!({ "state": "ready", "url": "http://127.0.0.1:1" }));
+        let status = EngineStatus::Ready { url: "http://127.0.0.1:1".into(), key: EngineKey("k1".into()) };
+        let ready = serde_json::to_value(&status).unwrap();
+        assert_eq!(ready, serde_json::json!({ "state": "ready", "url": "http://127.0.0.1:1", "key": "k1" }));
+        assert_eq!(serde_json::from_value::<EngineStatus>(ready).unwrap(), status);
         assert_eq!(serde_json::to_value(EngineStatus::Starting).unwrap(), serde_json::json!({ "state": "starting" }));
         let installing = EngineStatus::Installing { step: Step::Files, done: 5, total: 9, update: true };
         let json = serde_json::json!({ "state": "installing", "step": "files", "done": 5, "total": 9, "update": true });

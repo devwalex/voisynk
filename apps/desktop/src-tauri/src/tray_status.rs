@@ -109,7 +109,7 @@ mod tests {
     use super::*;
 
     fn ready() -> EngineStatus {
-        EngineStatus::Ready { url: "u".into() }
+        EngineStatus::Ready { url: "u".into(), key: crate::engine::EngineKey("k".into()) }
     }
 
     fn installing(step: Step, done: u64, update: bool) -> EngineStatus {

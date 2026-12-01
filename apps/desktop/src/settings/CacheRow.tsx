@@ -14,12 +14,13 @@ const CACHE_UNREACHABLE = "The speech engine isn't answering. Restart it above."
 /** Settings' speech cache row: its size, refreshed whenever Settings comes to the front, and "Clear cache". */
 export function CacheRow({ engine }: { engine: EngineStatus }) {
   const url = engine.state === "ready" ? engine.url : null;
+  const key = engine.state === "ready" ? engine.key : undefined;
   /** The last failure logged as a problem: Report is offered while it's the one shown. */
   const [logged, setLogged] = useState<Shown | null>(null);
   const cache = useMemo(() => {
     const log = problemLog((shown, problem) => setLogged({ shown, problem }));
-    return url ? plainCache(createHttpCache(`${url}/api`, { unreachable: CACHE_UNREACHABLE }), log, [CACHE_UNREACHABLE]) : null;
-  }, [url]);
+    return url ? plainCache(createHttpCache(`${url}/api`, { unreachable: CACHE_UNREACHABLE, key }), log, [CACHE_UNREACHABLE]) : null;
+  }, [url, key]);
   const [state, setState] = useState<CacheState>({ state: "unavailable" });
   const [cleared, setCleared] = useState<CacheCleared | null>(null);
   const [clearing, setClearing] = useState(false);

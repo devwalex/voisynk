@@ -36,7 +36,7 @@ export type EngineStatus =
   /** Setup couldn't reach the internet: it runs again by itself once the Mac is online. */
   | { state: "waitingForInternet"; update: boolean }
   | { state: "starting" }
-  | { state: "ready"; url: string }
+  | { state: "ready"; url: string; key: string }
   | { state: "stopped" }
   | { state: "failed"; error: string; problem?: number | null };
 

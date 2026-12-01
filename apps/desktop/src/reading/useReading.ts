@@ -85,11 +85,12 @@ export function useReading(): Reading {
   const autoplay = useRef(true);
   autoplay.current = settings?.autoplay ?? true;
 
-  // A client per engine run: the engine picks a new port each time it starts, so a restart means a new URL.
+  // A client per engine run: the engine picks a new port each time it starts, so a restart means a new URL (and a new key).
   const url = engine.state === "ready" ? engine.url : null;
+  const key = engine.state === "ready" ? engine.key : undefined;
   const client: SpeechEngine | null = useMemo(
-    () => (url ? plainEngine(createHttpEngine(`${url}/api`, { unreachable: UNREACHABLE }), log, [UNREACHABLE]) : null),
-    [url, log],
+    () => (url ? plainEngine(createHttpEngine(`${url}/api`, { unreachable: UNREACHABLE, key }), log, [UNREACHABLE]) : null),
+    [url, key, log],
   );
 
   // Announce the reading when it starts to play (not when it loads), so the other windows pause; and tell the app

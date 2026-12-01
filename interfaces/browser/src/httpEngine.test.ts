@@ -137,3 +137,41 @@ describe("createHttpCache", () => {
     await expect(createHttpCache("/api").clear()).rejects.toThrow("gave an unexpected answer to /cache/clear");
   });
 });
+
+describe("the engine's key", () => {
+  const headerOf = (init: RequestInit | undefined, name: string) => new Headers(init?.headers).get(name);
+
+  it("is sent as a bearer token with voices and speech, keeping the JSON content type", async () => {
+    const inits: (RequestInit | undefined)[] = [];
+    answer(["af_heart"], 200, inits);
+    const engine = createHttpEngine("http://127.0.0.1:9/api", { key: "abc" });
+    await engine.voices();
+    expect(headerOf(inits[0], "Authorization")).toBe("Bearer abc");
+    answer(SPEECH, 200, inits);
+    const speech = await engine.synthesize({ text: "Hi.", voice: "af_heart" });
+    expect(headerOf(inits[1], "Authorization")).toBe("Bearer abc");
+    expect(headerOf(inits[1], "Content-Type")).toBe("application/json");
+    expect(speech.audio).toBe("http://127.0.0.1:9/api/audio/abc.wav");
+  });
+
+  it("is sent with the cache's stats and clear", async () => {
+    const inits: (RequestInit | undefined)[] = [];
+    const cache = createHttpCache("http://127.0.0.1:9/api", { key: "abc" });
+    answer({ bytes: 1, pieces: 1, limit: 2, lowDisk: false }, 200, inits);
+    await cache.stats();
+    answer({ cleared: 1, kept: 0 }, 200, inits);
+    await cache.clear();
+    expect(headerOf(inits[0], "Authorization")).toBe("Bearer abc");
+    expect(headerOf(inits[1], "Authorization")).toBe("Bearer abc");
+    expect(headerOf(inits[1], "Content-Type")).toBe("application/json");
+  });
+
+  it("is not sent as a header when there is no key", async () => {
+    const inits: (RequestInit | undefined)[] = [];
+    answer(SPEECH, 200, inits);
+    await createHttpEngine("/api").synthesize({ text: "Hi.", voice: "af_heart" });
+    answer({ bytes: 1, pieces: 1, limit: 2, lowDisk: false }, 200, inits);
+    await createHttpCache("/api").stats();
+    for (const init of inits) expect(headerOf(init, "Authorization")).toBeNull();
+  });
+});

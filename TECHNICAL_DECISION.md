@@ -1425,3 +1425,37 @@ Spec: `docs/superpowers/specs/2026-12-01-security-fixes-b-design.md`; plan: `doc
   - no new permission prompts.
 
 **Still open:** fix C (a per-launch secret for the engine), then the rest of §42's list.
+
+# 44. A key for the engine (2026-12-01)
+
+Spec: `docs/superpowers/specs/2026-12-01-security-fixes-c-design.md`; plan: `docs/superpowers/plans/2026-12-01-security-fixes-c.md`. This is security fix C, scan finding F4 (low), and the last fix from the scans (§42).
+
+**The problem.** Any program that reached the engine's port could use it, because a program, unlike a web page, sends no Origin. It could:
+- guess a sentence and learn from a fast cache answer, and its `made=` time, that the user had it read, and when;
+- clear the cache;
+- keep the engine busy.
+
+**The user's choice: now, not after launch.** It was weighed honestly:
+- It protects only against **other macOS accounts and sandboxed apps**. A program running as the user can read the key from the engine's starting environment (`ps -E` shows it, checked), and could read the cache folder anyway.
+- It touches every layer: Rust, Python, the browser client and two screens.
+- The key changes at each restart, alongside the port, which changes already.
+- From now on, the key must never reach a log or a report.
+
+**The fix.**
+- **The app** makes 32 random bytes (`/dev/urandom`) at each `spawn`, and gives them to the engine as `VOISYNK_ENGINE_KEY` in its environment, never in its arguments, which `ps` shows other accounts. The helper's `run-disclaimed` passes the environment on.
+- **`EngineStatus::Ready`** is `{ url, key }`, both reset together at each spawn.
+- **`EngineKey`** serializes as its string, for the windows and the tray, but its `Debug` is `EngineKey(…)`, so a status logged by mistake doesn't show it.
+- **The engine** takes the key out of its `os.environ` once read.
+- **With a key,** every request but `GET /api/audio/…` needs `Authorization: Bearer <key>`, compared with `compare_digest`. Without it, the request gets 401 "This engine answers only Voisynk.", does nothing, doesn't count as activity, and is logged without anything it sent.
+  - Audio is the exception: its names are keyed with the cache's secret, so they can't be guessed, and they come only from `/api/speech`. An `<audio>` element can't send a header.
+  - Preflight allows `Authorization`.
+- **An engine started by hand** has no key and answers as before. **The app passes `--require-key`,** so a key lost on the way, through a change to the helper or to how the engine is started, stops the engine instead of leaving it open; a test also checks that the helper passes the environment on.
+- **The windows:** `createHttpEngine` and `createHttpCache` take `options.key` and send the header on every call. The reading view and Settings' cache row pass the one in `Ready`, and make a new client when it changes.
+
+**Checked.** On the real engine, started with a key through the helper:
+- speech and clear without the key, or with a wrong one, get 401, and nothing is cleared;
+- with the key, it speaks;
+- the audio URL plays without the key;
+- the log shows the refusals and never the key.
+
+**Still open:** the rest of §42's list.
