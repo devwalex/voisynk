@@ -6,8 +6,10 @@ import type { Speech, SpeechEngine } from "@voisynk/core";
  * "http://127.0.0.1:8787/api" (the engine must allow the page's origin; see its --allow-origin). The server answers
  * with root-relative /api/audio/... URLs, which are made absolute against an absolute `base`.
  * `options.unreachable` is the message when the engine doesn't answer; the default says how to start it by hand.
+ * `options.key` is the engine's key, sent as `Authorization: Bearer <key>` with every call: the desktop app's engine
+ * needs it; an engine started by hand doesn't. (Audio URLs are not signed: the engine serves them without it.)
  */
-export function createHttpEngine(base = "/api", options: { unreachable?: string } = {}): SpeechEngine {
+export function createHttpEngine(base = "/api", options: { unreachable?: string; key?: string } = {}): SpeechEngine {
   const { call, unexpected, absolute } = engineCaller(base, options);
   return {
     async voices() {
@@ -44,8 +46,8 @@ export interface CacheCleared {
   kept: number;
 }
 
-/** The engine's speech cache at `base` (as for createHttpEngine): its size, and "Clear cache". */
-export function createHttpCache(base = "/api", options: { unreachable?: string } = {}) {
+/** The engine's speech cache at `base` (as for createHttpEngine, `options.key` included): its size, and "Clear cache". */
+export function createHttpCache(base = "/api", options: { unreachable?: string; key?: string } = {}) {
   const { call, unexpected } = engineCaller(base, options);
   const hasNumbers = (body: unknown, keys: string[]) =>
     keys.every((key) => typeof (body as Record<string, unknown> | null)?.[key] === "number");
@@ -70,7 +72,7 @@ export function createHttpCache(base = "/api", options: { unreachable?: string }
 }
 
 /** What every call to the engine at `base` shares: the call itself, its errors, and absolute URLs. */
-function engineCaller(base: string, options: { unreachable?: string }) {
+function engineCaller(base: string, options: { unreachable?: string; key?: string }) {
   base = base.replace(/\/+$/, "");
   const unreachable =
     options.unreachable ?? `Speech engine not reachable at ${base}. Start it with: cd adapters/speech/kokoro && uv run server.py`;
@@ -81,7 +83,9 @@ function engineCaller(base: string, options: { unreachable?: string }) {
   async function call(path: string, init?: RequestInit): Promise<unknown> {
     let response: Response;
     try {
-      response = await fetch(`${base}${path}`, init);
+      const headers = new Headers(init?.headers);
+      if (options.key) headers.set("Authorization", `Bearer ${options.key}`);
+      response = await fetch(`${base}${path}`, options.key ? { ...init, headers } : init);
     } catch {
       throw new Error(unreachable);
     }

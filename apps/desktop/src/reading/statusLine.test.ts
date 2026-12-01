@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { engineActions, reportFor, settingsActions, STARTING_AGAIN, startingAgain, statusLine, UNREACHABLE } from "./statusLine";
 
-const ready = { state: "ready", url: "http://127.0.0.1:9000" } as const;
+const ready = { state: "ready", url: "http://127.0.0.1:9000", key: "k" } as const;
 const fine = { engine: ready, error: null, state: { error: null } };
 
 describe("statusLine", () => {
@@ -78,7 +78,7 @@ describe("engineActions", () => {
 
 describe("settingsActions", () => {
   it("always offers a restart (or Retry) and the log; Repair when the engine failed", () => {
-    expect(settingsActions({ state: "ready", url: "u" })).toEqual(["restart", "log"]);
+    expect(settingsActions({ state: "ready", url: "u", key: "k" })).toEqual(["restart", "log"]);
     expect(settingsActions({ state: "installFailed", error: "x" })).toEqual(["retry", "log"]);
     expect(settingsActions({ state: "failed", error: "x" })).toEqual(["restart", "repair", "log"]);
   });

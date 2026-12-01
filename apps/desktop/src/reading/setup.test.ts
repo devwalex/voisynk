@@ -26,10 +26,10 @@ describe("welcomeLine", () => {
   });
 
   it("says how to start reading once the voice is ready", () => {
-    expect(welcomeLine({ state: "ready", url: "http://127.0.0.1:1" }, keys)).toBe(
+    expect(welcomeLine({ state: "ready", url: "http://127.0.0.1:1", key: "k" }, keys)).toBe(
       "Ready: select text anywhere and press ⌥Space, or press ⌥⇧Space to pick text from the screen.",
     );
-    expect(welcomeLine({ state: "ready", url: "http://127.0.0.1:1" }, null)).toBe("Ready.");
+    expect(welcomeLine({ state: "ready", url: "http://127.0.0.1:1", key: "k" }, null)).toBe("Ready.");
   });
 
   it("shows a problem as it is", () => {
@@ -55,7 +55,7 @@ describe("engineSummary", () => {
     expect(engineSummary({ ...environment, update: true })).toBe("updating the speech engine…");
     expect(engineSummary({ state: "installFailed", error: "x" })).toBe("setup failed");
     expect(engineSummary({ state: "waitingForInternet", update: true })).toBe("waiting for the internet");
-    expect(engineSummary({ state: "ready", url: "u" })).toBe("ready");
+    expect(engineSummary({ state: "ready", url: "u", key: "k" })).toBe("ready");
     expect(engineSummary({ state: "starting" })).toBe("starting");
   });
 });

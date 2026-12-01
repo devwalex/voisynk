@@ -3,7 +3,7 @@ import { footer, STEPS, stepCount, voiceStrip } from "./steps";
 
 const environment = { state: "installing", step: "environment", done: 0, total: 0, update: false } as const;
 const files = { state: "installing", step: "files", done: 312_400_000, total: 330_355_142, update: false } as const;
-const ready = { state: "ready", url: "http://127.0.0.1:1" } as const;
+const ready = { state: "ready", url: "http://127.0.0.1:1", key: "k" } as const;
 
 describe("the steps", () => {
   it("are Welcome, Permissions, Panel, Shortcuts and Try it", () => {
