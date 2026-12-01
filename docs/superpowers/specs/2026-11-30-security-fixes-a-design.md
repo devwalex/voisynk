@@ -11,7 +11,7 @@ Launch list #12, part 2. The Claude Security scans (2026-11-30, two runs cut sho
 - **The app trusts only the engine's own lines.**
   - `engine_url` matches only a whole start-up line: `HH:MM:SS  engine on http://127.0.0.1:<port> · device …` at the start of the line, the port 1–65535; the address is rebuilt from the parsed port.
   - `is_ready` matches only a line whose message *starts* with `warm-up done` or `warm-up failed`, after the time and an optional `WARNING  `. That's how `warm-up failed` really looks: it's logged as a warning.
-  - `keep_line` takes the address **once per start**: while `inner.url` is `None`, which `start` sets for each new engine. The engine logs its start-up line before it handles any request (`server.py` `main`: the line, then `serve_forever`), so no request can come first.
+  - `keep_line` takes the address **once per start**: while `inner.url` is `None`, which `spawn` sets for each new engine, restarts after a crash included. The engine logs its start-up line before it handles any request (`server.py` `main`: the line, then `serve_forever`), so no request can come first.
 - **The engine marks what a request sent.** `Unknown voice «x»` uses `quote` (as text being read already does), and `log_error` quotes its string arguments. The log stays readable, and a report leaves out what's marked.
 
 Each side alone closes the hole; both are kept, so a future log line that echoes request data can't reopen it.

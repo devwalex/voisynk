@@ -497,8 +497,8 @@ impl Engine {
         if inner.last_lines.len() > LAST_LINES {
             inner.last_lines.pop_front();
         }
-        // Once per start (`start` sets it to None): the engine logs this line before it answers any request, so no
-        // request can come first, and none can move the app to another address later.
+        // Once per start (`spawn` sets it to None, for every start and restart): the engine logs this line before it
+        // answers any request, so no request can come first, and none can move the app to another address later.
         keep_url(&mut inner.url, line);
         if !is_ready(line) {
             return None;
