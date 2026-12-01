@@ -245,6 +245,39 @@ fn round_corners(window: &WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 fn round_corners(_window: &WebviewWindow) {}
 
+/// The panel's class: a floating NSPanel that never becomes key. With the non-activating style (make_panel), a click on
+/// it doesn't activate Voisynk, which closed a <select>'s menu as it opened; and it never takes the focus from the app
+/// being read, where the highlight is.
+#[cfg(target_os = "macos")]
+tauri_nspanel::tauri_panel! {
+    panel!(BarPanel {
+        config: {
+            can_become_key_window: false,
+            is_floating_panel: true
+        }
+    })
+}
+
+/// The panel as a non-activating NSPanel that can't become key (BarPanel): a click on it doesn't activate Voisynk,
+/// which closed a <select>'s menu as it opened, and it never takes the focus from the app being read, where the
+/// highlight is. The same window, its class changed; if that fails it stays an ordinary window (the menus then
+/// need a second click), and the log says why.
+#[cfg(target_os = "macos")]
+fn make_panel(app: &AppHandle, window: &WebviewWindow) {
+    use tauri_nspanel::WebviewWindowExt;
+    match window.to_panel::<BarPanel>() {
+        Ok(panel) => {
+            if let Err(err) = panel.add_style_mask(objc2_app_kit::NSWindowStyleMask::NonactivatingPanel) {
+                log_detail(app, &format!("Couldn't make the panel non-activating: {err:?}"));
+            }
+        }
+        Err(err) => log_detail(app, &format!("Couldn't make the panel a panel: {err}")),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn make_panel(_app: &AppHandle, _window: &WebviewWindow) {}
+
 fn create_windows(app: &AppHandle) -> tauri::Result<()> {
     // The panel takes the click that activates it as a click on the page too (macOS gives it only to the window by
     // default), so pause and play work on the first click.
@@ -260,6 +293,7 @@ fn create_windows(app: &AppHandle) -> tauri::Result<()> {
         .focused(false)
         .visible(false)
         .build()?;
+    make_panel(app, &panel);
     float_everywhere(&panel);
     round_corners(&panel);
     let picker = WebviewWindowBuilder::new(app, "picker", WebviewUrl::App("picker.html".into()))
@@ -1425,7 +1459,7 @@ fn create_tray(app: &AppHandle, keys: &settings::Shortcuts) -> tauri::Result<(Me
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // First: launched while Voisynk runs (from Finder, Spotlight or the login item), this copy tells the running
         // one, which opens setup or Settings (open_voisynk), and quits before it writes its running note, opens the log or starts an engine.
         // If it can't reach the running copy, it starts as usual.
@@ -1434,7 +1468,11 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    // The panel as an NSPanel (make_panel): macOS only.
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_nspanel::init());
+    builder
         .invoke_handler(tauri::generate_handler![
             engine_status,
             restart_engine,
@@ -1719,6 +1757,34 @@ mod tests {
         let run = &source[source.find("pub fn run() {").expect("run")..];
         let first = &run[run.find(".plugin(").expect("a plugin")..];
         assert!(first.starts_with(".plugin(tauri_plugin_single_instance::init("), "{}", &first[..80]);
+    }
+
+    #[test]
+    fn the_panel_is_a_panel_that_never_activates_voisynk_nor_takes_the_focus() {
+        // A click on the panel mustn't activate Voisynk (that closed a <select>'s menu as it opened), and the panel
+        // mustn't become key (it took the focus from the app being read, so highlighting there failed).
+        let source = include_str!("lib.rs");
+        let class = &source[source.find("panel!(BarPanel").expect("BarPanel")..];
+        let class = &class[..class.find("})").expect("its end")];
+        assert!(class.contains("can_become_key_window: false"), "{class}");
+        assert!(class.contains("is_floating_panel: true"), "{class}");
+        let create = &source[source.find("fn create_windows(").expect("create_windows")..];
+        let (made, floated, rounded) = (
+            create.find("make_panel(app, &panel)").expect("made a panel"),
+            create.find("float_everywhere(&panel)").expect("floated"),
+            create.find("round_corners(&panel)").expect("rounded"),
+        );
+        assert!(made < floated && made < rounded, "converted before its level and corners are set");
+        let make = &source[source.find("fn make_panel(").expect("make_panel")..];
+        assert!(make[..make.find("\n}\n").unwrap()].contains("NonactivatingPanel"));
+    }
+
+    #[test]
+    fn the_panel_plugin_is_for_macos_only() {
+        let source = include_str!("lib.rs");
+        let at = source.find("tauri_nspanel::init()").expect("the plugin");
+        let before = &source[..at];
+        assert!(before[before.len() - 160..].contains("target_os = \"macos\""), "macOS only");
     }
 
     #[test]
