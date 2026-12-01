@@ -26,7 +26,8 @@ const RETRIES: u32 = 3;
 
 /// The protocols curl may use, also after a redirect: https only (every catalog URL is). The tests' servers are plain
 /// http on 127.0.0.1, and setup's tests fetch file:// URLs.
-const PROTOCOLS: &str = if cfg!(test) { "=http,https,file" } else { "=https" };
+const PROTOCOLS: &str = if cfg!(test) { "=http,https,file" } else { RELEASE_PROTOCOLS };
+const RELEASE_PROTOCOLS: &str = "=https";
 
 /// How long to wait before a retry (short under test).
 const RETRY_DELAY: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(2) };
@@ -244,12 +245,12 @@ fn curl(file: &FileEntry, part: &Path, resume: bool, on_progress: &mut dyn FnMut
             }
         }
         let on_disk = fs::metadata(part).map(|meta| meta.len()).unwrap_or(0);
-        on_progress(on_disk);
         if on_disk > file.size {
             let _ = child.kill();
             let _ = child.wait();
             return Err(Curl::TooBig);
         }
+        on_progress(on_disk);
         if cancelled() {
             let _ = child.kill();
             let _ = child.wait();
@@ -270,7 +271,7 @@ fn ended(code: Option<i32>, stdout: &str, stderr: &str) -> Result<(), Curl> {
         // Over the catalog's size (--max-filesize): exit 63 over HTTP/1.1; over HTTP/2 curl 8.7.1 says 56, which is
         // otherwise a dropped connection.
         Some(63) => Err(Curl::TooBig),
-        Some(56) if message.contains("Maximum file size exceeded") => Err(Curl::TooBig),
+        Some(56) if message.contains("Maximum file size exceeded") || message.contains("maximum allowed file size") => Err(Curl::TooBig),
         code => Err(Curl::Exit { code: code.unwrap_or(-1), status: stdout.trim().parse().unwrap_or(0), message }),
     }
 }
@@ -314,6 +315,8 @@ mod tests {
         Longer,
         /// 200 with no Content-Length, then 1 KB every 5 ms until the client hangs up: a body with no end.
         Endless,
+        /// Honours Range with a 206 that has no Content-Length and no end, 1 KB every 5 ms.
+        EndlessRange,
         NotFound,
     }
 
@@ -345,7 +348,7 @@ mod tests {
                     seen.push(range.clone());
                     seen.len() - 1
                 };
-                let honours = matches!(mode, Mode::Ranges | Mode::CutAfter(_) | Mode::CutFirst(_) | Mode::CutThenNothing(_));
+                let honours = matches!(mode, Mode::Ranges | Mode::CutAfter(_) | Mode::CutFirst(_) | Mode::CutThenNothing(_) | Mode::EndlessRange);
                 let from = range.trim_end_matches('-').parse::<usize>().ok().filter(|_| honours);
                 let start = from.unwrap_or(0);
                 let end = match mode {
@@ -361,6 +364,14 @@ mod tests {
                         stream.write_all(&[7u8; 1024])?;
                         thread::sleep(Duration::from_millis(5));
                     }),
+                    Mode::EndlessRange => {
+                        let from = from.unwrap_or(0);
+                        let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{}\r\nConnection: close\r\n\r\n", body.len() - 1, body.len());
+                        stream.write_all(head.as_bytes()).and_then(|_| loop {
+                            stream.write_all(&[7u8; 1024])?;
+                            thread::sleep(Duration::from_millis(5));
+                        })
+                    }
                     _ => {
                         let head = match from {
                             Some(from) => format!(
@@ -418,6 +429,23 @@ mod tests {
     }
 
     #[test]
+    fn stops_a_resumed_download_that_runs_past_the_end() {
+        let dir = scratch("endless-range");
+        let dest = dir.join("voices/af_heart.pt");
+        let body = body();
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(part_path(&dest), &body[..32 * 1024]).unwrap();
+        let server = serve(body.clone(), Mode::EndlessRange);
+        // curl's own cap counts only this transfer, not the 32 KB already there: the poll is what stops it.
+        let err = fetch(&entry(&server.url, &body), &dest, &mut |_| {}, &never).unwrap_err();
+        assert_eq!(err, Stop::Failed(Failure::new(VOICE_FAILED, format!("127.0.0.1 sent more than the {} bytes of voices/af_heart.pt", body.len()))));
+        assert_eq!(*server.ranges.lock().unwrap(), ["32768-"]);
+        assert!(!part_path(&dest).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    // curl's own cap (exit 63) stops this one, after exactly the catalog's size.
+    #[test]
     fn stops_a_download_that_never_ends() {
         let dir = scratch("endless");
         let dest = dir.join("voices/af_heart.pt");
@@ -431,14 +459,15 @@ mod tests {
 
     #[test]
     fn allows_https_only_outside_the_tests() {
+        assert_eq!(RELEASE_PROTOCOLS, "=https");
         assert_eq!(PROTOCOLS, "=http,https,file"); // the tests' servers: plain http on 127.0.0.1, and file://
-        assert!(include_str!("download.rs").contains(r#"if cfg!(test) { "=http,https,file" } else { "=https" }"#));
     }
 
     #[test]
     fn knows_curl_refused_a_file_too_big_over_http_2_too() {
         assert!(matches!(ended(Some(63), "200", "curl: (63) Maximum file size exceeded"), Err(Curl::TooBig)));
         assert!(matches!(ended(Some(56), "200", "curl: (56) Maximum file size exceeded"), Err(Curl::TooBig)));
+        assert!(matches!(ended(Some(56), "200", "curl: (56) Exceeded the maximum allowed file size (65536) with 65536 bytes"), Err(Curl::TooBig)));
         // A dropped connection is still retried.
         assert!(ended(Some(56), "200", "curl: (56) Recv failure: Connection reset by peer").is_err_and(|err| err.is_passing()));
     }
