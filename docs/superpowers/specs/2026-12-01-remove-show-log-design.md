@@ -50,3 +50,24 @@ Remove all of it, not only the button:
   - `lib.rs`: the window permissions test lists no `show_log`, and a source test checks that no window can open the log (no `show_log` anywhere in the commands or capabilities).
 - **All suites,** and `cargo build --release`.
 - **The user's Mac check:** Settings, Voice tab: no Show log in any engine state seen (ready, and if possible while setting up or after a failure); Restart engine still works.
+
+## Added: the engine buttons wait for the engine (found in the Mac check)
+
+**The bug:**
+- Restart engine had no busy state. Each click restarted the engine again, even while the status said "Starting…".
+- Each restart (stop, then start) ran on a worker thread, so rapid clicks queued. ~50 clicks gave ~50 restarts in a row; the log shows the run of "Starting the speech engine" lines.
+- Retry and Repair share the component (`EngineActions`), in Settings and in the panel and setup's voice strip.
+- Clear cache was already guarded.
+
+**The fix, in two parts:**
+
+1. **The buttons show it's working** (`EngineActions`):
+   - **On a click** on Retry, Restart engine or Repair: that button reads "Retrying…", "Restarting…" or "Repairing…", and all the engine buttons are `aria-disabled` and ignore clicks. Report stays as it is.
+   - **The click's restart ends** once the engine has left the state it was in at the click and reached an outcome: ready, failed, setup failed, or waiting for the internet.
+     - It also ends at once on "ready" with a new key, since each start has a new key. This covers missed in-between statuses.
+   - **The safety net:** if the engine is still not there 30 s after the click (and it's not setting up, when no buttons show anyway), the buttons work again. The engine has no start time limit, so a stuck start must still be restartable.
+   - **The logic is a pure function,** tested on its own: the tests render to static markup, with no DOM.
+
+2. **The app drops extra requests** (`lib.rs`):
+   - While a restart or repair asked for by the user is still being handled on its worker thread, another request is dropped, not queued. That covers the `restart_engine` and `repair_engine` commands and the menu-bar line's Restart.
+   - A restart because the device setting changed is **never** dropped: it must start the engine on the new device.

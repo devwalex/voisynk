@@ -131,3 +131,101 @@ git commit -m "fix(app): no command opens the log; no window may ask"
 - [ ] Run all suites (JavaScript, type check, Rust, release build), with counts before and after.
 - [ ] Add decision log §46, "Users don't see the log", and commit.
 - [ ] The user's Mac check.
+
+### Task 4: The engine buttons wait for the engine
+
+(Added after the Mac check; the spec's last section.) Baseline before this task: JavaScript 601, Rust 227.
+
+**Files:**
+- Modify: `apps/desktop/src/reading/statusLine.ts`, or create `apps/desktop/src/reading/pending.ts` with a test next to it. That holds the pure logic.
+- Modify: `apps/desktop/src/reading/EngineActions.tsx`. It takes the engine status: add a prop `engine: EngineStatus`.
+- Modify the three callers:
+  - `src/reading/ReadingView.tsx:143`: `engine={reading.engine}`;
+  - `src/settings/VoiceTab.tsx:29`: `engine={engine}`;
+  - `src/welcome/VoiceStrip.tsx:43`: `engine={seen.engine}`.
+- Modify: `src/report/ReportButton.test.tsx`, which renders `EngineActions` (give it an engine).
+- Modify: `apps/desktop/src-tauri/src/lib.rs`: `restart_engine` (about line 799), `repair_engine` (about line 805), `top_line_clicked` (about line 1376), and `AppState` (line 54).
+
+- [ ] **Step 1: The pure logic, test first.** In `pending.ts`:
+
+```ts
+import type { EngineStatus } from "../tauri";
+
+/** A click on Retry, Restart engine or Repair, until the engine shows how it went. */
+export interface Pending {
+  action: "retry" | "restart" | "repair";
+  /** The engine's key at the click, if it was ready: a ready engine with another key is a new start. */
+  key: string | null;
+  /** The engine has left the state it was in at the click (stopped, starting or setting up). */
+  left: boolean;
+  /** When it was clicked (ms). */
+  at: number;
+}
+
+/** After this long, the buttons work again even if the engine isn't there yet: it has no start time limit, so a stuck start must stay restartable. */
+export const PENDING_LIMIT_MS = 30_000;
+
+export function pendingFor(action: Pending["action"], engine: EngineStatus, now: number): Pending;
+/** The click as of `engine`, or null once it's over: the engine reached an outcome after leaving the click's state,
+ * or is ready with a new key, or the limit has passed (unless it's setting up: no buttons show then). */
+export function advance(pending: Pending | null, engine: EngineStatus, now: number): Pending | null;
+```
+
+  Tests, at least:
+  - a restart from ready:
+    - still pending while ready with the same key;
+    - still pending through stopped and starting;
+    - over at ready with a new key;
+  - over at failed after starting;
+  - a Retry from installFailed: still pending while still installFailed (not left yet); pending through stopped, installing and starting; over at installFailed again after leaving;
+  - over at waitingForInternet after leaving;
+  - the limit: still starting at `at + 30_000` → null; still installing at that time → still pending;
+  - `advance(null, …)` → null.
+
+- [ ] **Step 2: `EngineActions`.**
+  - **State:** `const [pending, setPending] = useState<Pending | null>(null)`.
+  - **The status:** a `useEffect` on `[engine]` runs `setPending((p) => advance(p, engine, Date.now()))`.
+  - **The limit:** a timer re-runs `advance` once the limit passes. It's set while `pending` is non-null and cleared on cleanup.
+  - **On a click:**
+    - if `pending` is non-null, do nothing;
+    - otherwise `setPending(pendingFor(action, engine, Date.now()))`, then run the command.
+  - **While pending:**
+    - each engine button (not Report) has `aria-disabled={true}`;
+    - the clicked one reads `"Retrying…"`, `"Restarting…"` or `"Repairing…"` (add a `busy` label to `BUTTONS`);
+    - follow how `CacheRow.tsx` does "Clearing…": `aria-disabled` plus a guard in the handler.
+  - **Test:** in `ReportButton.test.tsx`, or a new `EngineActions.test.tsx`, add one static-markup check that the buttons render with the new `engine` prop. The pending behaviour is covered by Step 1's tests.
+
+- [ ] **Step 3: Rust, drop extra requests.** Add this to `AppState`:
+
+```rust
+    /// A restart or repair the user asked for is still being handled on its worker thread: another request is dropped,
+    /// not queued (each click used to queue a full stop and start).
+    engine_request: Arc<AtomicBool>,
+```
+
+  - Initialize it where `AppState` is built.
+  - Add a small helper that runs `work` on a worker thread unless the flag is set. It returns whether it ran, and clears the flag when `work` ends, even if `work` panics (use a drop guard):
+
+```rust
+/// Runs `work` on a worker thread unless the last one started with `busy` is still running; returns whether it runs.
+fn one_at_a_time(busy: &Arc<AtomicBool>, work: impl FnOnce() + Send + 'static) -> bool
+```
+
+  - **Use it in:** `restart_engine` (the command), `repair_engine`, and `top_line_clicked`'s `LineAction::Restart`.
+  - **Don't use it in** the settings-change restart (`restart_engine_in_background` at about line 1124, after the device changed). That one always runs.
+  - Restructure as needed: for example, `restart_engine_in_background(app)` stays as it is for the device change, and a new `restart_engine_requested(app)` wraps it in `one_at_a_time`.
+  - **Tests** (unit, real threads):
+    - a second call while the first `work` is still running (blocked on a channel) returns false, and its work never runs;
+    - after the first ends, a new call returns true and runs;
+    - after a `work` that panics, the flag is clear again;
+    - a source test checks that the device-change restart in `update_settings` doesn't go through `one_at_a_time`, and that `restart_engine`, `repair_engine` and the menu line's Restart do.
+
+- [ ] **Step 4: All suites.**
+  - `npx vitest run`, `npm run typecheck`, `cargo test` (twice) and `cargo build --release`;
+  - `cargo build` gives 0 warnings.
+
+- [ ] **Step 5: Commit**, one or two commits, for example:
+
+```
+fix(engine): Restart, Retry and Repair wait for the engine; a click doesn't queue another restart
+```
