@@ -140,7 +140,7 @@ export function ReadingView({
             {/* The words and the buttons wrap beside the icon, which stays by the first line. */}
             <span className="reading-status-text">
               {status}
-              <EngineActions actions={engineActions(reading)} problem={reportFor(reading)} />
+              <EngineActions actions={engineActions(reading)} engine={reading.engine} problem={reportFor(reading)} />
             </span>
           </p>
         )}

@@ -9,7 +9,7 @@ const plain = (text: string) => new RegExp(`<button [^>]*class="button plain"[^>
 describe("Report and the engine's buttons", () => {
   it("are the shared plain buttons", () => {
     expect(renderToStaticMarkup(<ReportButton problem={2} />)).toMatch(plain("Report"));
-    const html = renderToStaticMarkup(<EngineActions actions={["restart", "report"]} problem={2} />);
+    const html = renderToStaticMarkup(<EngineActions actions={["restart", "report"]} engine={{ state: "stopped" }} problem={2} />);
     expect(html).toMatch(plain("Restart engine"));
     expect(html).toMatch(plain("Report"));
     expect(html.match(/<button /g)).toHaveLength(2);

@@ -58,6 +58,9 @@ struct AppState {
     /// A reading is under way (reading a selection, or picking from the screen and reading it): another press is
     /// ignored, so two helper runs can't overlap and garble the clipboard they each save and restore.
     reading: AtomicBool,
+    /// A restart or repair the user asked for is still being handled on its worker thread: another request is dropped,
+    /// not queued (each click used to queue a full stop and start).
+    engine_request: Arc<AtomicBool>,
     /// While the picker is open: the reading it belongs to, ended by picker_done or by closing the picker.
     picking: Mutex<Option<Reading>>,
     /// The panel was showing when the picker opened, and was put away: it comes back if the pick is cancelled.
@@ -786,25 +789,57 @@ fn engine_status(state: State<AppState>) -> EngineStatus {
 }
 
 /// Restart the engine on a worker thread (stopping the old one can take 5 s), on the device in the settings when it
-/// starts.
+/// starts. This one always runs: it's the restart after the device changed.
 fn restart_engine_in_background(app: &AppHandle) {
     let app = app.clone();
+    thread::spawn(move || restart_engine_now(&app));
+}
+
+fn restart_engine_now(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.engine.start_with(|| state.settings.lock().unwrap().device.clone());
+}
+
+/// Clears the flag it holds when dropped, so a `work` that panics doesn't leave requests dropped for good.
+struct ClearOnDrop(Arc<AtomicBool>);
+
+impl Drop for ClearOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Runs `work` on a worker thread unless the last one started with `busy` is still running; returns whether it runs.
+fn one_at_a_time(busy: &Arc<AtomicBool>, work: impl FnOnce() + Send + 'static) -> bool {
+    if busy.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let clear = ClearOnDrop(busy.clone());
     thread::spawn(move || {
-        let state = app.state::<AppState>();
-        state.engine.start_with(|| state.settings.lock().unwrap().device.clone());
+        let _clear = clear;
+        work();
     });
+    true
+}
+
+/// A restart the user asked for (a button, the menu line): dropped while an earlier request is still being handled.
+fn restart_engine_requested(app: &AppHandle) {
+    let handle = app.clone();
+    one_at_a_time(&app.state::<AppState>().engine_request, move || restart_engine_now(&handle));
 }
 
 #[tauri::command]
 fn restart_engine(app: AppHandle) {
-    restart_engine_in_background(&app);
+    restart_engine_requested(&app);
 }
 
-/// Repair: install the engine's environment again, then start it (on a worker thread, as a restart).
+/// Repair: install the engine's environment again, then start it (on a worker thread, as a restart; dropped, like one,
+/// while an earlier request is still being handled).
 #[tauri::command]
 fn repair_engine(app: AppHandle) {
-    thread::spawn(move || {
-        let state = app.state::<AppState>();
+    let handle = app.clone();
+    one_at_a_time(&app.state::<AppState>().engine_request, move || {
+        let state = handle.state::<AppState>();
         state.engine.repair_with(|| state.settings.lock().unwrap().device.clone());
     });
 }
@@ -1373,7 +1408,7 @@ fn top_line_clicked(app: &AppHandle) {
     let action = app.state::<Mutex<TrayInputs>>().lock().unwrap().shown.line.as_ref().map(|line| line.action);
     match action {
         Some(LineAction::OpenSettings(tab)) => open_settings(app, Some(tab)),
-        Some(LineAction::Restart) => restart_engine_in_background(app),
+        Some(LineAction::Restart) => restart_engine_requested(app),
         _ => {}
     }
 }
@@ -1541,6 +1576,7 @@ pub fn run() {
                 engine: engine.clone(),
                 settings: Mutex::new(settings.clone()),
                 reading: AtomicBool::new(false),
+                engine_request: Arc::new(AtomicBool::new(false)),
                 picking: Mutex::new(None),
                 panel_away: AtomicBool::new(false),
                 highlight: Mutex::new(None),
@@ -1653,6 +1689,58 @@ mod tests {
     /// The core:window permissions a capability grants (core:default left out).
     fn window_permissions(capability: &str) -> Vec<String> {
         permissions_of(capability, |p| p.starts_with("core:window:"))
+    }
+
+    #[test]
+    fn handles_one_engine_request_at_a_time() {
+        let busy = Arc::new(AtomicBool::new(false));
+        let (release, hold) = mpsc::channel::<()>();
+        let (started, running) = mpsc::channel::<()>();
+        assert!(one_at_a_time(&busy, move || {
+            started.send(()).unwrap();
+            hold.recv().unwrap();
+        }));
+        running.recv().unwrap();
+        let ran = Arc::new(AtomicBool::new(false));
+        let flag = ran.clone();
+        assert!(!one_at_a_time(&busy, move || flag.store(true, Ordering::SeqCst)));
+        release.send(()).unwrap();
+        wait_until(|| !busy.load(Ordering::SeqCst));
+        assert!(!ran.load(Ordering::SeqCst));
+        let (done, finished) = mpsc::channel::<()>();
+        assert!(one_at_a_time(&busy, move || done.send(()).unwrap()));
+        finished.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn a_request_that_panics_doesnt_block_the_next() {
+        let busy = Arc::new(AtomicBool::new(false));
+        assert!(one_at_a_time(&busy, || panic!("on purpose")));
+        wait_until(|| !busy.load(Ordering::SeqCst));
+        assert!(one_at_a_time(&busy, || {}));
+    }
+
+    fn wait_until(done: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if done() {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("timed out");
+    }
+
+    #[test]
+    fn only_the_device_change_always_restarts_the_engine() {
+        let source = include_str!("lib.rs");
+        let at = |marker: &str| source.find(marker).unwrap_or_else(|| panic!("{marker} is gone"));
+        let after = |marker: &str, len: usize| &source[at(marker)..at(marker) + len];
+        assert!(after("if previous.device != saved.device {", 120).contains("restart_engine_in_background(&app)"));
+        assert!(after("fn restart_engine(app: AppHandle) {", 80).contains("restart_engine_requested"));
+        assert!(after("fn restart_engine_requested(", 220).contains("one_at_a_time"));
+        assert!(after("fn repair_engine(app: AppHandle) {", 200).contains("one_at_a_time"));
+        assert!(after("Some(LineAction::Restart) =>", 80).contains("restart_engine_requested"));
+        assert!(!after("fn restart_engine_in_background(", 200).contains("one_at_a_time"));
     }
 
     #[test]
