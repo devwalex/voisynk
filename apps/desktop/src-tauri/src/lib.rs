@@ -245,10 +245,11 @@ fn round_corners(window: &WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 fn round_corners(_window: &WebviewWindow) {}
 
-/// The panel's class: a floating NSPanel that never becomes key. With the non-activating style (make_panel), a click on
-/// it doesn't activate Voisynk, which closed a <select>'s menu as it opened; and it never takes the focus from the app
-/// being read, where the highlight is. It stays when another app is active (a panel's default is to hide then), and
-/// its level is float_everywhere's, set after the conversion (a floating panel's own level is lower).
+// The panel's class: a floating NSPanel that never becomes key. With the non-activating style (make_panel), a click on
+// it doesn't activate Voisynk, which closed a <select>'s menu as it opened; and it never takes the focus from the app
+// being read, where the highlight is. It stays when another app is active (a panel's default is to hide then), and
+// its level is float_everywhere's, set after the conversion (a floating panel's own level is lower).
+// (A plain comment: rustdoc can't document a macro invocation.)
 #[cfg(target_os = "macos")]
 tauri_nspanel::tauri_panel! {
     panel!(BarPanel {
