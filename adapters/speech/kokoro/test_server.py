@@ -92,9 +92,9 @@ class ServerTest(unittest.TestCase):
         else:
             self.server.server_close()
 
-    def request(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None):
+    def request(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None, timeout: float = 5):
         """(status, headers, body) for one request; POSTs default to Content-Type: application/json."""
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         all_headers = {"Content-Type": "application/json"} if method == "POST" else {}
         all_headers.update(headers or {})
         conn.request(method, path, body=body, headers=all_headers)
@@ -638,11 +638,13 @@ class ServerTest(unittest.TestCase):
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline and self.thread.is_alive():
             try:
-                self.request(method, path, body)
+                # Briefly: a request that lands just as the engine stops waits in the closed server's queue.
+                self.request(method, path, body, timeout=0.25)
             except OSError:
                 break
             time.sleep(0.05)
-        self.thread.join(timeout=0.5)
+        # Only until the deadline: once the requests stop, any engine idles out, so a later exit proves nothing.
+        self.thread.join(timeout=max(0.0, deadline - time.monotonic()))
         return not self.thread.is_alive() and time.monotonic() < deadline
 
     def test_key_refused_requests_do_not_keep_the_engine_awake(self) -> None:
