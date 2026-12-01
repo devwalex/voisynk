@@ -693,6 +693,8 @@ pub fn engine_command(install: &Install, device: &str, voice: &str, origin: &str
         // --keep-warm: macOS pages an idle engine out, and the next reading would wait seconds for it.
         .args(["--port", "0", "--device", device, "--allow-origin", origin, "--exit-with", &app_pid.to_string()])
         .args(["--keep-warm", KEEP_WARM_MINUTES])
+        // Fail closed: without its key (VOISYNK_ENGINE_KEY, below) the engine refuses to start rather than answer anyone.
+        .arg("--require-key")
         // One argument, so a voice can't be read as an option of its own.
         .args(if voice.is_empty() { vec![] } else { vec![format!("--voice={voice}")] })
         .current_dir(&install.source)
@@ -903,7 +905,7 @@ mod tests {
             [
                 "run-disclaimed", "/Data/engines/kokoro/env/bin/python",
                 "server.py", "--models-dir", "/Data/engines/kokoro/files", "--port", "0", "--device", "mps",
-                "--allow-origin", "tauri://localhost", "--exit-with", "4242", "--keep-warm", "3", "--voice=af_heart",
+                "--allow-origin", "tauri://localhost", "--exit-with", "4242", "--keep-warm", "3", "--require-key", "--voice=af_heart",
             ]
         );
         assert_eq!(command.get_current_dir(), Some(Path::new("/App/Resources/engines/kokoro")));
@@ -966,6 +968,12 @@ mod tests {
         let pid = child.id();
         let out = child.wait_with_output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), pid.to_string());
+        // The key reaches the engine only because run-disclaimed passes the environment on; the engine's
+        // --require-key makes a lost key fail closed, and this test catches it first.
+        let out = crate::setup::disclaimed(&helper, Path::new("/bin/sh"))
+            .args(["-c", "printf %s \"$VOISYNK_ENGINE_KEY\""]).env("VOISYNK_ENGINE_KEY", "passed")
+            .output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "passed");
     }
 
     #[test]
