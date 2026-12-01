@@ -29,7 +29,7 @@ The icon names are drawn by Finder, not by the picture.
 
 ## How
 
-**dmgbuild 2.0.0** (MIT; depends on `ds_store` and `mac_alias`, same author, MIT) writes the window's `.DS_Store` directly and runs `hdiutil` itself: no Finder, no Automation permission. The two other ways were turned down:
+**dmgbuild 2.0.0** (MIT; depends on `ds_store` and `mac_alias`, same author, MIT) writes the window's `.DS_Store` directly and makes the image itself (with `diskutil image`, so building needs macOS 14 or newer; the image opens on any macOS Voisynk runs on): no Finder, no Automation permission. The two other ways were turned down:
 
 - a `.DS_Store` arranged once in Finder and committed: no dependency, but an unreviewable binary that breaks silently when the volume name or background path changes, and is redone by hand;
 - scripting Finder (Tauri, `create-dmg`): times out without the Automation permission, as before.
@@ -51,7 +51,7 @@ The icon names are drawn by Finder, not by the picture.
 
 `make-dmg.sh <Voisynk.app> <out.dmg>`:
 
-1. Uses the pinned uv that `package.sh` already downloads (`src-tauri/binaries/uv-aarch64-apple-darwin`); if it isn't there, says to run `package.sh` first.
+1. Uses the uv in `VOISYNK_UV` (`package.sh` passes its pinned one), else the pinned `src-tauri/binaries/uv-aarch64-apple-darwin` if `package.sh` has fetched it, else the uv on the PATH; with none, says to run `package.sh` or install uv.
 2. `uv run --locked --project apps/desktop/dmg dmgbuild -s settings.py -D app=… -D background=assets/brand/dmg/background.png -D icon=… Voisynk <out.dmg>`. dmgbuild copies the app with `ditto`, which keeps its signature, as today.
 3. Checks the result, mounting it read-only (`hdiutil attach -readonly -nobrowse -mountpoint <tmp>`, always detached on exit):
    - `Voisynk.app` is there and `codesign --verify --deep --strict` passes on it (the signature survived the copy);

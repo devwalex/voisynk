@@ -1,7 +1,7 @@
 # dmgbuild's settings for Voisynk's disk image (scripts/make-dmg.sh passes the paths with -D). dmgbuild runs this
-# file with its options as globals: each name below sets one. The window is 660 x 400 points, the size of the
-# background picture (assets/brand/dmg/background.svg), with the app on the left and the Applications link on the
-# right, where the picture's arrow points.
+# file with its options as globals: each name below sets one. The window shows the 660 x 400-point background
+# picture (assets/brand/dmg/background.svg; the window's height, below, adds the title bar), with the app on the left
+# and the Applications link on the right, where the picture's arrow points.
 import os.path
 
 app = defines["app"]  # noqa: F821 (dmgbuild provides `defines`)

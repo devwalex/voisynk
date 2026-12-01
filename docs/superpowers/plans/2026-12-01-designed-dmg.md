@@ -8,6 +8,8 @@
 
 **Tech Stack:** bash, uv, Python (dmgbuild 2.0.0, which brings `ds_store` and `mac_alias`), `rsvg-convert` (Homebrew librsvg, for rendering the picture once), `hdiutil`, `codesign`.
 
+**As built:** the window is 431 points tall, not 400 (Finder counts the title bar inside; found in Task 5, see §47), and the review's fixes are in `make-dmg.sh`. The code below is the plan as written.
+
 **Spec:** `docs/superpowers/specs/2026-12-01-designed-dmg-design.md`. **Decision log:** §47 (§46 belongs to launch item #13, on another branch).
 
 **Do not touch:** the app's screens (`apps/desktop/src/`, the `.html` files): launch item #13 is changing them in parallel. `apps/desktop/scripts/release.mjs` (the disk image keeps its name and path).

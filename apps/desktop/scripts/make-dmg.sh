@@ -6,8 +6,9 @@
 #   scripts/make-dmg.sh <path/to/Voisynk.app> <out.dmg>
 #
 # package.sh runs it; it also runs on its own, to re-make the image from an app already built. It uses the uv in
-# VOISYNK_UV (package.sh passes its pinned one), or else the uv on the PATH. The first run needs the network: uv
-# fetches Python and dmgbuild, as dmg/uv.lock pins them, into src-tauri/target/dmg-env.
+# VOISYNK_UV (package.sh passes its pinned one), else the pinned one if package.sh has fetched it, else the uv on the
+# PATH. The first run needs the network: uv fetches Python and dmgbuild, as dmg/uv.lock pins them, into
+# src-tauri/target/dmg-env. dmgbuild makes the image with `diskutil image`, so this needs macOS 14 or newer.
 set -euo pipefail
 
 if [ $# -ne 2 ]; then
@@ -23,7 +24,14 @@ if [ "$(basename "$app")" != "Voisynk.app" ] || [ ! -d "$app" ]; then
   echo "No Voisynk.app at $app." >&2
   exit 1
 fi
-uv="${VOISYNK_UV:-$(command -v uv || true)}"
+pinned="$desktop/src-tauri/binaries/uv-aarch64-apple-darwin"
+if [ -n "${VOISYNK_UV:-}" ]; then
+  uv="$VOISYNK_UV"
+elif [ -x "$pinned" ]; then
+  uv="$pinned"
+else
+  uv="$(command -v uv || true)"
+fi
 if [ -z "$uv" ] || [ ! -x "$uv" ]; then
   echo "Making the disk image needs uv: run package.sh, or install uv (DEVELOPMENT.md)." >&2
   exit 1
@@ -46,8 +54,9 @@ wrong() {
   exit 1
 }
 mnt="$(mktemp -d)"
+mounted=0
 cleanup() {
-  if ! hdiutil detach "$mnt" -quiet > /dev/null 2>&1; then
+  if [ "$mounted" -eq 1 ] && ! hdiutil detach "$mnt" -quiet > /dev/null 2>&1; then
     if ! hdiutil detach "$mnt" -force -quiet > /dev/null 2>&1; then
       echo "Couldn't detach the disk image from $mnt." >&2
     fi
@@ -57,6 +66,7 @@ cleanup() {
 trap cleanup EXIT
 hdiutil attach "$dmg" -readonly -nobrowse -noautoopen -mountpoint "$mnt" -quiet ||
   wrong "it couldn't be mounted to check it."
+mounted=1
 
 [ -d "$mnt/Voisynk.app" ] || wrong "Voisynk.app is missing."
 if ! reason="$(codesign --verify --deep --strict "$mnt/Voisynk.app" 2>&1)"; then
