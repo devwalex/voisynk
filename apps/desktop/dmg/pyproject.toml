@@ -1,0 +1,11 @@
+# dmgbuild, which lays out the disk image's window (settings.py) and makes the image, for scripts/make-dmg.sh.
+# It runs at build time only; nothing of it ships in the app or the image. uv.lock pins it and its two dependencies
+# (ds_store, mac_alias) with their hashes. A new version: change it here, then `uv lock` in this folder.
+[project]
+name = "voisynk-dmg"
+version = "0"
+requires-python = ">=3.11"
+dependencies = ["dmgbuild==2.0.0"]
+
+[tool.uv]
+package = false
