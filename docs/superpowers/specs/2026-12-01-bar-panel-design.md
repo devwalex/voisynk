@@ -29,7 +29,7 @@ With the panel unable to become key, highlighting works again, and the menus sti
 - **The panel class:** `tauri_panel!` defines `BarPanel` with `can_become_key_window: false` and `is_floating_panel: true`.
 - **The conversion:** in `create_windows`, right after the panel window is built and **before** `float_everywhere` and `round_corners`, a function `make_panel(&panel)` converts it with `to_panel::<BarPanel>()` and adds `NonactivatingPanel`.
   - It's the same window, with only its class changed. Tauri's handle, events and positioning are untouched.
-- **On failure:** if either step fails, the window stays an ordinary window, the bar works as it does today with the first-click menu problem, and the reason goes to the log (`log_detail`). The app doesn't stop.
+- **On failure:** if either step fails, the window stays an ordinary window, the bar works as it does today with the first-click menu problem, and the reason is noted in the log once it is open (the windows are made before it), as a missing helper or uv is. The app doesn't stop.
 - **What stays:** `.focused(false)` and `.accept_first_mouse(true)` stay. Nothing in the app focuses the panel.
 
 ## What doesn't change
