@@ -14,6 +14,7 @@
 | Single-color print | `brand/voisynk-mark-black.svg` |
 | Social avatar | `brand/social-avatar-1024.png` |
 | macOS menu bar | `menu-bar/idle-template.png` and corresponding `@2x` PNG |
+| Disk image window background | `dmg/background.svg`, rendered to `dmg/background.png` and `dmg/background@2x.png` (the command is in the SVG) |
 
 The editable SVG is a vector redraw of the supplied reference. The original
 PNG is preserved as `source/reference.png`. The artwork uses a clean background

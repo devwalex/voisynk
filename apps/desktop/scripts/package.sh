@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Voisynk.app, its update archive and its .dmg for Apple Silicon: the macOS helper, a pinned uv, then `tauri
 # build` with the bundle settings (tauri.bundle.json: the helper and uv inside the app, the engine's code as
-# resources, the update archive), then the disk image. `npm run release` runs it to publish a version.
+# resources, the update archive), then the disk image (make-dmg.sh). `npm run release` runs it to publish a version.
 #
 # Needs APPLE_SIGNING_IDENTITY: "Voisynk Local" (the certificate the README makes), or "-" for an ad-hoc build.
 # macOS ties Accessibility and Screen Recording to the signature, and an ad-hoc one changes with every build.
@@ -112,17 +112,12 @@ fi
 )
 
 echo "── The disk image"
-# hdiutil rather than Tauri's dmg bundler, which lays its window out by scripting Finder (and times out without
-# the Automation permission). ditto keeps the app's signature intact.
+# make-dmg.sh: its window shows how to drag Voisynk into Applications, laid out by dmgbuild rather than Tauri's dmg
+# bundler, which scripts Finder (and times out without the Automation permission); it then checks the image.
 bundle="$desktop/src-tauri/target/$TARGET/release/bundle"
 version="$(plutil -extract CFBundleShortVersionString raw "$bundle/macos/Voisynk.app/Contents/Info.plist")"
-stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
-ditto "$bundle/macos/Voisynk.app" "$stage/Voisynk.app"
-ln -s /Applications "$stage/Applications"
-mkdir -p "$bundle/dmg"
 dmg="$bundle/dmg/Voisynk_${version}_aarch64.dmg"
-hdiutil create -volname Voisynk -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+VOISYNK_UV="$binaries/uv-$TARGET" "$desktop/scripts/make-dmg.sh" "$bundle/macos/Voisynk.app" "$dmg"
 if [ -n "${APPLE_API_ISSUER:-}" ] && [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_KEY_PATH:-}" ]; then
   echo "── Notarizing the disk image"
   xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait

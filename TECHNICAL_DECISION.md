@@ -1497,3 +1497,23 @@ Settings had a Show log button in every engine state: it opened the engine log i
 - **The buttons:** after a click on Retry, Restart engine or Repair, the button says "Retrying…", "Restarting…" or "Repairing…", and the engine buttons ignore clicks until the engine shows how it went (ready with a new key, a failure, or waiting for the internet). This is `reading/pending.ts`, a pure function with its own tests.
 - **The time limit:** after 30 s they work again even if the engine isn't there yet. The engine has no start time limit, so a stuck start must stay restartable.
 - **The app:** while a restart or repair the user asked for is still being handled, another request (from any window, or the menu line) is dropped, not queued (`one_at_a_time`). The restart after the device setting changed always runs, so the engine does start on the new device.
+
+# 47. The disk image shows how to install Voisynk (2026-12-01)
+
+Spec: `docs/superpowers/specs/2026-12-01-designed-dmg-design.md`; plan: `docs/superpowers/plans/2026-12-01-designed-dmg.md`. Launch item #14.
+
+**Before:** `package.sh` made the `.dmg` with `hdiutil` from a folder holding the app and a link to Applications. Opened, it showed a plain Finder window with the two icons wherever Finder put them.
+
+**Now:** a window showing a 660 × 400 picture, with no toolbar or sidebar: Voisynk on the left, Applications on the right, a brand-blue arrow between them and "Drag Voisynk into Applications" under them, on a light wash (the user chose this look from three). The disk's own icon is Voisynk's.
+
+- **The picture:** `assets/brand/dmg/background.svg`, rendered to `background.png` and `@2x` and committed; joined into one Retina TIFF in the image.
+- **The layout: dmgbuild 2.0.0** (MIT; `ds_store` and `mac_alias`, same author, MIT), pinned with hashes in `apps/desktop/dmg/uv.lock` and run with the pinned uv. It writes Finder's window settings (`.DS_Store`) itself, so nothing scripts Finder and no Automation permission is asked. It copies the app with `ditto`, which keeps its signature. It runs at build time only: nothing of it ships, so `THIRD_PARTY_NOTICES.txt` doesn't change. It makes the image with `diskutil image`, so building needs macOS 14 or newer (the image itself opens on any macOS Voisynk runs on).
+- **`scripts/make-dmg.sh`** makes the image, then mounts it read-only and checks it: the app's signature verifies (`codesign --verify --deep --strict`, its reason printed if not), Applications links to `/Applications`, and the layout, the Retina background and the disk icon are there. Every failure ends in one plain line. `package.sh` calls it; it also runs alone on an app already built (a trailing slash on the app's path is fine). `make-dmg.test.sh` runs it on a stand-in app, signed and tampered, and checks nothing is left mounted.
+
+**Turned down:**
+- Scripting Finder (Tauri's dmg bundler, `create-dmg`): times out without the Automation permission (§23).
+- A `.DS_Store` arranged once by hand and committed: no dependency, but a binary nobody can review, which breaks silently if the volume name or picture path changes, and is redone by hand.
+
+**Found by eye:** Finder counts the title bar (31 points on macOS 26) inside dmgbuild's window height, so a 400-point window cut the line under the icons off. The window is 431 points tall. Finder also shows its path bar (27 points) to someone who turned it on for every window, as the user has; the line, at 350, stays clear of it.
+
+**Checked on the user's Mac:** a full `package.sh` build (signed "Voisynk Local", not notarized: no Apple credentials yet), its checks passing; the window in Dark and Light Mode: the picture sharp, the icons on the arrow's ends, the names and the line readable; a drag into Applications (the installed copy is the build's, same code hash), and Voisynk running from the build. `make-dmg.test.sh` passes.
