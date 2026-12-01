@@ -11,7 +11,7 @@ let package = Package(
     targets: [
         // The pure logic, tested without the screen or permissions.
         .target(name: "VoisynkMacCore"),
-        // The command-line helper the desktop app runs: selection, capture-text, permissions, highlight.
+        // The command-line helper the desktop app runs: selection, capture-text, permissions, highlight, run-disclaimed.
         .executableTarget(name: "voisynk-mac", dependencies: ["VoisynkMacCore"]),
         .testTarget(name: "VoisynkMacCoreTests", dependencies: ["VoisynkMacCore"]),
     ]

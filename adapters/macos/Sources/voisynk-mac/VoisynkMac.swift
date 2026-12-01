@@ -4,6 +4,8 @@
 //   voisynk-mac permissions                        whether Accessibility and Screen Recording are granted
 //   voisynk-mac highlight                          one reading's in-place highlighting, lines of JSON both ways until
 //                                                  its input closes (Session.swift)
+//   voisynk-mac run-disclaimed <program> [args…]   becomes <program>, without Voisynk's permissions (the app starts
+//                                                  the engine's Python and uv this way)
 // Exit codes: 0 success; 2 a permission is missing ({"error", "code"}); 1 any other failure ({"error"}).
 import AppKit
 import ApplicationServices
@@ -29,9 +31,18 @@ struct VoisynkMac {
                     accessibility: AXIsProcessTrusted(), screenRecording: CGPreflightScreenCaptureAccess())))
             case "highlight":
                 try runHighlight()
+            case "run-disclaimed":
+                do {
+                    try runDisclaimed(Array(args.dropFirst()))
+                } catch let failure as Failure {
+                    // Not JSON on stdout: that's the program's own output (the engine's log), which the app reads.
+                    FileHandle.standardError.write(Data("voisynk-mac: \(failure.error)\n".utf8))
+                    exit(127)
+                }
             default:
                 throw Failure(
-                    "Usage: voisynk-mac selection | capture-text --rect x,y,width,height | permissions | highlight")
+                    "Usage: voisynk-mac selection | capture-text --rect x,y,width,height | permissions | highlight"
+                    + " | run-disclaimed /path/to/program [arguments…]")
             }
         } catch let failure as Failure {
             print(json(failure))
