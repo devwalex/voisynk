@@ -887,9 +887,16 @@ mod tests {
             eprintln!("skipped: no helper at {} (swift build -c release in adapters/macos)", helper.display());
             return;
         }
+        let none = serde_json::json!({"accessibility": false, "screenRecording": false});
+        // What whatever ran the tests holds: if nothing, the disclaimed answer below can't show a difference.
+        let direct = Command::new(&helper).arg("permissions").output().unwrap();
+        let held: serde_json::Value = serde_json::from_slice(&direct.stdout).unwrap();
+        if held == none {
+            eprintln!("note: whatever ran the tests holds neither permission, so this doesn't show they're dropped");
+        }
         let asked = crate::setup::disclaimed(&helper, &helper).arg("permissions").output().unwrap();
         let said: serde_json::Value = serde_json::from_slice(&asked.stdout).unwrap();
-        assert_eq!(said, serde_json::json!({"accessibility": false, "screenRecording": false}));
+        assert_eq!(said, none);
         let child = crate::setup::disclaimed(&helper, Path::new("/bin/sh")).args(["-c", "echo $$"]).stdout(Stdio::piped()).spawn().unwrap();
         let pid = child.id();
         let out = child.wait_with_output().unwrap();

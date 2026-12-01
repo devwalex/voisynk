@@ -25,7 +25,7 @@ Rust's `std::process::Command` can't set that attribute. So the launch goes thro
 - **The helper's new mode: `voisynk-mac run-disclaimed <program> [arguments…]`.**
   - `<program>` is an absolute path.
   - The helper calls `posix_spawn` with responsibility disclaimed and `POSIX_SPAWN_SETEXEC`, so it **becomes** the program. That keeps the same process, so the app's `Child`, process group, pipes, `--exit-with`, stopping and restarts don't change.
-  - The program starts with an empty signal mask and default signal handling (`POSIX_SPAWN_SETSIGMASK`, `POSIX_SPAWN_SETSIGDEF`), as a fresh process would. Open files, the environment and the working folder pass through as they are.
+  - The program starts with an empty signal mask and default signal handling (`POSIX_SPAWN_SETSIGMASK`, `POSIX_SPAWN_SETSIGDEF`), as a fresh process would. Only the standard input, output and error pass through (`POSIX_SPAWN_CLOEXEC_DEFAULT`), so no other open file of the app reaches code from the data folder; the environment and the working folder pass through as they are.
   - If it can't (a bad argument, or the spawn fails), it writes one plain line to stderr and exits 127. The app then sees an engine (or uv) that ended at once, and says so as it does today.
 - **The engine:** `engine_command` runs `<helper> run-disclaimed <python> <the same arguments>`. The environment variables and the working folder stay the same.
 - **uv:** `uv_sync` runs `<helper> run-disclaimed <uv> <the same arguments>`. That covers setup and an update prepared ahead, both of which use `sync`.
