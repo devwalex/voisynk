@@ -247,13 +247,15 @@ fn round_corners(_window: &WebviewWindow) {}
 
 /// The panel's class: a floating NSPanel that never becomes key. With the non-activating style (make_panel), a click on
 /// it doesn't activate Voisynk, which closed a <select>'s menu as it opened; and it never takes the focus from the app
-/// being read, where the highlight is.
+/// being read, where the highlight is. It stays when another app is active (a panel's default is to hide then), and
+/// its level is float_everywhere's, set after the conversion (a floating panel's own level is lower).
 #[cfg(target_os = "macos")]
 tauri_nspanel::tauri_panel! {
     panel!(BarPanel {
         config: {
             can_become_key_window: false,
-            is_floating_panel: true
+            is_floating_panel: true,
+            hides_on_deactivate: false
         }
     })
 }
@@ -1771,6 +1773,7 @@ mod tests {
         let class = &class[..class.find("})").expect("its end")];
         assert!(class.contains("can_become_key_window: false"), "{class}");
         assert!(class.contains("is_floating_panel: true"), "{class}");
+        assert!(class.contains("hides_on_deactivate: false"), "the bar stays while another app is active: {class}");
         let create = &source[source.find("fn create_windows(").expect("create_windows")..];
         let (made, floated, rounded) = (
             create.find("make_panel(&panel)").expect("made a panel"),
