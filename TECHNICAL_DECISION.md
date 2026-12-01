@@ -1459,3 +1459,27 @@ Spec: `docs/superpowers/specs/2026-12-01-security-fixes-c-design.md`; plan: `doc
 - the log shows the refusals and never the key.
 
 **Still open:** the rest of §42's list.
+
+# 45. The panel is a macOS panel: its menus open on the first click (2026-12-01)
+
+Spec: `docs/superpowers/specs/2026-12-01-bar-panel-design.md`; plan: `docs/superpowers/plans/2026-12-01-bar-panel.md`.
+
+**The bug** (found by the user, older than the security fixes):
+- The speed and voice menus (native `<select>`s) closed as they opened on the first click, and stayed open on the second.
+- The panel is `.focused(false)` with `.accept_first_mouse(true)`, so play and pause work on the first click (99b9c5c).
+- The first click on a pill also opened its menu **and** activated Voisynk, and the activation closed the menu.
+
+**The fix:**
+- The panel window becomes a **non-activating `NSPanel` that can't become key**, with `tauri-nspanel` 2.1 (MIT OR Apache-2.0, macOS only; it adds `pastey`, also MIT OR Apache-2.0).
+- A click on it no longer activates Voisynk, so the menu stays. That's how Spotlight-style panels work, and the app being read stays in front too.
+- The same window has its class changed (`to_panel`), then `NonactivatingPanel` is added, before its level and corners are set (`float_everywhere`, `round_corners`).
+- If that fails, it stays an ordinary window, as before, and the log says why. The windows are made before the log opens, so the failure is noted once the engine exists, as a missing helper or uv is.
+
+**Why it can't become key.** A first try on a spike branch let the panel become key: the menus worked, but **in-app highlighting stopped**.
+- The panel took the keyboard focus from the app being read (VS Code).
+- That app then reported no focused element: the log said "Highlight in the app: not placed (the app reports no focused element)" at every reading.
+- Voisynk fell back to the full panel, whose position also put the menu far from its pill.
+
+With `can_become_key_window: false`, highlighting works again and the menus open on the first click. Nothing in the app focuses the panel.
+
+**The other choice,** Voisynk's own drawn menus instead of native ones, wasn't needed: it would have been more code, and the menus would no longer be macOS's own.

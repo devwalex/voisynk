@@ -39,6 +39,8 @@ objc2-app-kit = { version = "0.3", features = ["NSRunningApplication", "NSRespon
 # The menu-bar icon's dot (menu_dot.rs): a Core Animation layer on the status item's button.
 objc2 = "0.6"
 objc2-foundation = "0.3"
+# The panel as a non-activating NSPanel (make_panel in lib.rs), so its menus open on the first click.
+tauri-nspanel = "2.1"
 objc2-quartz-core = "0.3"
 objc2-core-foundation = "0.3"
 
