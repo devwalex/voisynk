@@ -7,7 +7,6 @@ const BUTTONS: Record<Exclude<EngineAction, "report">, { label: string; run: () 
   retry: { label: "Retry", run: commands.restartEngine },
   restart: { label: "Restart engine", run: commands.restartEngine },
   repair: { label: "Repair", run: commands.repairEngine },
-  log: { label: "Show log", run: commands.showLog },
 };
 
 /** A button for each thing that can be done about the engine; Report opens the report window for `problem`. */
