@@ -1491,3 +1491,9 @@ Settings had a Show log button in every engine state: it opened the engine log i
 **What went:** the button, the `log` engine action, `commands.showLog`, the Rust command `show_log`, its entry in `build.rs`, and its permission in the Settings, panel and welcome capabilities. It's removed, not hidden: no window can ask the app to open the log. A test checks that, and the window permissions test no longer lists it.
 
 **What stays:** the log is still written and kept to its size limit, and Report still reads it. Retry, Restart engine, Repair and Report are unchanged. While the voice is being set up, Settings' Speech engine row has no buttons (a restart would cancel the setup); its status and progress still show.
+
+**The engine buttons wait for the engine** (found in the Mac check). Restart engine could be clicked again and again, even while the status said "Starting…", and each click queued a full stop and start (about 50 clicks gave about 50 restarts in a row).
+
+- **The buttons:** after a click on Retry, Restart engine or Repair, the button says "Retrying…", "Restarting…" or "Repairing…", and the engine buttons ignore clicks until the engine shows how it went (ready with a new key, a failure, or waiting for the internet). This is `reading/pending.ts`, a pure function with its own tests.
+- **The time limit:** after 30 s they work again even if the engine isn't there yet. The engine has no start time limit, so a stuck start must stay restartable.
+- **The app:** while a restart or repair the user asked for is still being handled, another request (from any window, or the menu line) is dropped, not queued (`one_at_a_time`). The restart after the device setting changed always runs, so the engine does start on the new device.
