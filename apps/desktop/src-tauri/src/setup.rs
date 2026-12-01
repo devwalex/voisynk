@@ -32,6 +32,8 @@ pub struct Install {
     pub home: PathBuf,
     /// uv's Python installs, shared by the engines.
     pub python: PathBuf,
+    /// The macOS helper, which starts the engine's Python and uv without Voisynk's permissions (`run-disclaimed`).
+    pub helper: Result<PathBuf, String>,
     pub uv: Result<PathBuf, String>,
     pub uv_cache: PathBuf,
 }
@@ -107,6 +109,7 @@ impl Install {
             source: paths.engines.join(&engine.source),
             home: paths.data.join("engines").join(&engine.id),
             python: paths.data.join("python"),
+            helper: paths.helper.clone(),
             uv: paths.uv.clone(),
             uv_cache: paths.uv_cache.clone(),
         }
@@ -258,14 +261,23 @@ pub fn needs(recorded: Option<&Record>, wanted: &Record) -> Needs {
     }
 }
 
+/// `program` started by the helper without Voisynk's permissions (`voisynk-mac run-disclaimed`): the engine's Python
+/// and uv run from the data folder, which any program of the user's can write to, so code put there mustn't get
+/// Voisynk's Accessibility and Screen Recording. The helper becomes the program: the same process, as if started here.
+pub fn disclaimed(helper: &Path, program: &Path) -> Command {
+    let mut command = Command::new(helper);
+    command.arg("run-disclaimed").arg(program);
+    command
+}
+
 /// `uv sync` of the engine's uv.lock into the environment at `env`, with a Python uv downloads into the data folder (never
 /// Homebrew's or the system's, which can change under it). The engine's folder isn't written to: inside the app it
 /// is part of the signed bundle. The packages are compiled to bytecode here, in setup (about 3 s), so the engine, which
 /// runs with PYTHONDONTWRITEBYTECODE, never has to compile them at each start. An older version prepares an update's
 /// environment with this command and marks it ready for the lock alone (`.voisynk-ready`): a change to how
 /// environments are built must change the catalog's method or what the marker holds.
-pub fn uv_sync(install: &Install, uv: &Path, env: &Path) -> Command {
-    let mut command = Command::new(uv);
+pub fn uv_sync(install: &Install, helper: &Path, uv: &Path, env: &Path) -> Command {
+    let mut command = disclaimed(helper, uv);
     command
         .args(["sync", "--frozen", "--no-dev", "--compile-bytecode", "--python-preference", "only-managed"])
         .args(["--no-progress", "--color", "never"])
@@ -335,11 +347,12 @@ fn sync(install: &Install, host: &dyn Host, env: &Path, lock: &str) -> Result<()
             host.progress(Step::Environment, 0, 0);
             // Its error is for the windows already (paths.rs): plain in the app, how to install uv in development.
             let uv = install.uv.clone().map_err(|err| Stop::Failed(Failure::new(&err, format!("No uv to run: {err}"))))?;
+            let helper = install.helper.clone().map_err(|err| Stop::Failed(Failure::new(&err, format!("No helper to run uv: {err}"))))?;
             if env.exists() && !env.join("bin/python").exists() {
                 install.discard(env).map_err(|err| failed("remove the broken speech engine environment", err))?;
             }
             let _ = fs::remove_file(env.join(READY)); // until uv has finished
-            if !host.run(uv_sync(install, &uv, env))? {
+            if !host.run(uv_sync(install, &helper, &uv, env))? {
                 return Err(packages_failed());
             }
             fs::create_dir_all(env).and_then(|()| fs::write(env.join(READY), lock)).map_err(|err| failed("mark the speech engine environment ready", err))
@@ -481,6 +494,7 @@ mod tests {
             source: dir.join("source"),
             home: dir.join("data/engines/kokoro"),
             python: dir.join("data/python"),
+            helper: Ok(PathBuf::from("/App/MacOS/voisynk-mac")),
             uv: Ok(PathBuf::from("/bin/uv")),
             uv_cache: dir.join("cache/uv"),
         }
@@ -551,10 +565,10 @@ mod tests {
     fn syncs_the_lock_into_the_data_folder_with_uvs_own_python() {
         let dir = scratch("uv");
         let install = install(&dir);
-        let command = uv_sync(&install, Path::new("/bin/uv"), &install.env());
-        assert_eq!(command.get_program(), "/bin/uv");
+        let command = uv_sync(&install, Path::new("/App/MacOS/voisynk-mac"), Path::new("/bin/uv"), &install.env());
+        assert_eq!(command.get_program(), "/App/MacOS/voisynk-mac");
         let args: Vec<_> = command.get_args().collect();
-        let expected = ["sync", "--frozen", "--no-dev", "--compile-bytecode", "--python-preference", "only-managed", "--no-progress", "--color", "never"];
+        let expected = ["run-disclaimed", "/bin/uv", "sync", "--frozen", "--no-dev", "--compile-bytecode", "--python-preference", "only-managed", "--no-progress", "--color", "never"];
         assert_eq!(args, expected);
         assert_eq!(command.get_current_dir(), Some(dir.join("source").as_path()));
         let envs: Vec<_> = command.get_envs().map(|(key, value)| (key.to_owned(), value.map(|v| v.to_owned()))).collect();
@@ -562,6 +576,17 @@ mod tests {
             assert!(envs.contains(&(key.into(), Some(value.into_os_string()))), "{key}");
         }
         assert!(envs.contains(&("UV_CONFIG_FILE".into(), Some("/dev/null".into()))), "UV_CONFIG_FILE");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn runs_nothing_without_the_helper() {
+        let dir = scratch("nohelper");
+        let message = "Part of Voisynk is missing. Install Voisynk again.";
+        let install = Install { helper: Err(message.into()), ..install(&dir) };
+        let host = uv_works();
+        assert_eq!(set_up(&install, &host), Err(Stop::Failed(Failure::new(message, format!("No helper to run uv: {message}")))));
+        assert!(host.runs.lock().unwrap().is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 
