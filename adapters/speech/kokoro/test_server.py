@@ -70,13 +70,14 @@ class ServerTest(unittest.TestCase):
         read_timeout: float = server.READ_TIMEOUT,
         allowed_origins: frozenset[str] = frozenset(),
         limit: int = speech_cache.LIMIT,
+        key: str | None = None,
     ):
         self.synth = synth or FakeSynth()
         self.cache_dir = cache_dir or Path(tempfile.mkdtemp(prefix="voisynk-test-cache-"))
         # Plenty of free space, so the tests don't depend on the disk they run on.
         cache = speech_cache.SpeechCache(self.cache_dir, limit=limit, free_bytes=lambda: 10**12)
         service = server.SpeechService(cache, VOICES, self.synth, "test-engine/1", SECRET)
-        self.server = server.EngineServer(("127.0.0.1", 0), service, idle, read_timeout, allowed_origins)
+        self.server = server.EngineServer(("127.0.0.1", 0), service, idle, read_timeout, allowed_origins, key=key)
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         self.thread.start()
         self.port = self.server.server_address[1]
@@ -571,6 +572,97 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(self.thread.is_alive())
 
 
+    # With a key from the app, every request but audio must carry it.
+    KEY = "k" * 64
+    REFUSAL = {"error": "This engine answers only Voisynk."}
+    SPEECH = json.dumps({"text": "Hi.", "voice": "af_heart"}).encode()
+
+    def authorized(self) -> dict:
+        return {"Authorization": f"Bearer {self.KEY}"}
+
+    def test_key_refuses_speech_without_it_and_synthesizes_nothing(self) -> None:
+        self.start(key=self.KEY)
+        for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": f"Basic {self.KEY}"}):
+            status, _, data = self.request("POST", "/api/speech", self.SPEECH, headers)
+            self.assertEqual((status, json.loads(data)), (401, self.REFUSAL))
+        self.assertEqual(self.synth.calls, [])
+
+    def test_key_refuses_voices_and_the_cache_without_it_and_clears_nothing(self) -> None:
+        self.start(key=self.KEY)
+        status, _, _ = self.request("POST", "/api/speech", self.SPEECH, self.authorized())
+        self.assertEqual(status, 200)
+        before = self.server.service.cache.stats()
+        self.assertGreater(before["bytes"], 0)
+        for method, path, body in (("GET", "/api/voices", None), ("GET", "/api/cache", None), ("POST", "/api/cache/clear", b"{}")):
+            status, _, data = self.request(method, path, body)
+            self.assertEqual((status, json.loads(data)), (401, self.REFUSAL), path)
+        self.assertEqual(self.server.service.cache.stats(), before)
+
+    def test_key_lets_the_right_one_through(self) -> None:
+        self.start(key=self.KEY)
+        status, _, data = self.request("GET", "/api/voices", headers=self.authorized())
+        self.assertEqual((status, json.loads(data)), (200, VOICES))
+        status, _, data = self.request("POST", "/api/speech", self.SPEECH, self.authorized())
+        self.assertEqual((status, json.loads(data)["text"]), (200, "Hi."))
+
+    def test_key_is_not_needed_for_the_audio_speech_named(self) -> None:
+        self.start(key=self.KEY)
+        _, _, data = self.request("POST", "/api/speech", self.SPEECH, self.authorized())
+        audio = json.loads(data)["audio"]
+        status, _, wav = self.request("GET", audio)
+        self.assertEqual((status, wav), (200, WAV))
+        status, _, _ = self.request("GET", "/api/audio/nothing.wav")
+        self.assertEqual(status, 404)  # not 401: audio never asks for the key
+
+    def test_key_preflight_allows_the_authorization_header(self) -> None:
+        app = "tauri://localhost"
+        self.start(key=self.KEY, allowed_origins=frozenset({app}))
+        status, headers, _ = self.request(
+            "OPTIONS", "/api/speech", headers={"Origin": app, "Access-Control-Request-Method": "POST"}
+        )
+        self.assertEqual(status, 204)
+        self.assertIn("Authorization", headers["Access-Control-Allow-Headers"])
+
+    def test_key_refusal_is_logged_once_without_the_key_or_what_was_sent(self) -> None:
+        self.start(key=self.KEY)
+        with self.assertLogs("voisynk.server", level="DEBUG") as logs:
+            self.request("GET", "/api/voices", headers={"Authorization": "Bearer sent-secret-value"})
+        self.assertEqual([r.levelno for r in logs.records if "refused" in r.getMessage()], [logging.WARNING])
+        text = "\n".join(logs.output)
+        self.assertNotIn(self.KEY, text)
+        self.assertNotIn("sent-secret-value", text)
+
+    def test_key_refused_requests_do_not_keep_the_engine_awake(self) -> None:
+        self.start(key=self.KEY, idle=0.4)
+        for _ in range(5):
+            time.sleep(0.15)
+            if not self.thread.is_alive():
+                break
+            try:
+                self.request("GET", "/api/voices")
+            except OSError:
+                break
+        self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
+
+    def test_without_a_key_nothing_is_asked(self) -> None:
+        self.start()
+        status, _, _ = self.request("GET", "/api/voices")
+        self.assertEqual(status, 200)
+
+
+class TakeKeyTest(unittest.TestCase):
+    def test_takes_the_key_out_of_the_environment(self) -> None:
+        environ = {"VOISYNK_ENGINE_KEY": "abc", "OTHER": "x"}
+        self.assertEqual(server.take_key(environ), "abc")
+        self.assertEqual(environ, {"OTHER": "x"})
+
+    def test_a_missing_or_empty_key_is_none_and_still_removed(self) -> None:
+        self.assertIsNone(server.take_key({}))
+        environ = {"VOISYNK_ENGINE_KEY": ""}
+        self.assertIsNone(server.take_key(environ))
+        self.assertEqual(environ, {})
+
 
 class CacheNamesTest(unittest.TestCase):
     def service(self, secret: bytes) -> server.SpeechService:
@@ -828,7 +920,7 @@ class BrowserAccessTest(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(headers["Access-Control-Allow-Origin"], self.APP)
         self.assertEqual(headers["Access-Control-Allow-Methods"], "GET, POST")
-        self.assertEqual(headers["Access-Control-Allow-Headers"], "Content-Type")
+        self.assertEqual(headers["Access-Control-Allow-Headers"], "Content-Type, Authorization")
         self.assertEqual(headers["Access-Control-Max-Age"], "600")
         self.assertEqual(headers["Vary"], "Origin")
 
