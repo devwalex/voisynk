@@ -26,7 +26,7 @@ export function VoiceTab({ settings, save, engine }: TabProps & { engine: Engine
       <h2 className="group-title">Speech engine</h2>
       <Group>
         <Row label={<Status tone={engineTone(engine)}>{engineHeadline(engine)}</Status>} detail={detail}>
-          <EngineActions actions={settingsActions(engine)} problem={failed ? engine.problem : null} />
+          <EngineActions actions={settingsActions(engine)} engine={engine} problem={failed ? engine.problem : null} />
         </Row>
         <Row label="Runs on" detail={settingUp ? <span id={hintId}>This can be changed once the voice is set up.</span> : null}>
           <select aria-label="Runs on" aria-describedby={settingUp ? hintId : undefined} value={settings.device} disabled={settingUp} onChange={(e) => save({ device: e.target.value as Settings["device"] })}>

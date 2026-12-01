@@ -4,7 +4,6 @@ const COMMANDS: &[&str] = &[
     "engine_status",
     "restart_engine",
     "repair_engine",
-    "show_log",
     "log_note",
     "log_problem",
     "report_preview",
