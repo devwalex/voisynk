@@ -40,7 +40,7 @@ export function VoiceStrip({ engine, problem }: { engine: EngineStatus; problem:
       )}
       {actions.length > 0 && (
         <div className="strip-actions">
-          <EngineActions actions={actions} problem={reportFor(seen)} />
+          <EngineActions actions={actions} engine={seen.engine} problem={reportFor(seen)} />
         </div>
       )}
     </div>

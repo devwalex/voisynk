@@ -51,9 +51,9 @@ describe("engineActions", () => {
     expect(engineActions({ ...fine, engine: { state: "installFailed", error: "x" } })).toEqual(["retry"]);
   });
 
-  it("offers Retry while waiting for the internet, though setup runs again by itself (Settings adds the log)", () => {
+  it("offers Retry while waiting for the internet, though setup runs again by itself (Settings offers it too)", () => {
     expect(engineActions({ ...fine, engine: { state: "waitingForInternet", update: true } })).toEqual(["retry"]);
-    expect(settingsActions({ state: "waitingForInternet", update: true })).toEqual(["retry", "log"]);
+    expect(settingsActions({ state: "waitingForInternet", update: true })).toEqual(["retry"]);
   });
 
   it("offers a restart and Repair when the engine failed", () => {
@@ -77,14 +77,14 @@ describe("engineActions", () => {
 });
 
 describe("settingsActions", () => {
-  it("always offers a restart (or Retry) and the log; Repair when the engine failed", () => {
-    expect(settingsActions({ state: "ready", url: "u", key: "k" })).toEqual(["restart", "log"]);
-    expect(settingsActions({ state: "installFailed", error: "x" })).toEqual(["retry", "log"]);
-    expect(settingsActions({ state: "failed", error: "x" })).toEqual(["restart", "repair", "log"]);
+  it("always offers a restart (or Retry); Repair when the engine failed", () => {
+    expect(settingsActions({ state: "ready", url: "u", key: "k" })).toEqual(["restart"]);
+    expect(settingsActions({ state: "installFailed", error: "x" })).toEqual(["retry"]);
+    expect(settingsActions({ state: "failed", error: "x" })).toEqual(["restart", "repair"]);
   });
 
-  it("offers only the log while setting up: a restart would cancel it", () => {
-    expect(settingsActions({ state: "installing", step: "files", done: 1, total: 2, update: false })).toEqual(["log"]);
+  it("offers nothing while setting up: a restart would cancel it", () => {
+    expect(settingsActions({ state: "installing", step: "files", done: 1, total: 2, update: false })).toEqual([]);
   });
 });
 
@@ -98,9 +98,9 @@ describe("Report", () => {
     const offline = { state: "installFailed", error: "Couldn't download the voice. Check your internet connection.", problem: null } as const;
     expect(engineActions({ ...fine, engine: offline })).toEqual(["retry"]);
     expect(reportFor({ ...fine, engine: offline })).toBeNull();
-    expect(settingsActions(failed)).toEqual(["restart", "repair", "log", "report"]);
-    expect(settingsActions(setup)).toEqual(["retry", "log", "report"]);
-    expect(settingsActions(offline)).toEqual(["retry", "log"]);
+    expect(settingsActions(failed)).toEqual(["restart", "repair", "report"]);
+    expect(settingsActions(setup)).toEqual(["retry", "report"]);
+    expect(settingsActions(offline)).toEqual(["retry"]);
   });
 
   it("is offered for the reading's failure while the line shows it", () => {
