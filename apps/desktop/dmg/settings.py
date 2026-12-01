@@ -13,7 +13,9 @@ symlinks = {"Applications": "/Applications"}
 icon = defines["icon"]  # noqa: F821 (the disk's own icon, on the desktop and in Finder's sidebar)
 background = defines["background"]  # noqa: F821 (background@2x.png beside it is found and joined)
 
-window_rect = ((200, 120), (660, 400))
+# Finder counts the title bar (31 points on macOS 26) inside this height, so 431 shows the whole 400-point picture.
+# Someone who shows Finder's path bar loses 27 points at the bottom; the picture's line, at 350, stays clear of it.
+window_rect = ((200, 120), (660, 431))
 default_view = "icon-view"
 show_toolbar = False
 show_sidebar = False
