@@ -370,8 +370,15 @@ class Handler(BaseHTTPRequestHandler):
         if hmac.compare_digest(sent, f"Bearer {key}".encode()):
             return True
         log.warning("refused a request without the engine's key")
-        self.send_json(401, {"error": "This engine answers only Voisynk."})
+        self.discard_body()  # so the client gets the 401 rather than a connection reset
+        self.send_json(401, {"error": "This engine answers only Voisynk."}, {"WWW-Authenticate": "Bearer"})
         return False
+
+    def discard_body(self) -> None:
+        """Read and drop a request's body when it has a sane size (the read timeout bounds the wait)."""
+        length = self.headers.get("Content-Length") or "0"
+        if length.isascii() and length.isdigit() and 0 < int(length) <= MAX_BODY:
+            self.rfile.read(int(length))
 
     def end_headers(self) -> None:
         # Every answer to an allowed origin says so, so its page may read it.
@@ -397,21 +404,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.path.startswith("/api/audio/") and not self.has_key():
             return
-        with self.server.busy():
-            if self.path == "/api/voices":
-                self.send_json(200, self.server.service.voices)
-                return
-            if self.path == "/api/cache":
+        if self.path in ("/api/voices", "/api/cache"):
+            with self.server.busy():
+                if self.path == "/api/voices":
+                    self.send_json(200, self.server.service.voices)
+                    return
                 try:
                     self.send_json(200, self.server.service.cache.stats())
                 except OSError as err:
                     log.error("cache: couldn't read it: %s", err)
                     self.send_json(500, {"error": f"Couldn't read the speech cache: {err}"})
-                return
-            wav = self.server.service.audio_file(self.path)
-            if wav is None:
-                self.send_json(404, {"error": f"Not found: {self.path}"})
-                return
+            return
+        # Names that aren't there are answered before the request counts as activity for the idle exit.
+        wav = self.server.service.audio_file(self.path)
+        if wav is None:
+            self.send_json(404, {"error": f"Not found: {self.path}"})
+            return
+        with self.server.busy():
             try:
                 self.send_audio(wav)
             except FileNotFoundError:  # deleted since audio_file(); send_audio stats the file before sending anything
@@ -468,11 +477,13 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as err:
             raise RequestError(500, f"Couldn't clear the speech cache: {err}") from err
 
-    def send_json(self, status: int, body: object) -> None:
+    def send_json(self, status: int, body: object, headers: dict[str, str] | None = None) -> None:
         data = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(data)
 
@@ -702,7 +713,11 @@ def main() -> None:
     parser.add_argument("--voice", metavar="NAME",
                         help="the voice the user reads in: its language is warmed up first, and it keeps the engine warm "
                         "(default: the first in voices.txt)")
+    parser.add_argument("--require-key", action="store_true",
+                        help="refuse to start without the key the app gives (VOISYNK_ENGINE_KEY)")
     args = parser.parse_args()
+    if args.require_key and key is None:
+        parser.error("--require-key: no key in VOISYNK_ENGINE_KEY")
     sys.stdout = Printed(sys.__stdout__)
     sys.excepthook = log_uncaught
     threading.excepthook = lambda args: log_uncaught(args.exc_type, args.exc_value, args.exc_traceback)

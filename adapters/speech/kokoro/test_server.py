@@ -632,18 +632,33 @@ class ServerTest(unittest.TestCase):
         self.assertNotIn(self.KEY, text)
         self.assertNotIn("sent-secret-value", text)
 
-    def test_key_refused_requests_do_not_keep_the_engine_awake(self) -> None:
-        self.start(key=self.KEY, idle=0.4)
-        for _ in range(5):
-            time.sleep(0.15)
-            if not self.thread.is_alive():
-                break
+    def exits_while_requests_keep_coming(self, method: str, path: str, body: bytes | None = None) -> bool:
+        """Sends the request every ~50 ms for up to 2 s; True if the engine idled out while they were still arriving."""
+        self.start(key=self.KEY, idle=0.3)
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and self.thread.is_alive():
             try:
-                self.request("GET", "/api/voices")
+                self.request(method, path, body)
             except OSError:
                 break
-        self.thread.join(timeout=3)
-        self.assertFalse(self.thread.is_alive())
+            time.sleep(0.05)
+        self.thread.join(timeout=0.5)
+        return not self.thread.is_alive() and time.monotonic() < deadline
+
+    def test_key_refused_requests_do_not_keep_the_engine_awake(self) -> None:
+        self.assertTrue(self.exits_while_requests_keep_coming("GET", "/api/voices"))
+
+    def test_key_refused_posts_do_not_keep_the_engine_awake(self) -> None:
+        self.assertTrue(self.exits_while_requests_keep_coming("POST", "/api/speech", self.SPEECH))
+
+    def test_audio_names_that_are_not_there_do_not_keep_the_engine_awake(self) -> None:
+        self.assertTrue(self.exits_while_requests_keep_coming("GET", f"/api/audio/{'0' * 64}.wav"))
+
+    def test_key_refusal_asks_for_a_bearer_token_and_a_refused_post_still_gets_it(self) -> None:
+        self.start(key=self.KEY)
+        status, headers, data = self.request("POST", "/api/speech", b"x" * 100_000)
+        self.assertEqual((status, json.loads(data)), (401, self.REFUSAL))
+        self.assertEqual(headers["WWW-Authenticate"], "Bearer")
 
     def test_without_a_key_nothing_is_asked(self) -> None:
         self.start()
@@ -652,6 +667,15 @@ class ServerTest(unittest.TestCase):
 
 
 class TakeKeyTest(unittest.TestCase):
+    def test_require_key_refuses_to_start_without_one(self) -> None:
+        env = {k: v for k, v in os.environ.items() if k != "VOISYNK_ENGINE_KEY"}
+        result = subprocess.run(
+            [sys.executable, str(Path(server.__file__)), "--require-key", "--port", "0", "--no-warm-up"],
+            capture_output=True, text=True, timeout=60, env=env,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--require-key: no key in VOISYNK_ENGINE_KEY", result.stderr)
+
     def test_takes_the_key_out_of_the_environment(self) -> None:
         environ = {"VOISYNK_ENGINE_KEY": "abc", "OTHER": "x"}
         self.assertEqual(server.take_key(environ), "abc")
