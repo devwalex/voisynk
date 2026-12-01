@@ -1483,3 +1483,21 @@ Spec: `docs/superpowers/specs/2026-12-01-bar-panel-design.md`; plan: `docs/super
 With `can_become_key_window: false`, highlighting works again and the menus open on the first click. Nothing in the app focuses the panel.
 
 **The other choice,** Voisynk's own drawn menus instead of native ones, wasn't needed: it would have been more code, and the menus would no longer be macOS's own.
+
+# 47. The disk image shows how to install Voisynk (2026-12-01)
+
+Spec: `docs/superpowers/specs/2026-12-01-designed-dmg-design.md`; plan: `docs/superpowers/plans/2026-12-01-designed-dmg.md`. Launch item #14.
+
+**Before:** `package.sh` made the `.dmg` with `hdiutil` from a folder holding the app and a link to Applications. Opened, it showed a plain Finder window with the two icons wherever Finder put them.
+
+**Now:** a 660 × 400 window with no toolbar or sidebar: Voisynk on the left, Applications on the right, a brand-blue arrow between them and "Drag Voisynk into Applications" under them, on a light wash (the user chose this look from three). The disk's own icon is Voisynk's.
+
+- **The picture:** `assets/brand/dmg/background.svg`, rendered to `background.png` and `@2x` and committed; joined into one Retina TIFF in the image.
+- **The layout: dmgbuild 2.0.0** (MIT; `ds_store` and `mac_alias`, same author, MIT), pinned with hashes in `apps/desktop/dmg/uv.lock` and run with the pinned uv. It writes Finder's window settings (`.DS_Store`) itself, so nothing scripts Finder and no Automation permission is asked. It copies the app with `ditto`, which keeps its signature. It runs at build time only: nothing of it ships, so `THIRD_PARTY_NOTICES.txt` doesn't change.
+- **`scripts/make-dmg.sh`** makes the image, then mounts it read-only and checks it: the app's signature verifies (`codesign --verify --deep --strict`, its reason printed if not), Applications links to `/Applications`, and the layout, the Retina background and the disk icon are there. Every failure ends in one plain line. `package.sh` calls it; it also runs alone on an app already built (a trailing slash on the app's path is fine). `make-dmg.test.sh` runs it on a stand-in app, signed and tampered, and checks nothing is left mounted.
+
+**Turned down:**
+- Scripting Finder (Tauri's dmg bundler, `create-dmg`): times out without the Automation permission (§23).
+- A `.DS_Store` arranged once by hand and committed: no dependency, but a binary nobody can review, which breaks silently if the volume name or picture path changes, and is redone by hand.
+
+**Checked on the user's Mac:** RESULT_OF_TASK_5
