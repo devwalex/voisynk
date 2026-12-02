@@ -90,8 +90,13 @@ Once, before the first release:
 1. The update key, which signs every update (copies of Voisynk accept only updates signed with it):
    ```bash
    npx tauri signer generate -w ~/.tauri/voisynk-updater.key          # asks for a password
-   security add-generic-password -s voisynk-updater-key -a "$USER" -w  # asks for that password again
+   security add-generic-password -T "" -s voisynk-updater-key -a "$USER" -w  # asks for that password again
    ```
+   Paste the password from a password manager at all four prompts: a typo at a hidden prompt makes a key whose password no one knows. `-T ""` trusts no program with the saved password: each time something reads it (the release, the check below), macOS asks first. Click **Allow**, not Always Allow, which would trust that program from then on; deny a request you didn't expect. Check that the key and the saved password match (it prints MATCH):
+   ```bash
+   echo test > /tmp/vk-test.txt && TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(security find-generic-password -s voisynk-updater-key -w)" npx tauri signer sign -f ~/.tauri/voisynk-updater.key /tmp/vk-test.txt >/dev/null 2>&1 && echo MATCH || echo "NO MATCH"
+   ```
+   Don't open the key file in an editor: an editor with an assistant may pass what's open or selected along. To replace a key, add `-f` to `generate` and `-U` to `security add-generic-password`.
    Its public half, `~/.tauri/voisynk-updater.key.pub`, goes in `apps/desktop/src-tauri/tauri.conf.json` (`plugins.updater.pubkey`) through a PR. **Back up the key file and its password**, in a password manager: if they're lost, no installed copy can update itself again, and everyone has to download the new version by hand.
 2. A GitHub token: GitHub → Settings → Developer settings → Fine-grained tokens → Generate new token, with access to `devwalex/voisynk` only, the permission Contents: Read and write, and an expiry date. Then:
    ```bash

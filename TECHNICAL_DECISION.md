@@ -1517,3 +1517,24 @@ Spec: `docs/superpowers/specs/2026-12-01-designed-dmg-design.md`; plan: `docs/su
 **Found by eye:** Finder counts the title bar (31 points on macOS 26) inside dmgbuild's window height, so a 400-point window cut the line under the icons off. The window is 431 points tall. Finder also shows its path bar (27 points) to someone who turned it on for every window, as the user has; the line, at 350, stays clear of it.
 
 **Checked on the user's Mac:** a full `package.sh` build (signed "Voisynk Local", not notarized: no Apple credentials yet), its checks passing; the window in Dark and Light Mode: the picture sharp, the icons on the arrow's ends, the names and the line readable; a drag into Applications (the installed copy is the build's, same code hash), and Voisynk running from the build. `make-dmg.test.sh` passes.
+
+# 48. A new update key (2026-12-02)
+
+The update key signs every update; copies of Voisynk accept only updates signed with it. The old key (id `B00B5751DB8A3744`) and its password were printed in a debugging log on 2026-11-26, so anyone with that log could have signed an update. Launch item 10: a new key before the first release.
+
+**What changed:** the new key (id `9A9AAEDE9BBE8E03`) replaces it, and `plugins.updater.pubkey` in `tauri.conf.json` is its public half. Nothing was ever published with the old key (no release, no tag), so no installed copy trusts it and none is cut off.
+
+**How it was made:** the user made it in their own Terminal, outside any Claude session, and the password went straight into the keychain (`voisynk-updater-key`), never through a session. The checks used only the public half and a test signing that read the password from the keychain without printing it.
+
+- **A test signing came first:** it signed a file with the key and the saved password, and the signature carried the new key's id.
+- **Then a local release check** (`npm run release -- --local`): it built and signed the update, and the release script's own check confirmed the signature is by the key in `tauri.conf.json`.
+
+**What went wrong on the way:**
+- **The first new key's contents reached a session:** the key file was open and selected in VS Code, which passes the selection along. It was protected by its password, but it was made again anyway.
+- **The second didn't match its saved password:** most likely a typo at a hidden prompt. It was made again, with the password pasted from the password manager.
+
+**The saved password asks before it's read.** The file is readable only by the user, and it's locked with the password, but macOS doesn't guard `~/.tauri`: any program the user runs can copy the file. The password was the real lock, and it wasn't one: saved with `security add-generic-password`, it trusted the `security` tool, so any program running `security find-generic-password -w` got it with no prompt. It's now saved with `-T ""`, which trusts no program, so every read shows a macOS dialog. The release's signing is one such read: click Allow, not Always Allow.
+
+DEVELOPMENT.md now says to paste the password, to check that it matches, to save it with `-T ""`, and not to open the key file in an editor.
+
+The old key's files (`~/.tauri/voisynk-updater.key.old`, `.pub.old`) are deleted once this is merged.
