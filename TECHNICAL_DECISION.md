@@ -1533,6 +1533,8 @@ The update key signs every update; copies of Voisynk accept only updates signed 
 - **The first new key's contents reached a session:** the key file was open and selected in VS Code, which passes the selection along. It was protected by its password, but it was made again anyway.
 - **The second didn't match its saved password:** most likely a typo at a hidden prompt. It was made again, with the password pasted from the password manager.
 
-DEVELOPMENT.md now says to paste the password, to check that it matches, and not to open the key file in an editor.
+**The saved password asks before it's read.** The file is readable only by the user, and it's locked with the password, but macOS doesn't guard `~/.tauri`: any program the user runs can copy the file. The password was the real lock, and it wasn't one: saved with `security add-generic-password`, it trusted the `security` tool, so any program running `security find-generic-password -w` got it with no prompt. It's now saved with `-T ""`, which trusts no program, so every read shows a macOS dialog. The release's signing is one such read: click Allow, not Always Allow.
+
+DEVELOPMENT.md now says to paste the password, to check that it matches, to save it with `-T ""`, and not to open the key file in an editor.
 
 The old key's files (`~/.tauri/voisynk-updater.key.old`, `.pub.old`) are deleted once this is merged.
