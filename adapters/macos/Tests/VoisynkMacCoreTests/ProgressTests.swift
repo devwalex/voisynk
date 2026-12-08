@@ -14,18 +14,23 @@ final class ProgressTests: XCTestCase {
     }
 
     func testSaysItIsRecognising() {
-        XCTAssertEqual(CaptureProgress.recognising, "capture-text: recognising the text")
+        XCTAssertEqual(CaptureProgress.recognising(mode: "accurate"), "capture-text: recognising the text (accurate)")
+        XCTAssertEqual(CaptureProgress.recognising(mode: "fast"), "capture-text: recognising the text (fast)")
+    }
+
+    func testSaysItIsFallingBack() {
+        XCTAssertEqual(CaptureProgress.fallingBack(after: 5), "capture-text: accurate didn't finish in 5 s, trying fast")
     }
 
     func testCountsTheLinesRecognised() {
-        XCTAssertEqual(CaptureProgress.recognised(lines: 3, seconds: 0.524), "capture-text: recognised 3 lines in 0.52 s")
-        XCTAssertEqual(CaptureProgress.recognised(lines: 1, seconds: 0.5), "capture-text: recognised 1 line in 0.50 s")
-        XCTAssertEqual(CaptureProgress.recognised(lines: 0, seconds: 0.5), "capture-text: recognised 0 lines in 0.50 s")
+        XCTAssertEqual(CaptureProgress.recognised(lines: 3, seconds: 0.524, mode: "fast"), "capture-text: recognised 3 lines in 0.52 s (fast)")
+        XCTAssertEqual(CaptureProgress.recognised(lines: 1, seconds: 0.5, mode: "accurate"), "capture-text: recognised 1 line in 0.50 s (accurate)")
+        XCTAssertEqual(CaptureProgress.recognised(lines: 0, seconds: 0.5, mode: "fast"), "capture-text: recognised 0 lines in 0.50 s (fast)")
     }
 
     func testNeverCarriesAnyText() {
         // Only numbers go in: the formats take no string.
-        for line in [CaptureProgress.taking(width: 1, height: 1), CaptureProgress.recognised(lines: 2, seconds: 1)] {
+        for line in [CaptureProgress.taking(width: 1, height: 1), CaptureProgress.recognised(lines: 2, seconds: 1, mode: "fast")] {
             XCTAssertFalse(line.contains("\n"))
         }
     }

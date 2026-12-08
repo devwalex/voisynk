@@ -1,6 +1,8 @@
-// voisynk-mac: the desktop app's macOS helper. Each command but highlight prints one line of JSON and exits:
+// voisynk-mac: the desktop app's macOS helper. Each command but highlight and check-recognition prints one line of JSON and exits:
 //   voisynk-mac selection                          the frontmost app's selected text, and where it is
 //   voisynk-mac capture-text --rect x,y,w,h        the text recognised in that part of the screen (on-device)
+//   voisynk-mac check-recognition                  how long Vision takes to read a sample sentence in each of its four
+//                                                  modes, as plain lines (for finding why recognition sticks)
 //   voisynk-mac permissions                        whether Accessibility and Screen Recording are granted
 //   voisynk-mac highlight                          one reading's in-place highlighting, lines of JSON both ways until
 //                                                  its input closes (Session.swift)
@@ -11,6 +13,7 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import ScreenCaptureKit
+import Vision
 import VoisynkMacCore
 
 @main
@@ -26,6 +29,8 @@ struct VoisynkMac {
                     throw Failure("Usage: voisynk-mac capture-text --rect x,y,width,height")
                 }
                 print(json(try await captureText(in: parseRect(args[2]))))
+            case "check-recognition":
+                checkRecognition()
             case "permissions":
                 print(json(PermissionsResult(
                     accessibility: AXIsProcessTrusted(), screenRecording: CGPreflightScreenCaptureAccess())))
@@ -41,7 +46,7 @@ struct VoisynkMac {
                 }
             default:
                 throw Failure(
-                    "Usage: voisynk-mac selection | capture-text --rect x,y,width,height | permissions | highlight"
+                    "Usage: voisynk-mac selection | capture-text --rect x,y,width,height | check-recognition | permissions | highlight"
                     + " | run-disclaimed /path/to/program [arguments…]")
             }
         } catch let failure as Failure {
@@ -169,6 +174,42 @@ func say(_ line: String) {
     FileHandle.standardError.write(Data((line + "\n").utf8))
 }
 
+/// One recognition attempt with a time budget: the result, or nil if Vision hadn't answered in `budget` seconds. Says
+/// the step and its time on stderr (never the text).
+func recognise(
+    _ image: CGImage, in rect: Bounds, level: VNRequestTextRecognitionLevel, correction: Bool, budget: TimeInterval
+) throws -> CaptureResult? {
+    let mode = level == .fast ? "fast" : "accurate"
+    say(CaptureProgress.recognising(mode: mode))
+    let started = Date()
+    guard let outcome = within(budget, { try recognizeText(in: image, area: rect, level: level, correction: correction) })
+    else { return nil }
+    let result = try outcome.get()
+    say(CaptureProgress.recognised(lines: result.lines, seconds: Date().timeIntervalSince(started), mode: mode))
+    return result
+}
+
+/// check-recognition: Vision reads a sentence drawn here, in each of the four modes, and the timings go to stdout, so
+/// a tester can show which mode sticks on their Mac. Needs no Screen Recording.
+func checkRecognition() {
+    print("macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+    let image = sampleTextImage()
+    let modes: [(name: String, level: VNRequestTextRecognitionLevel, correction: Bool)] = [
+        ("fast", .fast, false), ("fast + correction", .fast, true),
+        ("accurate", .accurate, false), ("accurate + correction", .accurate, true),
+    ]
+    for mode in modes {
+        let started = Date()
+        let outcome = within(20) { try recognizeText(in: image, level: mode.level, correction: mode.correction) }
+        let seconds = String(format: "%.2f", Date().timeIntervalSince(started))
+        switch outcome {
+        case nil: print("\(mode.name): didn't finish in 20 s")
+        case .failure(let error)?: print("\(mode.name): failed: \(error.localizedDescription)")
+        case .success(let result)?: print("\(mode.name): \(seconds) s, read \"\(result.text)\"")
+        }
+    }
+}
+
 func captureText(in rect: Bounds) async throws -> CaptureResult {
     guard CGPreflightScreenCaptureAccess() else {
         _ = CGRequestScreenCaptureAccess()  // shows macOS's prompt the first time
@@ -183,10 +224,16 @@ func captureText(in rect: Bounds) async throws -> CaptureResult {
         let image = try await SCScreenshotManager.captureImage(in: area)
         say(CaptureProgress.took(
             seconds: Date().timeIntervalSince(pictureStarted), pixelsWide: image.width, pixelsHigh: image.height))
-        say(CaptureProgress.recognising)
-        let recognitionStarted = Date()
-        let result = try recognizeText(in: image, area: rect)
-        say(CaptureProgress.recognised(lines: result.lines, seconds: Date().timeIntervalSince(recognitionStarted)))
+        // On a fresh macOS 27 the accurate pass has been seen never to return, so it gets 5 s, then the fast pass without
+        // language correction gets 8 s: both end inside the app's 15 s limit, and the helper can say what stuck.
+        let result = try recognise(image, in: rect, level: .accurate, correction: true, budget: 5)
+            ?? { () throws -> CaptureResult in
+                say(CaptureProgress.fallingBack(after: 5))
+                guard let fast = try recognise(image, in: rect, level: .fast, correction: false, budget: 8) else {
+                    throw Failure("Text recognition didn't finish: accurate in 5 s, fast in 8 s")
+                }
+                return fast
+            }()
         return result
     } catch let error as SCStreamError where error.code == .userDeclined {
         throw Failure.screenRecording

@@ -11,10 +11,16 @@ public enum CaptureProgress {
         "capture-text: took the picture in \(twoDecimals(seconds)) s (\(pixelsWide)×\(pixelsHigh) px)"
     }
 
-    public static let recognising = "capture-text: recognising the text"
+    public static func recognising(mode: String) -> String {
+        "capture-text: recognising the text (\(mode))"
+    }
 
-    public static func recognised(lines: Int, seconds: Double) -> String {
-        "capture-text: recognised \(lines) \(lines == 1 ? "line" : "lines") in \(twoDecimals(seconds)) s"
+    public static func fallingBack(after seconds: Int) -> String {
+        "capture-text: accurate didn't finish in \(seconds) s, trying fast"
+    }
+
+    public static func recognised(lines: Int, seconds: Double, mode: String) -> String {
+        "capture-text: recognised \(lines) \(lines == 1 ? "line" : "lines") in \(twoDecimals(seconds)) s (\(mode))"
     }
 
     private static func twoDecimals(_ seconds: Double) -> String {
