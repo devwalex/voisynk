@@ -57,6 +57,19 @@ pub struct CapturedWord {
     pub rects: Vec<Rect>,
 }
 
+/// What `voisynk-mac warm-recognition` returns: how long the accurate text recognition took on a sample sentence.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Warm {
+    pub seconds: f64,
+}
+
+/// How long the warm-up may take before it's stopped. The first time on a Mac, macOS prepares the accurate model,
+/// which may be a download, and it seems to progress only while a process keeps waiting, so it gets a long time.
+pub const WARM_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// How long a pick from screen waits for a running warm-up before it reads with the fast pass instead.
+pub const PICK_WAIT: Duration = Duration::from_secs(60);
+
 /// What `voisynk-mac permissions` returns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,6 +176,13 @@ pub const PERMISSIONS_FAILED: &str = "Couldn't check the permissions. Try again.
 pub fn run<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str], shown: &str, log: &dyn Fn(&str)) -> Result<T, HelperError> {
     let path = helper.as_ref().map_err(|error| HelperError::Failed { error: error.clone() })?;
     attempt(path, args, TIME_LIMIT).map_err(|error| plainly(error, shown, args, log))
+}
+
+/// Run the helper at `helper` with `args`, stopping it after `limit`: its result, or its failure in its own words, for
+/// the log. For work the user isn't waiting on (the warm-up), whose failure no window shows.
+pub fn run_within<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str], limit: Duration) -> Result<T, HelperError> {
+    let path = helper.as_ref().map_err(|error| HelperError::Failed { error: error.clone() })?;
+    attempt(path, args, limit)
 }
 
 /// A helper failure for the windows: `shown` in place of the helper's words (a missing permission's are kept), which
@@ -392,6 +412,32 @@ mod tests {
         let script = stand_in("silent", "sleep 30");
         let result = attempt::<Capture>(&script, &["capture-text"], Duration::from_secs(1));
         assert_eq!(result, Err(HelperError::Failed { error: "The macOS helper didn't answer within 1 s, so it was stopped".into() }));
+    }
+
+    #[test]
+    fn reads_a_warm_up() {
+        let warm: Warm = parse(Some(0), r#"{"seconds":28.4}"#, "").unwrap();
+        assert_eq!(warm, Warm { seconds: 28.4 });
+    }
+
+    #[test]
+    fn runs_the_helper_within_a_limit_and_keeps_its_own_words() {
+        let answers = stand_in("warm", r#"echo '{"seconds":0.21}'"#);
+        assert_eq!(run_within::<Warm>(&Ok(answers), &["warm-recognition"], Duration::from_secs(5)), Ok(Warm { seconds: 0.21 }));
+        // A failure is in the helper's own words (for the log), not a window's sentence.
+        let failed = run_within::<Warm>(&Ok(PathBuf::from("/usr/bin/false")), &["warm-recognition"], Duration::from_secs(5));
+        assert_eq!(failed, Err(HelperError::Failed { error: "The macOS helper failed (exit code 1)".into() }));
+        let missing = run_within::<Warm>(&Err("Part of Voisynk is missing.".into()), &["warm-recognition"], Duration::from_secs(5));
+        assert_eq!(missing, Err(HelperError::Failed { error: "Part of Voisynk is missing.".into() }));
+        let slow = stand_in("warm-slow", "sleep 30");
+        let stopped = run_within::<Warm>(&Ok(slow), &["warm-recognition"], Duration::from_secs(1));
+        assert_eq!(stopped, Err(HelperError::Failed { error: "The macOS helper didn't answer within 1 s, so it was stopped".into() }));
+    }
+
+    #[test]
+    fn a_warm_up_gets_ten_minutes_and_a_pick_waits_a_minute_for_it() {
+        assert_eq!(WARM_LIMIT, Duration::from_secs(600));
+        assert_eq!(PICK_WAIT, Duration::from_secs(60));
     }
 
     #[test]
