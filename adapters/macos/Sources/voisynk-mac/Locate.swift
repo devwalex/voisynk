@@ -193,8 +193,8 @@ let switchWait: TimeInterval = 3
 /// Find the words in the front app's focused element, setting a Chromium switch when no way places them (or when the
 /// app reports no focused element: an Electron app may have none until its tree is built), asked again every 0.25 s
 /// for up to 3 s. A switch that doesn't help is set back at once; the one that helps is returned, to be set back when
-/// the session ends. When every switch is refused, it still waits the same 3 s, because the app builds its tree once
-/// asked; nothing was set then, so nothing is returned to set back. The reason for not placing them says what each
+/// the session ends. When every switch is refused and the app reports no focused element, it still waits the same 3 s,
+/// because Chrome builds its tree once asked; nothing was set then, so nothing is returned to set back. The reason for not placing them says what each
 /// switch did.
 @MainActor
 func locate(_ application: AXUIElement, text: String) -> (Attempt, Switch?) {
@@ -225,9 +225,11 @@ func locate(_ application: AXUIElement, text: String) -> (Attempt, Switch?) {
         AXUIElementSetAttributeValue(application, name as CFString, was ? kCFBooleanTrue : kCFBooleanFalse)
         tried.append("\(name) didn't help")
     }
-    if tried.allSatisfy({ $0.hasSuffix("refused") }) {
+    if tried.allSatisfy({ $0.hasSuffix("refused") }), focusedElement(of: application) == nil {
         // Refused, but asked: Chrome builds its tree by itself a moment after an assistive app asks (it placed the same
-        // text 26 s later in the clean-Mac test). Wait for it as after a switch that was accepted.
+        // text 26 s later in the clean-Mac test). Wait for it as after a switch that was accepted. Only while the app
+        // reports no focused element: other apps refuse Chromium's switches too, and one whose words just aren't found
+        // mustn't wait 3 s at every reading.
         let deadline = Date(timeIntervalSinceNow: switchWait)
         repeat {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
