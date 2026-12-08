@@ -71,6 +71,10 @@ struct AppState {
     highlight_generation: AtomicU64,
     /// The reading of Voisynk's own window whose words go to setup's Try it sentence instead of the helper (try_it.rs).
     try_it: Mutex<Option<TryItSession>>,
+    /// The accurate text recognition got stuck (or failed) on a pick and the fast one answered: later picks ask for fast
+    /// only, so just the first one waits for it. Kept in memory only, so a macOS update that mends the accurate pass is
+    /// used again from the next launch.
+    recognition_fast: AtomicBool,
     /// The panel was placed in a bottom corner or above the picked text: it keeps its bottom edge as it resizes.
     panel_grows_up: AtomicBool,
     /// The panel was placed in a right corner: it keeps its right edge as it resizes.
@@ -1228,9 +1232,14 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
     thread::spawn(move || {
         let _reading = reading;
         thread::sleep(Duration::from_millis(150)); // let the overlay leave the screen before capturing it
-        let arg = format!("{},{},{},{}", area.x, area.y, area.width, area.height);
-        match run_helper::<Capture>(&app, &["capture-text", "--rect", &arg], helper::SCREEN_FAILED, Kind::HelperScreen) {
+        let fast = app.state::<AppState>().recognition_fast.load(Ordering::SeqCst);
+        let args = helper::capture_args(&area, fast);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        match run_helper::<Capture>(&app, &args, helper::SCREEN_FAILED, Kind::HelperScreen) {
             Ok(capture) => {
+                if capture.fell_back && !app.state::<AppState>().recognition_fast.swap(true, Ordering::SeqCst) {
+                    log_detail(&app, "Pick from screen: accurate text recognition didn't answer on this Mac; using fast recognition until Voisynk restarts");
+                }
                 end_highlight(&app);
                 // Highlighted on the screen, where text recognition saw the words, when it gave their rectangles.
                 let session = if capture.words.is_empty() { None } else { new_highlight(&app, &capture.text) };
@@ -1584,6 +1593,7 @@ pub fn run() {
                 try_it: Mutex::new(None),
                 panel_grows_up: AtomicBool::new(false),
                 panel_grows_left: AtomicBool::new(false),
+                recognition_fast: AtomicBool::new(false),
                 bar_size: Mutex::new(BAR_SIZE),
                 shortcuts: Mutex::new(Registry::default()),
                 read_item,

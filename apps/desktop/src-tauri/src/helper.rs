@@ -30,6 +30,22 @@ pub struct Capture {
     /// Each word of `text` and where it is on the screen, for highlighting it there.
     #[serde(default)]
     pub words: Vec<CapturedWord>,
+    /// The accurate pass got stuck or failed on this Mac and the fast one answered (false from an older helper).
+    #[serde(default, rename = "fellBack")]
+    pub fell_back: bool,
+}
+
+/// `voisynk-mac capture-text`'s arguments for `area` (screen points), with `--fast` to skip the accurate pass.
+pub fn capture_args(area: &Rect, fast: bool) -> Vec<String> {
+    let mut args = vec![
+        "capture-text".to_string(),
+        "--rect".to_string(),
+        format!("{},{},{},{}", area.x, area.y, area.width, area.height),
+    ];
+    if fast {
+        args.push("--fast".to_string());
+    }
+    args
 }
 
 /// A word of a capture's text: its start and end in the text (UTF-16 units) and its rectangles on the screen (two for
@@ -240,6 +256,24 @@ mod tests {
         // An older helper doesn't give the words.
         let older: Capture = parse(Some(0), r#"{"lines":1,"text":"Hi"}"#, "").unwrap();
         assert!(older.words.is_empty());
+    }
+
+    #[test]
+    fn reads_whether_a_capture_fell_back() {
+        let fell_back: Capture = parse(Some(0), r#"{"fellBack":true,"lines":0,"text":"","words":[]}"#, "").unwrap();
+        assert!(fell_back.fell_back);
+        let accurate: Capture = parse(Some(0), r#"{"fellBack":false,"lines":0,"text":"","words":[]}"#, "").unwrap();
+        assert!(!accurate.fell_back);
+        // An older helper doesn't say.
+        let older: Capture = parse(Some(0), r#"{"lines":1,"text":"Hi"}"#, "").unwrap();
+        assert!(!older.fell_back);
+    }
+
+    #[test]
+    fn asks_for_the_area_and_for_fast_when_set() {
+        let area = Rect { x: 10.0, y: 20.5, width: 300.0, height: 40.0 };
+        assert_eq!(capture_args(&area, false), ["capture-text", "--rect", "10,20.5,300,40"]);
+        assert_eq!(capture_args(&area, true), ["capture-text", "--rect", "10,20.5,300,40", "--fast"]);
     }
 
     #[test]
