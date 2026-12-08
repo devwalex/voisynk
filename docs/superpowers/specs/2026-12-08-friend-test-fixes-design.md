@@ -44,3 +44,29 @@
   - quit Chrome fully, open it, select text and press ⌥Space: the highlight is in Chrome on the first reading;
   - pick from screen still works.
 - **On the friend's Mac** (a new build): pick from screen again; the log line shows which step it stopped at.
+
+## 3. Pick from screen: the text recognition never finishes on macOS 27 (found by §2's log)
+
+**The friend's log:** "Its last words: capture-text: taking the picture (354×275 pt) / capture-text: took the picture in 0.08 s (712×552 px) / capture-text: recognising the text".
+- The picture is fine. `VNRecognizeTextRequest` (`.accurate`, `usesLanguageCorrection = true`) never returns on that Mac.
+- On macOS 26.4 it returns in well under a second.
+
+**The fix: a time budget and a fallback.**
+- **The thorough try:** `.accurate` with language correction, as today, gets **5 s**.
+- **If it hasn't returned:** the helper leaves it, because a stuck perform can't be interrupted, so it's left on its thread and the process exits after answering. It then tries **`.fast` without language correction** for up to **8 s**.
+- **If neither returns,** the helper fails with its own words ("Text recognition didn't finish: accurate in 5 s, fast in 8 s") rather than being stopped at the app's 15 s limit. 0.1 s + 5 s + 8 s stays under 15 s.
+- **Progress lines:**
+  - `capture-text: recognising the text (accurate)`
+  - `capture-text: accurate didn't finish in 5 s, trying fast`
+  - `capture-text: recognised N lines in X s (accurate|fast)`
+- **The budget runner** is a pure, generic function in VoisynkMacCore (run a closure on its own thread, and give up waiting after N s), tested with a slow closure.
+
+**A diagnostic: `voisynk-mac check-recognition`.**
+- **What it reads:** it draws a sample sentence ("The quick brown fox jumps over the lazy dog") into an image, so it needs no Screen Recording.
+- **What it tries:** recognition in four modes, each with a 20 s budget, in this order:
+  1. fast;
+  2. fast with correction;
+  3. accurate;
+  4. accurate with correction (the one known to stick, so last, where it can't hold up the others).
+- **What it prints:** one line per mode, with its seconds and the text it read, or "didn't finish in 20 s". It also prints the macOS version.
+- **Safe to print:** the sample sentence is the only text involved, never the user's.

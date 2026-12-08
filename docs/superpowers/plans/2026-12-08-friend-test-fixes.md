@@ -103,3 +103,62 @@ public enum CaptureProgress {
 ### Task 4: Checks and the decision log (controller)
 
 - [ ] All suites. Decision log §49. The user's Mac check, then the friend's.
+
+### Task 5: Recognition with a time budget and a fallback, and `check-recognition` (Swift)
+
+(Added after the friend's second log; the spec's section 3.) Baseline: Swift 152.
+
+**Files:**
+- Modify: `adapters/macos/Sources/VoisynkMacCore/Recognize.swift`: `recognizeText(in:area:)` gains parameters `level: VNRequestTextRecognitionLevel = .accurate, correction: Bool = true`, so existing callers are unchanged.
+- Create: `adapters/macos/Sources/VoisynkMacCore/Within.swift`, with tests.
+- Modify: `adapters/macos/Sources/VoisynkMacCore/Progress.swift` and its tests: the mode in `recognising` and `recognised`, plus a new `fallingBack(after:)` line.
+- Modify: `adapters/macos/Sources/voisynk-mac/VoisynkMac.swift`: `captureText`, and a new `check-recognition` case in the switch and in the usage text and header comment.
+
+- [ ] **Step 1: The budget runner, test first:**
+
+```swift
+/// Runs `work` on a thread of its own and waits for it at most `seconds`: its result, or nil if it hasn't finished. A
+/// `work` that never returns is left running (Vision's perform can't be interrupted); a one-shot helper exits after
+/// answering, which ends it.
+public func within<T>(_ seconds: TimeInterval, _ work: @escaping @Sendable () throws -> T) -> Result<T, Error>?
+```
+
+  - Implement it with a `Thread` (or `DispatchQueue.global().async`) and a `DispatchSemaphore` waited on with a timeout. The result lives in a lock-protected box (Swift 6 concurrency checking: make it compile cleanly, for example with `@unchecked Sendable` and an `NSLock`).
+  - **Tests:**
+    - a quick closure returns `.success`;
+    - a closure that throws returns `.failure`;
+    - a closure that sleeps 2 s, with a 0.2 s budget, returns nil within about 0.5 s.
+
+- [ ] **Step 2: Progress lines,** test first:
+  - `recognising(mode: "accurate")` gives "capture-text: recognising the text (accurate)";
+  - `fallingBack(after: 5)` gives "capture-text: accurate didn't finish in 5 s, trying fast";
+  - `recognised(lines:seconds:mode:)` gives "capture-text: recognised 3 lines in 0.52 s (fast)".
+  - Update the existing tests.
+
+- [ ] **Step 3: `captureText`.**
+  1. After the picture: say "recognising (accurate)", then `within(5) { try recognizeText(in: image, area: rect) }`.
+  2. If that gives nil: say `fallingBack(after: 5)`, then `within(8) { try recognizeText(in: image, area: rect, level: .fast, correction: false) }`.
+  3. If that gives nil too: `throw Failure("Text recognition didn't finish: accurate in 5 s, fast in 8 s")`.
+  - A `.failure(error)` rethrows the error.
+  - `CGImage` crossing into a `@Sendable` closure may need `nonisolated(unsafe) let` or a small Sendable wrapper. Choose the cleanest option that compiles under the package's Swift settings.
+
+- [ ] **Step 4: `check-recognition`.**
+  - **The sample image:** draw "The quick brown fox jumps over the lazy dog" in black, 48 pt system font, on white, about 1200×160 px. Use CoreGraphics and CoreText (`CTLineDraw`), with no AppKit window.
+  - **Then the four modes, in order,** each in `within(20)`:
+    1. fast without correction;
+    2. fast with correction;
+    3. accurate without correction;
+    4. accurate with correction.
+  - **The output** goes to stdout as plain lines, not JSON:
+    - first `macOS <ProcessInfo.operatingSystemVersionString>`;
+    - then one line per mode, for example `fast: 0.21 s, read "The quick brown fox jumps over the lazy dog"`, or `accurate + correction: didn't finish in 20 s`, or `fast + correction: failed: <error>`.
+  - **Exit 0** after the four lines.
+  - Put the image drawing in VoisynkMacCore as `sampleTextImage() -> CGImage`, with a test that it has the expected size and isn't blank.
+  - Optionally test that `recognizeText(in: sampleTextImage(), level: .fast, correction: false)` reads "quick brown fox"; this Mac's Vision works, so it's a useful check.
+
+- [ ] **Step 5: Checks.**
+  - Run `swift build -c release`, `swift test`, and then `.build/release/voisynk-mac check-recognition`, and paste its output into your report: on this Mac all four should finish.
+  - Also run `.build/release/voisynk-mac capture-text --rect 0,0,300,120`, and paste its stderr, which should show "(accurate)".
+  - Rust: `cargo build` gives 0 warnings. Rust doesn't change, but the app bundles the helper.
+
+- [ ] **Step 6: Commit:** `fix(helper): text recognition gets 5 s, then falls back to fast; check-recognition tries each mode`.
