@@ -1538,3 +1538,26 @@ The update key signs every update; copies of Voisynk accept only updates signed 
 DEVELOPMENT.md now says to paste the password, to check that it matches, to save it with `-T ""`, and not to open the key file in an editor.
 
 The old key's files (`~/.tauri/voisynk-updater.key.old`, `.pub.old`) are deleted once this is merged.
+
+# 49. What the first clean-Mac test found (2026-12-08)
+
+The first run on a Mac other than the developer's: a friend's MacBook on macOS 27, with a build signed with the local certificate (not notarized) and with Report. Setup, the voice download and readings in WhatsApp, Antigravity and Chrome worked. Two things didn't.
+
+**Chrome's first reading went to the panel.**
+- The log said "the app reports no focused element; AXManualAccessibility refused; AXEnhancedUserInterface refused".
+- `locate` waited for Chromium to build its Accessibility tree only after a switch was *accepted*. When both were refused, it gave up at once. But being asked is enough: Chrome builds the tree by itself, and the same text was placed 26 s later.
+- **The fix:** when every switch is refused and the app still reports no focused element, `locate` waits the same 3 s. It's limited to "no focused element" because other apps refuse Chromium's switches too, and an app whose words just aren't found mustn't wait 3 s at every reading.
+
+**Pick from screen never answered.**
+- Every `capture-text` was stopped at the 15 s limit.
+- The permission check had passed. macOS 27's "bypass the system private window picker" prompt showed once and was allowed quickly, and later picks still failed.
+- It works on macOS 26.4.
+- Either the screenshot (`SCScreenshotManager.captureImage(in:)`) or the text recognition (`VNRecognizeTextRequest`, `.accurate`, which may wait for an on-demand model on a fresh Mac) waits. The app couldn't tell which, because it dropped a stopped helper's stderr.
+
+**First, the log says which step:**
+- `capture-text` writes a line before and after each step to stderr, with sizes and seconds only, never text (`CaptureProgress`).
+- `helper.rs` keeps a stopped helper's last stderr lines in its failure ("Its last words: …"). It reads them from a buffer that its reader thread fills as it goes, because a child of the helper may hold the pipe open after the helper is killed.
+
+The fix follows the next run on that Mac.
+
+**Also found:** the .dmg shows macOS's generic disk-image icon (to do later).
