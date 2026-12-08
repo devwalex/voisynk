@@ -237,3 +237,72 @@ public func runChild(_ executable: URL, _ arguments: [String], input: Data, with
 ```
 fix(helper): the accurate pass runs in a child process (it can stick on macOS 27); fast after a stuck one; the app remembers it for the session
 ```
+
+### Task 7: Warm-up at launch; a pick waits for it (spec §5)
+
+**Swift (`adapters/macos`):**
+- [ ] **Step 1, test first:** `WarmResult { seconds: Double }` (Codable, Equatable) in `VoisynkMacCore/Output.swift`. Its JSON is `{"seconds":0.21}`, tested like the other results.
+- [ ] **Step 2: `warm-recognition` in `VoisynkMac.swift`.**
+  - It runs `recognizeText(in: sampleTextImage())` (accurate + correction, the pick's mode) in-process, with no budget; the app kills it if it sticks.
+  - It prints `json(WarmResult(seconds:))`.
+  - It prints no text on stdout or stderr.
+  - Add it to the header comment and the usage line.
+  - By hand: `.build/release/voisynk-mac warm-recognition` gives `{"seconds":…}`.
+
+**Rust (`apps/desktop/src-tauri`):**
+- [ ] **Step 3, test first: a new module `recognition.rs`,** holding the warm-up's state and no Tauri:
+  ```rust
+  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+  pub enum Warmth { NotStarted, Warming, Ready, TimedOut, Failed }
+  pub struct Recognition { state: Mutex<Warmth>, changed: Condvar }
+  impl Recognition {
+      pub fn new() -> Self;                         // NotStarted
+      /// NotStarted, TimedOut or Failed → Warming, and true: the caller starts a warm-up. Warming or Ready: false.
+      pub fn begin(&self) -> bool;
+      /// Warming → `outcome` (Ready, TimedOut or Failed), and wakes every waiter.
+      pub fn finish(&self, outcome: Warmth);
+      /// While Warming, wait at most `limit` (Condvar::wait_timeout_while); the state then.
+      pub fn wait(&self, limit: Duration) -> Warmth;
+      pub fn state(&self) -> Warmth;
+  }
+  ```
+  - Tests:
+    - `begin` is true once, then false while Warming;
+    - false when Ready;
+    - true again after TimedOut and after Failed;
+    - `wait` returns Ready at once when another thread finishes before the limit (and well before it ends);
+    - `wait` returns Warming after a short limit;
+    - `wait` returns at once when not Warming.
+- [ ] **Step 4: `helper.rs`.**
+  - `Warm { seconds: f64 }` (Deserialize), with a parse test.
+  - `pub const WARM_LIMIT: Duration = 10 min` and `pub const PICK_WAIT: Duration = 60 s`.
+  - A way to run the helper with a given limit: `attempt` with `limit` already exists, so make a `pub fn run_within`, or similar, that doesn't route errors to the windows.
+- [ ] **Step 5: `lib.rs`, the warm-up.**
+  - `AppState.recognition: Recognition` replaces `recognition_fast`.
+  - `fn warm_recognition(app: &AppHandle)`: if `recognition.begin()`, a thread runs `warm-recognition` within `WARM_LIMIT`:
+    - **Ok:** `finish(Ready)`. When it took 2 s or more, `log_detail("Text recognition got ready in {:.1} s")`.
+    - **Err after `WARM_LIMIT` had passed** (measured with `Instant`): `finish(TimedOut)`, and log "Text recognition wasn't ready after 10 minutes; the next pick from screen tries again".
+    - **Any other Err:** `finish(Failed)`, and log "Text recognition couldn't get ready: {error}".
+    - **Never** a panel error or a Report error for the warm-up.
+  - Call it once at launch, in `run()`'s setup, next to the other start-up work, whatever setup's state.
+- [ ] **Step 6: `lib.rs`, `picker_done`'s thread,** after the 150 ms sleep:
+  1. `warm_recognition(&app)`. It starts one only if none is running or done.
+  2. If `recognition.state() == Warming`:
+     - `emit_to("panel", "waiting", "Getting ready to read the screen (first time only)…")`;
+     - bring the panel back, the way a pick's reading does.
+  3. `let fast = recognition.wait(PICK_WAIT) == Warming;` When `fast`, `log_detail("Pick from screen: text recognition still wasn't ready after 60 s; used fast recognition for this pick")`.
+  4. `capture_args(&area, fast)` as now.
+  5. On `capture.fell_back`, every time: `log_detail("Pick from screen: accurate text recognition didn't answer in 5 s; used fast recognition for this pick")`.
+  - Remove the once-only line and `recognition_fast`.
+- [ ] **Step 7: Panel (`src/panel/Panel.tsx`), the "waiting" event.**
+  - It shows its string the way a notice does, but with no 2 s timer, so the panel doesn't go away.
+  - It's cleared by `read`, `notice` or `helper-error`.
+  - Test it the way the panel's notices are tested, via a pure function if the component can't be.
+- [ ] **Step 8: Checks.**
+  - Swift tests;
+  - `cargo test` twice;
+  - `cargo build --release`, with 0 warnings;
+  - `npm test`, which was 607 before;
+  - `npx tsc --noEmit` in apps/desktop if the repo uses it.
+  - **By hand,** with a temporary, uncommitted patch: make `warm-recognition` sleep 20 s, then show, with a small Rust or shell harness or a test, that `wait(PICK_WAIT)` returns Ready after about 20 s. Restore it.
+  - Commit with no trailer and no attribution.

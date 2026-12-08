@@ -100,3 +100,29 @@ Yet in `capture-text` the fast pass, run *after* the stuck accurate one, also di
     5. accurate;
     6. accurate + correction.
   - **Each mode runs in a child process of its own** (`check-recognition --mode <name>`), with a 20 s limit, so one that sticks can't block the next.
+
+## 5. The accurate pass was getting ready, not broken (found by the next `check-recognition` runs)
+
+**On the friend's Mac, the next runs showed:**
+- **First run:** accurate didn't finish in 20 s, then accurate + correction, in the same process, answered in 7.58 s.
+- **Every run after:** all four modes answered in under 0.25 s, each in a fresh process, and pick from screen worked in the app.
+
+So macOS was preparing the accurate model the first time it was asked; once ready, it stays ready for every process. It's either a download or a first-time local preparation, and Apple doesn't document which. It seems to progress only while a process keeps waiting: the earlier helpers, stopped at 5 s or 15 s, may have interrupted it every time.
+
+The first pick after it became ready used the fast pass. Its text was jumbled ("I project from Google Al Studio. development in this workspace…") and its highlight loose. **The fast pass is a bad experience, so a pick waits for the accurate one instead.**
+
+**The design:**
+- **Warm-up:** `voisynk-mac warm-recognition` runs the accurate pass with correction (the pick's mode) on the sample sentence, in its own process, with no budget. It answers `{"seconds": 0.21}`. It needs no Screen Recording.
+  - The app starts it in the background at every launch. The first launch is when setup shows, so on a first install it runs during setup, next to the voice download. Nothing new shows in setup.
+  - The app gives it 10 minutes. A pick never stops it.
+  - The log says how long it took when that was 2 s or more ("Text recognition got ready in 28.4 s"). It also says when it timed out or failed. A normal launch adds nothing.
+  - It isn't remembered across launches, so a macOS update that resets the model is caught at the next launch.
+- **A pick from screen:**
+  - **Warm-up done:** the pick runs as now. The accurate pass runs in a child and is killed after 5 s, then fast. That fallback stays only as a safety net.
+  - **Warm-up still running:** the pick waits up to 60 s for it. Meanwhile the panel shows "Getting ready to read the screen (first time only)…", which stays until the reading (or a notice, or an error) arrives.
+    - Ready in time: the pick runs as above.
+    - Still not ready: the pick passes `--fast`, which gives rough text but a working pick. The log says so. The warm-up keeps running.
+  - **Warm-up timed out or failed:** the pick starts a new one, then waits as above.
+  - The pick doesn't start a second accurate pass beside a running warm-up. Vision allows only a few at once, and one waiting on the model is no help.
+- **Removed:** the session memory (`recognition_fast`, "using fast recognition until Voisynk restarts"). Every fallback is now logged, for that pick only.
+- **Kept:** the 5 s child and fast fallback, `--fast`, `fellBack`, the progress lines, and `check-recognition` with its six modes.
