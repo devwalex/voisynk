@@ -1,0 +1,23 @@
+import Foundation
+
+/// capture-text's progress, for stderr: sizes and seconds only, never the text (the app adds the last lines to the log
+/// when it stops a helper that didn't answer, so the log says which step it waited on).
+public enum CaptureProgress {
+    public static func taking(width: Double, height: Double) -> String {
+        "capture-text: taking the picture (\(Int(width.rounded()))×\(Int(height.rounded())) pt)"
+    }
+
+    public static func took(seconds: Double, pixelsWide: Int, pixelsHigh: Int) -> String {
+        "capture-text: took the picture in \(twoDecimals(seconds)) s (\(pixelsWide)×\(pixelsHigh) px)"
+    }
+
+    public static let recognising = "capture-text: recognising the text"
+
+    public static func recognised(lines: Int, seconds: Double) -> String {
+        "capture-text: recognised \(lines) \(lines == 1 ? "line" : "lines") in \(twoDecimals(seconds)) s"
+    }
+
+    private static func twoDecimals(_ seconds: Double) -> String {
+        String(format: "%.2f", seconds)
+    }
+}

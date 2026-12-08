@@ -164,6 +164,11 @@ func keysTypedWithCommand() -> [UInt16: String] {
 
 // MARK: - capture-text
 
+/// One progress line on stderr; stdout stays only the JSON answer.
+func say(_ line: String) {
+    FileHandle.standardError.write(Data((line + "\n").utf8))
+}
+
 func captureText(in rect: Bounds) async throws -> CaptureResult {
     guard CGPreflightScreenCaptureAccess() else {
         _ = CGRequestScreenCaptureAccess()  // shows macOS's prompt the first time
@@ -171,7 +176,18 @@ func captureText(in rect: Bounds) async throws -> CaptureResult {
     }
     let area = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
     do {
-        return try recognizeText(in: try await SCScreenshotManager.captureImage(in: area), area: rect)
+        // Each step says so on stderr (sizes and seconds only): if the app has to stop this helper, its log shows which
+        // step it was waiting on.
+        say(CaptureProgress.taking(width: rect.width, height: rect.height))
+        let pictureStarted = Date()
+        let image = try await SCScreenshotManager.captureImage(in: area)
+        say(CaptureProgress.took(
+            seconds: Date().timeIntervalSince(pictureStarted), pixelsWide: image.width, pixelsHigh: image.height))
+        say(CaptureProgress.recognising)
+        let recognitionStarted = Date()
+        let result = try recognizeText(in: image, area: rect)
+        say(CaptureProgress.recognised(lines: result.lines, seconds: Date().timeIntervalSince(recognitionStarted)))
+        return result
     } catch let error as SCStreamError where error.code == .userDeclined {
         throw Failure.screenRecording
     }
