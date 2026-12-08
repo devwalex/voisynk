@@ -19,6 +19,11 @@ public enum CaptureProgress {
         "capture-text: accurate didn't finish in \(seconds) s, trying fast"
     }
 
+    /// `reason` is one of capture-text's own short phrases (how the child ended), never anything it read.
+    public static func accurateFailed(reason: String) -> String {
+        "capture-text: accurate failed (\(reason)), trying fast"
+    }
+
     public static func recognised(lines: Int, seconds: Double, mode: String) -> String {
         "capture-text: recognised \(lines) \(lines == 1 ? "line" : "lines") in \(twoDecimals(seconds)) s (\(mode))"
     }

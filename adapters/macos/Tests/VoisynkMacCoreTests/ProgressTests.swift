@@ -22,6 +22,11 @@ final class ProgressTests: XCTestCase {
         XCTAssertEqual(CaptureProgress.fallingBack(after: 5), "capture-text: accurate didn't finish in 5 s, trying fast")
     }
 
+    func testSaysWhyTheAccuratePassFailed() {
+        XCTAssertEqual(CaptureProgress.accurateFailed(reason: "it ended with status 1"),
+                       "capture-text: accurate failed (it ended with status 1), trying fast")
+    }
+
     func testCountsTheLinesRecognised() {
         XCTAssertEqual(CaptureProgress.recognised(lines: 3, seconds: 0.524, mode: "fast"), "capture-text: recognised 3 lines in 0.52 s (fast)")
         XCTAssertEqual(CaptureProgress.recognised(lines: 1, seconds: 0.5, mode: "accurate"), "capture-text: recognised 1 line in 0.50 s (accurate)")

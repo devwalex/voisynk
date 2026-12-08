@@ -112,6 +112,25 @@ final class OutputTests: XCTestCase {
         XCTAssertEqual(json(Failure("boom")), #"{"error":"boom"}"#)
     }
 
+    func testWritesWhetherACaptureFellBack() {
+        let fellBack = CaptureResult(text: "", lines: 0, words: [], fellBack: true)
+        XCTAssertEqual(json(fellBack), #"{"fellBack":true,"lines":0,"text":"","words":[]}"#)
+    }
+
+    func testReadsACaptureWithOrWithoutFellBack() throws {
+        // The recognize child's answer: written by this same code, but an answer without the key still reads.
+        let without = try JSONDecoder().decode(CaptureResult.self, from: Data(#"{"lines":1,"text":"Hi","words":[]}"#.utf8))
+        XCTAssertEqual(without, CaptureResult(text: "Hi", lines: 1, words: []))
+        XCTAssertFalse(without.fellBack)
+        let with = try JSONDecoder().decode(
+            CaptureResult.self, from: Data(#"{"fellBack":true,"lines":1,"text":"Hi","words":[]}"#.utf8))
+        XCTAssertTrue(with.fellBack)
+        let roundTrip = CaptureResult(text: "Hi", lines: 1, words: [
+            CapturedWord(start: 0, end: 2, rects: [Bounds(x: 1, y: 2, width: 3, height: 4)]),
+        ])
+        XCTAssertEqual(try JSONDecoder().decode(CaptureResult.self, from: Data(json(roundTrip).utf8)), roundTrip)
+    }
+
     func testParsesARect() throws {
         XCTAssertEqual(try parseRect("10, 20,300,40.5"), Bounds(x: 10, y: 20, width: 300, height: 40.5))
         XCTAssertThrowsError(try parseRect("10,20,0,40"))
