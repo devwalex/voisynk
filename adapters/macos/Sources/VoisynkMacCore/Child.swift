@@ -74,11 +74,12 @@ public func runChild(_ executable: URL, _ arguments: [String], input: Data, with
 /// from (absolute, links resolved), so neither the way it was started nor where it sits matters. Not
 /// `CommandLine.arguments[0]`, which is whatever the starter passed (a bare name found on PATH, or a path relative to
 /// a working folder); not `Bundle.main`, whose executable is, by its documented meaning, the bundle's, and the helper
-/// sits inside Voisynk.app beside the app's own executable.
+/// sits inside Voisynk.app beside the app's own executable. Nil if the kernel won't say: no guess, since a wrong one
+/// could start the app instead.
 public func ownExecutable() -> URL? {
     var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
     let length = proc_pidpath(getpid(), &buffer, UInt32(buffer.count))
-    guard length > 0 else { return Bundle.main.executableURL }
+    guard length > 0 else { return nil }
     return URL(fileURLWithPath: String(decoding: buffer.prefix(Int(length)), as: UTF8.self))
 }
 

@@ -1559,11 +1559,14 @@ The first run on a Mac other than the developer's: a friend's MacBook on macOS 2
 - `helper.rs` keeps a stopped helper's last stderr lines in its failure ("Its last words: …"). It reads them from a buffer that its reader thread fills as it goes, because a child of the helper may hold the pipe open after the helper is killed.
 
 **The next run on that Mac said which step:** "took the picture in 0.08 s", then "recognising the text", and nothing after it. So `VNRecognizeTextRequest` (`.accurate` with language correction) never returns there.
-- **The fix:** recognition runs in `within`, which gives up waiting after its budget. A stuck perform can't be interrupted, so it's left on its thread, and the one-shot helper ends it by exiting.
-  - The accurate pass gets 5 s.
-  - If it hasn't returned, the fast pass without correction gets 8 s.
-  - If neither returns, the helper fails in its own words, inside the app's 15 s limit.
-  - The log says which mode answered.
-- **To learn which part of macOS 27 sticks,** `voisynk-mac check-recognition` reads a sentence it draws itself (no Screen Recording needed) in the four modes, with each one's time. The tester runs it once in Terminal.
+- **A first fix didn't hold:** recognition ran in `within`, which gives up waiting after a budget (accurate 5 s, then fast 8 s), leaving a stuck perform on its thread. On that Mac the fast pass then didn't answer either ("accurate in 5 s, fast in 8 s").
+- **`check-recognition` said why:** run alone, each in a fresh process, fast answered in 0.40 s and 0.06 s, and accurate (with or without correction) didn't finish in 20 s. Fast works by itself; a stuck accurate pass holds up every later Vision request in the same process.
+- **The fix:** the accurate pass runs in a child, which can be killed.
+  - `capture-text` passes the picture to `voisynk-mac recognize` as PNG on its stdin. No file is written, since it holds what was on the screen. The child's JSON answer comes back on its stdout.
+  - The child gets 5 s, then it's stopped (SIGTERM, then SIGKILL), and the fast pass without correction runs in the helper itself, within 8 s. Both end inside the app's 15 s limit.
+  - The helper finds its own file with `proc_pidpath`. Not `CommandLine.arguments[0]`, which is whatever the starter passed. Not `Bundle.main`, whose executable is the app's.
+  - A fallback says so (`fellBack` in the JSON). The app then asks for fast (`--fast`) for the rest of its session, so only the first pick waits the 5 s. It isn't saved: a macOS update that mends the accurate pass is used again from the next launch. The log says so once.
+  - The progress lines name the mode. A failed child is described in the helper's own short phrases, never with anything it read.
+- **`check-recognition`** reads a sentence it draws itself (no Screen Recording needed), each mode in a child of its own so a stuck one can't hold up the next: fast and accurate, each with and without correction, plus the newer `RecognizeTextRequest` and VisionKit's Live Text (`ImageAnalyzer`). If one of those two answers on macOS 27, it could replace the accurate pass.
 
 **Also found:** the .dmg shows macOS's generic disk-image icon (to do later).

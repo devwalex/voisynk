@@ -230,7 +230,7 @@ func captureText(in rect: Bounds, fast: Bool) async throws -> CaptureResult {
         say(CaptureProgress.took(
             seconds: Date().timeIntervalSince(pictureStarted), pixelsWide: image.width, pixelsHigh: image.height))
         // Asked for (the accurate pass got stuck earlier this session), so it isn't a fallback.
-        if fast { return try recogniseFast(image, in: rect) }
+        if fast { return try recogniseFast(image, in: rect, afterAccurate: false) }
         // On macOS 27 the accurate pass has been seen never to return, and a stuck one holds up every later request in
         // the same process, the fast one too. So it runs in a child that is killed after `accurateBudget`, and the fast
         // pass then runs here, with Vision untouched.
@@ -242,7 +242,7 @@ func captureText(in rect: Bounds, fast: Bool) async throws -> CaptureResult {
         case .failed(let reason):
             say(CaptureProgress.accurateFailed(reason: reason))
         }
-        var result = try recogniseFast(image, in: rect)
+        var result = try recogniseFast(image, in: rect, afterAccurate: true)
         result.fellBack = true
         return result
     } catch let error as SCStreamError where error.code == .userDeclined {
@@ -250,10 +250,13 @@ func captureText(in rect: Bounds, fast: Bool) async throws -> CaptureResult {
     }
 }
 
-/// The fast pass without language correction, here, within `fastBudget`.
-func recogniseFast(_ image: CGImage, in rect: Bounds) throws -> CaptureResult {
+/// The fast pass without language correction, here, within `fastBudget`. `afterAccurate`: the accurate pass was tried
+/// first, which the failure then says.
+func recogniseFast(_ image: CGImage, in rect: Bounds, afterAccurate: Bool) throws -> CaptureResult {
     guard let fast = try recognise(image, in: rect, level: .fast, correction: false, budget: fastBudget) else {
-        throw Failure("Text recognition didn't finish: accurate in \(Int(accurateBudget)) s, fast in \(Int(fastBudget)) s")
+        throw Failure(afterAccurate
+            ? "Text recognition didn't finish: accurate in \(Int(accurateBudget)) s, fast in \(Int(fastBudget)) s"
+            : "Text recognition didn't finish: fast in \(Int(fastBudget)) s")
     }
     return fast
 }

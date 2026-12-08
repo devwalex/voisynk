@@ -376,14 +376,15 @@ mod tests {
             "echo 'capture-text: taking the picture (10×10 pt)' >&2; echo 'capture-text: took the picture in 0.10 s (20×20 px)' >&2; echo 'capture-text: recognising the text' >&2; sleep 30",
         );
         let started = Instant::now();
-        let Err(HelperError::Failed { error }) = attempt::<Capture>(&script, &["capture-text"], Duration::from_secs(1)) else {
+        // 3 s, not 1: a busy test run can take over a second to start the script and let it write.
+        let Err(HelperError::Failed { error }) = attempt::<Capture>(&script, &["capture-text"], Duration::from_secs(3)) else {
             panic!("a helper that sleeps should be stopped");
         };
-        assert!(error.starts_with("The macOS helper didn't answer within 1 s, so it was stopped"), "{error}");
+        assert!(error.starts_with("The macOS helper didn't answer within 3 s, so it was stopped"), "{error}");
         assert!(error.contains("Its last words:"), "{error}");
         assert!(error.contains("recognising the text"), "{error}");
         // Its `sleep` still holds the pipe open; the wait for it is bounded.
-        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
     }
 
     #[test]
