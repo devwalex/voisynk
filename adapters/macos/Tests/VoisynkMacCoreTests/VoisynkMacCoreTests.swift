@@ -131,6 +131,12 @@ final class OutputTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(CaptureResult.self, from: Data(json(roundTrip).utf8)), roundTrip)
     }
 
+    func testWritesAndReadsAWarmUp() throws {
+        XCTAssertEqual(json(WarmResult(seconds: 0.21)), #"{"seconds":0.21}"#)
+        XCTAssertEqual(
+            try JSONDecoder().decode(WarmResult.self, from: Data(#"{"seconds":28.4}"#.utf8)), WarmResult(seconds: 28.4))
+    }
+
     func testParsesARect() throws {
         XCTAssertEqual(try parseRect("10, 20,300,40.5"), Bounds(x: 10, y: 20, width: 300, height: 40.5))
         XCTAssertThrowsError(try parseRect("10,20,0,40"))

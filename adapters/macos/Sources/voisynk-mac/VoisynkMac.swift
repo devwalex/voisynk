@@ -10,6 +10,8 @@
 //   voisynk-mac check-recognition [--mode <name>]  how long each of Apple's recognisers takes to read a sample
 //                                                  sentence, as plain lines (for finding why recognition sticks); each
 //                                                  mode runs in a child of its own, which --mode is
+//   voisynk-mac warm-recognition                   readies the accurate pass by running it on a sample sentence, and
+//                                                  says how long that took (the app runs it at launch)
 //   voisynk-mac permissions                        whether Accessibility and Screen Recording are granted
 //   voisynk-mac highlight                          one reading's in-place highlighting, lines of JSON both ways until
 //                                                  its input closes (Session.swift)
@@ -51,6 +53,11 @@ struct VoisynkMac {
                     }
                     checkRecognition()
                 }
+            case "warm-recognition":
+                guard args.count == 1 else {
+                    throw Failure("Usage: voisynk-mac warm-recognition")
+                }
+                print(json(try warmRecognition()))
             case "permissions":
                 print(json(PermissionsResult(
                     accessibility: AXIsProcessTrusted(), screenRecording: CGPreflightScreenCaptureAccess())))
@@ -67,7 +74,8 @@ struct VoisynkMac {
             default:
                 throw Failure(
                     "Usage: voisynk-mac selection | capture-text --rect x,y,width,height [--fast]"
-                    + " | recognize --rect x,y,width,height [--fast] | check-recognition [--mode <name>] | permissions | highlight"
+                    + " | recognize --rect x,y,width,height [--fast] | check-recognition [--mode <name>] | warm-recognition"
+                    + " | permissions | highlight"
                     + " | run-disclaimed /path/to/program [arguments…]")
             }
         } catch let failure as Failure {
@@ -300,6 +308,20 @@ func recognize(in rect: Bounds, fast: Bool) throws -> CaptureResult {
     return fast
         ? try recognizeText(in: picture, area: rect, level: .fast, correction: false)
         : try recognizeText(in: picture, area: rect)
+}
+
+// MARK: - warm-recognition
+
+/// warm-recognition: the accurate pass with correction (a pick's mode) on the sample sentence, here, with no budget.
+/// The first time on a Mac, macOS prepares the accurate model, and that seems to progress only while a process keeps
+/// waiting; once ready, it stays ready for every process. So the app runs this at launch and lets it take its time
+/// (it kills it after 10 minutes), and a pick waits for it. Needs no Screen Recording. The recognised text is
+/// dropped: only the time is printed.
+func warmRecognition() throws -> WarmResult {
+    let started = Date()
+    _ = try recognizeText(in: sampleTextImage())
+    // To the hundredth: the log shows a tenth at most.
+    return WarmResult(seconds: (Date().timeIntervalSince(started) * 100).rounded() / 100)
 }
 
 // MARK: - check-recognition

@@ -100,6 +100,16 @@ public struct PermissionsResult: Codable, Equatable {
     }
 }
 
+/// What `warm-recognition` prints: how long the accurate pass took on the sample sentence. The first time on a
+/// Mac, macOS prepares the accurate model, which can take minutes; after that it answers in well under a second.
+public struct WarmResult: Codable, Equatable {
+    public var seconds: Double
+
+    public init(seconds: Double) {
+        self.seconds = seconds
+    }
+}
+
 /// A failure: exit code 2 with `code` set when a permission is missing, else exit code 1.
 public struct Failure: Error, Codable, Equatable {
     public var error: String
