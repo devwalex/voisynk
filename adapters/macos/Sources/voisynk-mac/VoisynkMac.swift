@@ -3,8 +3,8 @@
 //   voisynk-mac selection                          the frontmost app's selected text, and where it is
 //   voisynk-mac capture-text --rect x,y,w,h [--fast]
 //                                                  the text recognised in that part of the screen (on-device); with
-//                                                  --fast, the fast pass only (the app asks for it once the accurate
-//                                                  pass has got stuck on this Mac)
+//                                                  --fast, the fast pass only (the app asks for it when a pick's wait
+//                                                  for warm-recognition ran out)
 //   voisynk-mac recognize --rect x,y,w,h [--fast]  the text recognised in the PNG picture on stdin, of that part of the
 //                                                  screen: capture-text's accurate pass, run as a child it can kill
 //   voisynk-mac check-recognition [--mode <name>]  how long each of Apple's recognisers takes to read a sample
@@ -237,7 +237,7 @@ func captureText(in rect: Bounds, fast: Bool) async throws -> CaptureResult {
         let image = try await SCScreenshotManager.captureImage(in: area)
         say(CaptureProgress.took(
             seconds: Date().timeIntervalSince(pictureStarted), pixelsWide: image.width, pixelsHigh: image.height))
-        // Asked for (the accurate pass got stuck earlier this session), so it isn't a fallback.
+        // Asked for (the accurate pass wasn't ready after the pick's wait for the warm-up), so it isn't a fallback.
         if fast { return try recogniseFast(image, in: rect, afterAccurate: false) }
         // On macOS 27 the accurate pass has been seen never to return, and a stuck one holds up every later request in
         // the same process, the fast one too. So it runs in a child that is killed after `accurateBudget`, and the fast
