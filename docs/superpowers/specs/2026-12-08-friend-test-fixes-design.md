@@ -70,3 +70,33 @@
   4. accurate with correction (the one known to stick, so last, where it can't hold up the others).
 - **What it prints:** one line per mode, with its seconds and the text it read, or "didn't finish in 20 s". It also prints the macOS version.
 - **Safe to print:** the sample sentence is the only text involved, never the user's.
+
+## 4. The stuck accurate pass blocks the fast one in the same process (found by `check-recognition`)
+
+**On the friend's Mac** (macOS 27.0 (26A428), M1), `check-recognition` printed:
+- fast: 0.40 s;
+- fast + correction: 0.06 s;
+- accurate and accurate + correction: didn't finish in 20 s.
+
+Yet in `capture-text` the fast pass, run *after* the stuck accurate one, also didn't finish in 8 s. **A stuck accurate pass blocks Vision for the whole process,** so a fallback in the same process can't work.
+
+**The fix:**
+- **The accurate pass runs in a child process:** `voisynk-mac recognize --rect x,y,w,h`.
+  - It reads the picture as PNG bytes on stdin. There's no file, because the picture holds what's on the screen.
+  - It answers with the same JSON as `capture-text`.
+  - `capture-text` waits for it at most 5 s, then kills it, and with it the stuck state.
+  - It then runs the fast pass (no correction) in its own process, within 8 s.
+  - If the child fails for any other reason (an error, a bad answer), it also falls back to fast, and stderr says why.
+- **Session memory:**
+  - The answer gains `"fellBack": true` when the accurate pass got stuck or failed and fast answered.
+  - The app remembers that in memory, in `AppState`, until it quits, and passes `--fast` to later `capture-text` runs, which skip the accurate pass. So only the first pick of a session waits 5 s.
+  - It isn't written to disk, so a macOS update that fixes the accurate pass is used at the next launch.
+- **The diagnostic also tries Apple's newer recognisers,** to learn whether one of them gives accurate quality on macOS 27. Fast mode merges words ("foxjumps").
+  - The modes are:
+    1. fast;
+    2. fast + correction;
+    3. the Vision framework's Swift `RecognizeTextRequest` (accurate);
+    4. VisionKit's `ImageAnalyzer` (Live Text);
+    5. accurate;
+    6. accurate + correction.
+  - **Each mode runs in a child process of its own** (`check-recognition --mode <name>`), with a 20 s limit, so one that sticks can't block the next.

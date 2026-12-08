@@ -162,3 +162,78 @@ public func within<T>(_ seconds: TimeInterval, _ work: @escaping @Sendable () th
   - Rust: `cargo build` gives 0 warnings. Rust doesn't change, but the app bundles the helper.
 
 - [ ] **Step 6: Commit:** `fix(helper): text recognition gets 5 s, then falls back to fast; check-recognition tries each mode`.
+
+### Task 6: The accurate pass in a child process, session memory, and newer recognisers in the diagnostic
+
+(Added after `check-recognition` ran on the friend's Mac; the spec's section 4.) Baselines: Swift 158, Rust 232, JS 607.
+
+**Swift, `adapters/macos`:**
+
+- [ ] **Step 1: A child-process runner in VoisynkMacCore, test first:**
+
+```swift
+/// Runs `executable` with `arguments`, writes `input` to its stdin and closes it, and waits at most `seconds`: its exit
+/// status and stdout, or nil if it hadn't ended (then it's killed: SIGTERM, then SIGKILL after 0.5 s).
+public func runChild(_ executable: URL, _ arguments: [String], input: Data, within seconds: TimeInterval)
+    -> (status: Int32, stdout: Data)?
+```
+
+  - Use `Process` and `Pipe`. Read stdout on another thread or with `readabilityHandler`, so a large answer can't fill the pipe and stall the child.
+  - **Tests,** using `/bin/sh` or `/bin/cat`:
+    - `/bin/cat` echoes its input back;
+    - a non-zero exit gives that status;
+    - `/bin/sleep 5` with a 0.3 s limit returns nil in under 1.5 s, and the process is gone.
+
+- [ ] **Step 2: PNG, test first.** `pngData(_ image: CGImage) -> Data?` and `image(fromPNG: Data) -> CGImage?`, with ImageIO. Test with a round trip of `sampleTextImage()`: same width and height.
+
+- [ ] **Step 3: The `recognize` command.** `voisynk-mac recognize --rect x,y,w,h [--fast]`:
+  - reads all of stdin as PNG;
+  - recognises in-process (accurate with correction, or fast without correction with `--fast`);
+  - prints the `CaptureResult` JSON.
+  - Add it to the usage text and the header comment.
+
+- [ ] **Step 4: `captureText(in:fast:)`.**
+  - **The picture:** as now.
+  - **With `fast`:** recognise fast in-process within 8 s, with `fellBack = false`. It was asked for, not a fallback.
+  - **Without `fast`:**
+    1. Run `runChild(own executable, ["recognize", "--rect", …], input: png, within: 5)`. The own executable is `Bundle.main.executableURL`, or `URL(fileURLWithPath: CommandLine.arguments[0])` resolved; choose the reliable one and say why.
+    2. **If status 0 and the JSON decodes:** use it.
+    3. **Otherwise:** say why on stderr (`CaptureProgress.fallingBack(after: 5)` when it timed out; a new line `capture-text: accurate failed (<short reason, never text>), trying fast` for an error), then run fast in-process within 8 s, with `fellBack = true`.
+    4. **If fast doesn't answer either:** fail as today.
+  - **The answer:** `CaptureResult` gains `fellBack: Bool`, which defaults to false when decoding, so the child's JSON without it still decodes. Update `Output.swift` and its tests.
+  - **The command:** `capture-text --rect x,y,w,h [--fast]`.
+
+- [ ] **Step 5: `check-recognition` in child processes.**
+  - **With no arguments,** it prints the macOS line, then for each mode runs `own executable check-recognition --mode <name>` through `runChild` (no input, 20 s) and prints `<name>: <its one line>`, or `<name>: didn't finish in 20 s`.
+  - **With `--mode <name>`,** it does one mode in-process on `sampleTextImage()` and prints `0.21 s, read "…"` or `failed: <error>`.
+  - **The modes,** in order:
+    1. `fast`;
+    2. `fast + correction`;
+    3. `RecognizeTextRequest`: the Swift Vision API, macOS 15+. `var request = RecognizeTextRequest(); request.recognitionLevel = .accurate`, then `let observations = try await request.perform(on: image)` and the top candidates joined with " ". Check the actual API in the SDK.
+    4. `Live Text`: VisionKit's `ImageAnalyzer().analyze(image, orientation: .up, configuration: .init([.text]))` and `.transcript`. Check the API in the SDK. If it can't run in a command-line process, print the error, which is itself the answer.
+    5. `accurate`;
+    6. `accurate + correction`.
+  - **The async APIs:** run them inside the one-mode path; it's a child process, so it can simply await.
+
+- [ ] **Step 6:** `swift build -c release`, `swift test`, then:
+  - `.build/release/voisynk-mac check-recognition`, and paste the output;
+  - `.build/release/voisynk-mac capture-text --rect 0,0,300,120` and with `--fast`, and paste their stderr and the `fellBack` value.
+
+**Rust, `apps/desktop/src-tauri`:**
+
+- [ ] **Step 7: Session memory, test first.**
+  - **The answer:** `helper::Capture` gains `#[serde(default, rename = "fellBack")] pub fell_back: bool`.
+  - **The memory:** `AppState` gains `recognition_fast: AtomicBool`, false at start, with a comment on why it's in memory only.
+  - **The args:** a pure function `capture_args(area: &Area, fast: bool) -> Vec<String>`, matching the type the code uses for the area at the `capture-text` call in lib.rs (about line 1232), adds `--fast` when set.
+  - **After a capture** with `fell_back`, set the flag, and log once: `── Pick from screen: accurate text recognition didn't answer on this Mac; using fast recognition until Voisynk restarts ──`.
+  - **Tests:**
+    - `capture_args` with and without fast;
+    - a `Capture` JSON with and without `fellBack` parses.
+
+- [ ] **Step 8:** `cargo test` (twice), `cargo build --release`, 0 warnings, and `npx vitest run` (607).
+
+- [ ] **Step 9: Commit,** one or two commits, for example:
+
+```
+fix(helper): the accurate pass runs in a child process (it can stick on macOS 27); fast after a stuck one; the app remembers it for the session
+```
