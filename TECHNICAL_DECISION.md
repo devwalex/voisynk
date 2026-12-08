@@ -1558,6 +1558,12 @@ The first run on a Mac other than the developer's: a friend's MacBook on macOS 2
 - `capture-text` writes a line before and after each step to stderr, with sizes and seconds only, never text (`CaptureProgress`).
 - `helper.rs` keeps a stopped helper's last stderr lines in its failure ("Its last words: …"). It reads them from a buffer that its reader thread fills as it goes, because a child of the helper may hold the pipe open after the helper is killed.
 
-The fix follows the next run on that Mac.
+**The next run on that Mac said which step:** "took the picture in 0.08 s", then "recognising the text", and nothing after it. So `VNRecognizeTextRequest` (`.accurate` with language correction) never returns there.
+- **The fix:** recognition runs in `within`, which gives up waiting after its budget. A stuck perform can't be interrupted, so it's left on its thread, and the one-shot helper ends it by exiting.
+  - The accurate pass gets 5 s.
+  - If it hasn't returned, the fast pass without correction gets 8 s.
+  - If neither returns, the helper fails in its own words, inside the app's 15 s limit.
+  - The log says which mode answered.
+- **To learn which part of macOS 27 sticks,** `voisynk-mac check-recognition` reads a sentence it draws itself (no Screen Recording needed) in the four modes, with each one's time. The tester runs it once in Terminal.
 
 **Also found:** the .dmg shows macOS's generic disk-image icon (to do later).
