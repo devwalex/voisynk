@@ -50,11 +50,28 @@ public struct CaptureResult: Codable, Equatable {
     public var lines: Int
     /// Each word of `text` and where it is on the screen, for highlighting it there.
     public var words: [CapturedWord]
+    /// The accurate pass got stuck or failed and the fast one answered: the app then asks for fast for the rest of its
+    /// session, so only its first pick waits for the accurate pass.
+    public var fellBack: Bool
 
-    public init(text: String, lines: Int, words: [CapturedWord]) {
+    public init(text: String, lines: Int, words: [CapturedWord], fellBack: Bool = false) {
         self.text = text
         self.lines = lines
         self.words = words
+        self.fellBack = fellBack
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case text, lines, words, fellBack
+    }
+
+    // "fellBack" may be missing (the recognize child doesn't know whether it was a fallback): it's then false.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        text = try container.decode(String.self, forKey: .text)
+        lines = try container.decode(Int.self, forKey: .lines)
+        words = try container.decode([CapturedWord].self, forKey: .words)
+        fellBack = try container.decodeIfPresent(Bool.self, forKey: .fellBack) ?? false
     }
 }
 
@@ -80,6 +97,16 @@ public struct PermissionsResult: Codable, Equatable {
     public init(accessibility: Bool, screenRecording: Bool) {
         self.accessibility = accessibility
         self.screenRecording = screenRecording
+    }
+}
+
+/// What `warm-recognition` prints: how long the accurate pass took on the sample sentence. The first time on a
+/// Mac, macOS prepares the accurate model, which can take minutes; after that it answers in well under a second.
+public struct WarmResult: Codable, Equatable {
+    public var seconds: Double
+
+    public init(seconds: Double) {
+        self.seconds = seconds
     }
 }
 

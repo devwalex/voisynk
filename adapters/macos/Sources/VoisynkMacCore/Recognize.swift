@@ -1,15 +1,16 @@
 import CoreGraphics
 import Vision
 
-/// The text Vision recognises in `image` (on-device, accurate, with language correction), in reading order, and each
+/// The text Vision recognises in `image` (on-device; accurate with language correction unless told otherwise), in reading order, and each
 /// word's place in it and on the screen: `image` is a capture of `area` (screen points; by default the unit square, so
 /// rectangles are the image's own top-left fractions).
-public func recognizeText(in image: CGImage, area: Bounds = Bounds(x: 0, y: 0, width: 1, height: 1)) throws
-    -> CaptureResult
-{
+public func recognizeText(
+    in image: CGImage, area: Bounds = Bounds(x: 0, y: 0, width: 1, height: 1),
+    level: VNRequestTextRecognitionLevel = .accurate, correction: Bool = true
+) throws -> CaptureResult {
     let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = true
+    request.recognitionLevel = level
+    request.usesLanguageCorrection = correction
     try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
 
     let candidates = (request.results ?? []).compactMap { observation -> (VNRecognizedText, CGRect)? in

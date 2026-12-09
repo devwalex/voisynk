@@ -39,6 +39,6 @@ final class ScreenWordsTests: XCTestCase {
             CapturedWord(start: 0, end: 2, rects: [Bounds(x: 1, y: 2, width: 3, height: 4)]),
         ])
         XCTAssertEqual(json(result),
-                       #"{"lines":1,"text":"Hi","words":[{"end":2,"rects":[{"height":4,"width":3,"x":1,"y":2}],"start":0}]}"#)
+                       #"{"fellBack":false,"lines":1,"text":"Hi","words":[{"end":2,"rects":[{"height":4,"width":3,"x":1,"y":2}],"start":0}]}"#)
     }
 }

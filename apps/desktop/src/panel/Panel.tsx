@@ -9,6 +9,7 @@ import { Icon } from "../ui/Icon";
 import { IconButton } from "../ui/IconButton";
 import { PanelNotice, PanelProblem } from "./PanelMessage";
 import { closeAfterEnd, finish, onState, onTick, openFull, settle, shrink, start, type Highlight } from "./mode";
+import { notice as aNotice, noticeLasts, waiting, type Notice } from "./notice";
 
 /** The full panel's tallest (app.css .panel-box max-height); its text scrolls inside. */
 const MAX_HEIGHT = 360;
@@ -20,7 +21,7 @@ const MAX_HEIGHT = 360;
 export function Panel() {
   const reading = useReading();
   const [source, setSource] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [problem, setProblem] = useState<HelperError | null>(null);
   const [highlight, setHighlight] = useState<Highlight>(() => start(false));
   /** The panel was pointed at, clicked or typed in since the reading ended: it doesn't close on its own. */
@@ -64,7 +65,14 @@ export function Panel() {
       listen<HighlightEvent>("highlight-state", (event) => onHighlight(event.payload)),
       listen<string>("notice", (event) => {
         setProblem(null);
-        setNotice(event.payload);
+        setNotice(aNotice(event.payload));
+        setHighlight(settle);
+      }),
+      // A pick waits for the text recognition to get ready (the first time on a Mac): this stays until the reading, a
+      // notice or an error arrives.
+      listen<string>("waiting", (event) => {
+        setProblem(null);
+        setNotice(waiting(event.payload));
         setHighlight(settle);
       }),
       listen<HelperError>("helper-error", (event) => {
@@ -84,13 +92,14 @@ export function Panel() {
     };
   }, []);
 
-  // A notice ("Nothing selected") shows for 2 s, then the panel goes away unless something is being read.
+  // A notice ("Nothing selected") shows for 2 s, then the panel goes away unless something is being read. A wait stays.
   useEffect(() => {
-    if (!notice) return;
+    const lasts = noticeLasts(notice);
+    if (lasts === null) return;
     const timer = setTimeout(() => {
       setNotice(null);
       if (!reading.reader.getState().document) void panel.hide();
-    }, 2000);
+    }, lasts);
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -177,7 +186,7 @@ export function Panel() {
         {!notice && !problem && <IconButton icon="shrink" label="Shrink to the bar" onClick={() => setHighlight(shrink)} />}
         <IconButton icon="close" label="Close" shortcut="Esc" onClick={close} />
       </div>
-      {notice && <PanelNotice text={notice} />}
+      {notice && <PanelNotice text={notice.text} />}
       {problem && <PanelProblem problem={problem} />}
       {!notice && !problem && <ReadingView reading={reading} compact={bar} maxTextHeight={MAX_HEIGHT - 140} />}
       {bar && (

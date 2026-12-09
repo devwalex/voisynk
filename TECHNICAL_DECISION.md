@@ -1538,3 +1538,55 @@ The update key signs every update; copies of Voisynk accept only updates signed 
 DEVELOPMENT.md now says to paste the password, to check that it matches, to save it with `-T ""`, and not to open the key file in an editor.
 
 The old key's files (`~/.tauri/voisynk-updater.key.old`, `.pub.old`) are deleted once this is merged.
+
+# 49. What the first clean-Mac test found (2026-12-08)
+
+The first run on a Mac other than the developer's: a friend's MacBook on macOS 27, with a build signed with the local certificate (not notarized) and with Report. Setup, the voice download and readings in WhatsApp, Antigravity and Chrome worked. Two things didn't.
+
+**Chrome's first reading went to the panel.**
+- The log said "the app reports no focused element; AXManualAccessibility refused; AXEnhancedUserInterface refused".
+- `locate` waited for Chromium to build its Accessibility tree only after a switch was *accepted*. When both were refused, it gave up at once. But being asked is enough: Chrome builds the tree by itself, and the same text was placed 26 s later.
+- **The fix:** when every switch is refused and the app still reports no focused element, `locate` waits the same 3 s. It's limited to "no focused element" because other apps refuse Chromium's switches too, and an app whose words just aren't found mustn't wait 3 s at every reading.
+
+**Pick from screen never answered.**
+- Every `capture-text` was stopped at the 15 s limit.
+- The permission check had passed. macOS 27's "bypass the system private window picker" prompt showed once and was allowed quickly, and later picks still failed.
+- It works on macOS 26.4.
+- Either the screenshot (`SCScreenshotManager.captureImage(in:)`) or the text recognition (`VNRecognizeTextRequest`, `.accurate`, which may wait for an on-demand model on a fresh Mac) waits. The app couldn't tell which, because it dropped a stopped helper's stderr.
+
+**First, the log says which step:**
+- `capture-text` writes a line before and after each step to stderr, with sizes and seconds only, never text (`CaptureProgress`).
+- `helper.rs` keeps a stopped helper's last stderr lines in its failure ("Its last words: …"). It reads them from a buffer that its reader thread fills as it goes, because a child of the helper may hold the pipe open after the helper is killed.
+
+**The next run on that Mac said which step:** "took the picture in 0.08 s", then "recognising the text", and nothing after it. So `VNRecognizeTextRequest` (`.accurate` with language correction) never returns there.
+- **A first fix didn't hold:** recognition ran in `within`, which gives up waiting after a budget (accurate 5 s, then fast 8 s), leaving a stuck perform on its thread. On that Mac the fast pass then didn't answer either ("accurate in 5 s, fast in 8 s").
+- **`check-recognition` said why:** run alone, each in a fresh process, fast answered in 0.40 s and 0.06 s, and accurate (with or without correction) didn't finish in 20 s. Fast works by itself; a stuck accurate pass holds up every later Vision request in the same process.
+- **The fix:** the accurate pass runs in a child, which can be killed.
+  - `capture-text` passes the picture to `voisynk-mac recognize` as PNG on its stdin. No file is written, since it holds what was on the screen. The child's JSON answer comes back on its stdout.
+  - The child gets 5 s, then it's stopped (SIGTERM, then SIGKILL), and the fast pass without correction runs in the helper itself, within 8 s. Both end inside the app's 15 s limit.
+  - The helper finds its own file with `proc_pidpath`. Not `CommandLine.arguments[0]`, which is whatever the starter passed. Not `Bundle.main`, whose executable is the app's.
+  - A fallback says so (`fellBack` in the JSON), and the log says so for that pick.
+  - The progress lines name the mode. A failed child is described in the helper's own short phrases, never with anything it read.
+- **`check-recognition`** reads a sentence it draws itself (no Screen Recording needed), each mode in a child of its own so a stuck one can't hold up the next: fast and accurate, each with and without correction, plus the newer `RecognizeTextRequest` and VisionKit's Live Text (`ImageAnalyzer`). If one of those two answers on macOS 27, it could replace the accurate pass.
+
+**The run after that showed the accurate pass was getting ready, not broken.**
+- In the first `check-recognition`, accurate didn't finish in 20 s, then accurate + correction, in the same process, answered in 7.58 s.
+- In every run after it, all modes answered in under 0.25 s, each in a fresh process, and pick from screen worked.
+- So macOS prepares the accurate model the first time it's asked, and then it stays ready for every process. Apple doesn't say whether that's a download or a local preparation.
+- It seems to progress only while a process keeps waiting, so helpers stopped at 5 s or 15 s may have interrupted it each time.
+- The pick that fell back to fast read jumbled text and placed a loose highlight.
+
+**So a pick waits for the accurate pass instead of falling back to fast:**
+- **Warm-up:** `voisynk-mac warm-recognition` runs the accurate pass with correction on the sample sentence, with no budget, and says how long it took. It needs no Screen Recording.
+  - The app runs it in the background at every launch, with a 10-minute limit. On a first install that's while setup shows; nothing new shows in setup.
+  - The log says how long it took at every launch ("Text recognition ready in 0.2 s"), so a report shows the check ran and how long a fresh Mac waited. It also says when it timed out or failed.
+  - Its state lives in memory only (`recognition.rs`), so a macOS update that resets the model is caught at the next launch.
+- **A pick during the warm-up waits for it:**
+  - It waits up to 60 s, and the panel says "Getting ready to read the screen (first time only)…".
+  - The panel is hidden again before the picture is taken.
+  - If the warm-up still isn't done, that pick reads with `--fast`, and the log says so. The warm-up goes on.
+  - After a warm-up that timed out or failed, the next pick starts another.
+  - A pick never starts a second accurate pass beside a running warm-up.
+- **The 5 s child and its fast fallback stay** as a safety net only. The session memory ("fast until Voisynk restarts") is gone.
+
+**Also found:** the .dmg shows macOS's generic disk-image icon (to do later).

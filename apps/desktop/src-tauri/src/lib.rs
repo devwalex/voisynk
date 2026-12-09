@@ -11,6 +11,7 @@ mod menu_dot;
 mod paths;
 mod placement;
 mod prepare;
+mod recognition;
 mod report;
 mod settings;
 mod setup;
@@ -39,10 +40,11 @@ use tauri_plugin_store::StoreExt;
 
 use download::Failure;
 use engine::{Engine, EngineStatus};
-use helper::{Capture, HelperError, Permissions, Selection};
+use helper::{Capture, HelperError, Permissions, Selection, Warm};
 use highlight::{screen_start_line, start_line, Ending, HighlightEvent, HighlightSession, HighlightState, Span};
 use paths::Paths;
 use placement::{place, Rect};
+use recognition::{Recognition, Warmth};
 use report::{Kind, Outbox, ProblemId, Reports, Versions};
 use settings::{Action, HighlightSettings, Settings, Shown};
 use shortcuts::Registry;
@@ -71,6 +73,9 @@ struct AppState {
     highlight_generation: AtomicU64,
     /// The reading of Voisynk's own window whose words go to setup's Try it sentence instead of the helper (try_it.rs).
     try_it: Mutex<Option<TryItSession>>,
+    /// Whether the accurate text recognition is ready on this Mac (recognition.rs): warmed up at launch, and waited for
+    /// by a pick. Kept in memory only, so a macOS update that resets it is caught at the next launch.
+    recognition: Recognition,
     /// The panel was placed in a bottom corner or above the picked text: it keeps its bottom edge as it resizes.
     panel_grows_up: AtomicBool,
     /// The panel was placed in a right corner: it keeps its right edge as it resizes.
@@ -1228,9 +1233,15 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
     thread::spawn(move || {
         let _reading = reading;
         thread::sleep(Duration::from_millis(150)); // let the overlay leave the screen before capturing it
-        let arg = format!("{},{},{},{}", area.x, area.y, area.width, area.height);
-        match run_helper::<Capture>(&app, &["capture-text", "--rect", &arg], helper::SCREEN_FAILED, Kind::HelperScreen) {
+        let fast = wait_for_recognition(&app);
+        let args = helper::capture_args(&area, fast);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        match run_helper::<Capture>(&app, &args, helper::SCREEN_FAILED, Kind::HelperScreen) {
             Ok(capture) => {
+                // A safety net only, now that a pick waits for the warm-up: said each time, for that pick.
+                if capture.fell_back {
+                    log_detail(&app, "Pick from screen: accurate text recognition didn't answer in 5 s; used fast recognition for this pick");
+                }
                 end_highlight(&app);
                 // Highlighted on the screen, where text recognition saw the words, when it gave their rectangles.
                 let session = if capture.words.is_empty() { None } else { new_highlight(&app, &capture.text) };
@@ -1242,6 +1253,56 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
             Err(error) => report(&app, error),
         }
     });
+}
+
+/// What the panel says while a pick waits for the text recognition to get ready.
+const WAITING_FOR_RECOGNITION: &str = "Getting ready to read the screen (first time only)…";
+
+/// Warm up the accurate text recognition in the background (recognition.rs), unless a warm-up is running or done: at
+/// launch, and at a pick after one timed out or failed. Nothing shows, whatever happens, and nothing is kept to
+/// report: the log says how it went (every launch, with its time), and a pick that finds it not ready waits for it.
+fn warm_recognition(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    if !state.recognition.begin() {
+        return;
+    }
+    let helper = state.paths.helper.clone();
+    let app = app.clone();
+    thread::spawn(move || {
+        let started = Instant::now();
+        let answer = helper::run_within::<Warm>(&helper, &["warm-recognition"], helper::WARM_LIMIT)
+            .map(|warm| warm.seconds)
+            .map_err(|error| match error {
+                HelperError::Failed { error } | HelperError::Permission { error, .. } => error,
+            });
+        let (outcome, said) = recognition::outcome(answer, started.elapsed(), helper::WARM_LIMIT);
+        app.state::<AppState>().recognition.finish(outcome);
+        log_detail(&app, &said);
+    });
+}
+
+/// Before a pick reads the screen, the text recognition must be ready: until macOS has prepared the accurate pass, it
+/// would be stopped after 5 s for the fast one, whose text is jumbled and whose highlight is loose. So the pick starts
+/// a warm-up if none is running or done, and while one runs, the panel says so and the pick waits for it, up to
+/// PICK_WAIT. Still not ready, it reads with the fast pass (true), and the warm-up goes on for the next pick.
+fn wait_for_recognition(app: &AppHandle) -> bool {
+    warm_recognition(app);
+    let state = app.state::<AppState>();
+    if state.recognition.state() != Warmth::Warming {
+        return false;
+    }
+    show_panel(app, false);
+    let _ = app.emit_to("panel", "waiting", WAITING_FOR_RECOGNITION);
+    let fast = state.recognition.wait(helper::PICK_WAIT) == Warmth::Warming;
+    if fast {
+        log_detail(app, "Pick from screen: text recognition still wasn't ready after 60 s; used fast recognition for this pick");
+    }
+    // The panel would show in the picture of the screen: away again (the reading brings it back), and off the screen.
+    if let Some(panel) = window(app, "panel") {
+        let _ = panel.hide();
+    }
+    thread::sleep(Duration::from_millis(150));
+    fast
 }
 
 // MARK: - start-up
@@ -1584,6 +1645,7 @@ pub fn run() {
                 try_it: Mutex::new(None),
                 panel_grows_up: AtomicBool::new(false),
                 panel_grows_left: AtomicBool::new(false),
+                recognition: Recognition::new(),
                 bar_size: Mutex::new(BAR_SIZE),
                 shortcuts: Mutex::new(Registry::default()),
                 read_item,
@@ -1600,6 +1662,9 @@ pub fn run() {
             }
 
             register_shortcuts(&handle);
+            // The text recognition gets ready in the background, so a pick from screen needn't wait for it (on a first
+            // install, macOS prepares it while setup shows).
+            warm_recognition(&handle);
             // Whether Accessibility is allowed, for the menu-bar icon: the helper says, off the main thread (unless
             // it's missing, already noted above).
             if handle.state::<AppState>().paths.helper.is_ok() {
@@ -1916,6 +1981,36 @@ mod tests {
         let run = &run[..run.find("#[cfg(test)]").expect("the tests")];
         assert!(run.contains("show_setup(&handle)"));
         assert!(!run.contains("show_and_focus(&handle, \"welcome\")"));
+    }
+
+    #[test]
+    fn text_recognition_warms_up_at_launch_and_a_pick_waits_for_it() {
+        let source = include_str!("lib.rs");
+        let run = &source[source.find("pub fn run() {").expect("run")..];
+        let run = &run[..run.find("#[cfg(test)]").expect("the tests")];
+        // At every launch, whatever setup's state, once AppState (which holds its state) is managed.
+        let (managed, warmed, setup) =
+            (run.find("app.manage(AppState {").expect("managed"), run.find("warm_recognition(&handle)").expect("warmed"), run.find("if setup_showing").expect("setup"));
+        assert!(managed < warmed && warmed < setup);
+        let warm = &source[source.find("fn warm_recognition(").expect("warm_recognition")..];
+        let warm = &warm[..warm.find("\n}\n").expect("its end")];
+        assert!(warm.contains("helper::run_within::<Warm>(&helper, &[\"warm-recognition\"], helper::WARM_LIMIT)"), "{warm}");
+        // Nothing shows, and nothing is kept to report: the log says how it went, and the next pick tries again.
+        for shown in ["note_problem", "run_helper", "report(", "emit_to", "show_panel"] {
+            assert!(!warm.contains(shown), "{shown}: {warm}");
+        }
+        // A pick warms up (again, after a time-out or a failure) and waits, saying so, before it reads the screen.
+        let done = &source[source.find("fn picker_done(").expect("picker_done")..];
+        let done = &done[..done.find("\n}\n").expect("its end")];
+        let (waited, read) = (done.find("wait_for_recognition(&app)").expect("waits"), done.find("helper::capture_args(&area, fast)").expect("reads"));
+        assert!(waited < read);
+        let wait = &source[source.find("fn wait_for_recognition(").expect("wait_for_recognition")..];
+        let wait = &wait[..wait.find("\n}\n").expect("its end")];
+        let steps = ["warm_recognition(app)", "show_panel(app, false)", "\"waiting\"", "wait(helper::PICK_WAIT)", "panel.hide()"];
+        let at: Vec<usize> = steps.iter().map(|step| wait.find(step).unwrap_or_else(|| panic!("{step}: {wait}"))).collect();
+        assert!(at.windows(2).all(|pair| pair[0] < pair[1]), "in order: {steps:?}");
+        // The session memory is gone: a fallback is for that pick only.
+        assert!(!source.contains(concat!("recognition", "_fast")));
     }
 
     #[test]

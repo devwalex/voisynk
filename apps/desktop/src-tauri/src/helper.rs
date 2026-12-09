@@ -4,6 +4,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,22 @@ pub struct Capture {
     /// Each word of `text` and where it is on the screen, for highlighting it there.
     #[serde(default)]
     pub words: Vec<CapturedWord>,
+    /// The accurate pass got stuck or failed on this Mac and the fast one answered (false from an older helper).
+    #[serde(default, rename = "fellBack")]
+    pub fell_back: bool,
+}
+
+/// `voisynk-mac capture-text`'s arguments for `area` (screen points), with `--fast` to skip the accurate pass.
+pub fn capture_args(area: &Rect, fast: bool) -> Vec<String> {
+    let mut args = vec![
+        "capture-text".to_string(),
+        "--rect".to_string(),
+        format!("{},{},{},{}", area.x, area.y, area.width, area.height),
+    ];
+    if fast {
+        args.push("--fast".to_string());
+    }
+    args
 }
 
 /// A word of a capture's text: its start and end in the text (UTF-16 units) and its rectangles on the screen (two for
@@ -39,6 +56,19 @@ pub struct CapturedWord {
     pub end: usize,
     pub rects: Vec<Rect>,
 }
+
+/// What `voisynk-mac warm-recognition` returns: how long the accurate text recognition took on a sample sentence.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Warm {
+    pub seconds: f64,
+}
+
+/// How long the warm-up may take before it's stopped. The first time on a Mac, macOS prepares the accurate model,
+/// which may be a download, and it seems to progress only while a process keeps waiting, so it gets a long time.
+pub const WARM_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// How long a pick from screen waits for a running warm-up before it reads with the fast pass instead.
+pub const PICK_WAIT: Duration = Duration::from_secs(60);
 
 /// What `voisynk-mac permissions` returns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -107,15 +137,31 @@ fn failure(code: Option<i32>, stdout: &str, stderr: &str) -> String {
     }
 }
 
-/// Read all of `output` on another thread (so a chatty helper can't fill a pipe and stall).
-fn collect(output: Option<impl Read + Send + 'static>) -> thread::JoinHandle<String> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut output) = output {
-            let _ = output.read_to_end(&mut bytes);
+/// What a helper has written so far, filled by `collect`'s thread as it reads.
+type Written = Arc<Mutex<Vec<u8>>>;
+
+/// Read all of `output` on another thread (so a chatty helper can't fill a pipe and stall). What it has read so far
+/// can be taken from the buffer at any time, which a stopped helper needs: a child it started may hold the pipe open,
+/// so the thread may not end when the helper does.
+fn collect(output: Option<impl Read + Send + 'static>) -> (thread::JoinHandle<()>, Written) {
+    let written = Written::default();
+    let kept = written.clone();
+    let reader = thread::spawn(move || {
+        let Some(mut output) = output else { return };
+        let mut chunk = [0u8; 4096];
+        while let Ok(read) = output.read(&mut chunk) {
+            if read == 0 {
+                break;
+            }
+            kept.lock().unwrap().extend_from_slice(&chunk[..read]);
         }
-        String::from_utf8_lossy(&bytes).into_owned()
-    })
+    });
+    (reader, written)
+}
+
+/// The text a reader read, once it has ended.
+fn text_of(written: &Written) -> String {
+    String::from_utf8_lossy(&written.lock().unwrap()).into_owned()
 }
 
 /// What the windows say when the helper failed reading the selection, reading the screen, or checking permissions.
@@ -129,7 +175,14 @@ pub const PERMISSIONS_FAILED: &str = "Couldn't check the permissions. Try again.
 /// the app (paths.rs).
 pub fn run<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str], shown: &str, log: &dyn Fn(&str)) -> Result<T, HelperError> {
     let path = helper.as_ref().map_err(|error| HelperError::Failed { error: error.clone() })?;
-    attempt(path, args).map_err(|error| plainly(error, shown, args, log))
+    attempt(path, args, TIME_LIMIT).map_err(|error| plainly(error, shown, args, log))
+}
+
+/// Run the helper at `helper` with `args`, stopping it after `limit`: its result, or its failure in its own words, for
+/// the log. For work the user isn't waiting on (the warm-up), whose failure no window shows.
+pub fn run_within<T: for<'de> Deserialize<'de>>(helper: &Result<PathBuf, String>, args: &[&str], limit: Duration) -> Result<T, HelperError> {
+    let path = helper.as_ref().map_err(|error| HelperError::Failed { error: error.clone() })?;
+    attempt(path, args, limit)
 }
 
 /// A helper failure for the windows: `shown` in place of the helper's words (a missing permission's are kept), which
@@ -144,8 +197,13 @@ fn plainly(error: HelperError, shown: &str, args: &[&str], log: &dyn Fn(&str)) -
     }
 }
 
-/// Run the helper at `path` with `args`: its result, or its failure in its own words.
-fn attempt<T: for<'de> Deserialize<'de>>(path: &Path, args: &[&str]) -> Result<T, HelperError> {
+/// How long to wait for a stopped helper's pipes to close, to read what it last said.
+const LAST_WORDS_WAIT: Duration = Duration::from_secs(1);
+
+/// Run the helper at `path` with `args`: its result, or its failure in its own words. A helper still running after
+/// `limit` is killed, and what it had written to stderr is kept (the last `STDERR_LINES` lines) in the failure, so the
+/// log says what it was doing.
+fn attempt<T: for<'de> Deserialize<'de>>(path: &Path, args: &[&str], limit: Duration) -> Result<T, HelperError> {
     let mut child = Command::new(path)
         .args(args)
         .stdin(Stdio::null())
@@ -153,9 +211,9 @@ fn attempt<T: for<'de> Deserialize<'de>>(path: &Path, args: &[&str]) -> Result<T
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|err| HelperError::Failed { error: format!("Could not run the macOS helper: {err}") })?;
-    let stdout = collect(child.stdout.take());
-    let stderr = collect(child.stderr.take());
-    let deadline = Instant::now() + TIME_LIMIT;
+    let (stdout_reader, stdout) = collect(child.stdout.take());
+    let (stderr_reader, stderr) = collect(child.stderr.take());
+    let deadline = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -163,16 +221,26 @@ fn attempt<T: for<'de> Deserialize<'de>>(path: &Path, args: &[&str]) -> Result<T
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(HelperError::Failed {
-                    error: format!("The macOS helper didn't answer within {} s, so it was stopped", TIME_LIMIT.as_secs()),
-                });
+                // The reader ends once the pipe closes, but a process the helper started may hold it open: wait a
+                // moment, then take what was read.
+                let waited = Instant::now() + LAST_WORDS_WAIT;
+                while !stderr_reader.is_finished() && Instant::now() < waited {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let said = text_of(&stderr);
+                let lines: Vec<&str> = said.lines().map(str::trim_end).filter(|line| !line.is_empty()).collect();
+                let mut error = format!("The macOS helper didn't answer within {} s, so it was stopped", limit.as_secs());
+                if !lines.is_empty() {
+                    error.push_str(&format!(". Its last words: {}", lines[lines.len().saturating_sub(STDERR_LINES)..].join(" / ")));
+                }
+                return Err(HelperError::Failed { error });
             }
             Err(err) => return Err(HelperError::Failed { error: format!("Lost track of the macOS helper: {err}") }),
         }
     };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
-    parse(status.code(), &stdout, &stderr)
+    let _ = stdout_reader.join();
+    let _ = stderr_reader.join();
+    parse(status.code(), &text_of(&stdout), &text_of(&stderr))
 }
 
 #[cfg(test)]
@@ -208,6 +276,24 @@ mod tests {
         // An older helper doesn't give the words.
         let older: Capture = parse(Some(0), r#"{"lines":1,"text":"Hi"}"#, "").unwrap();
         assert!(older.words.is_empty());
+    }
+
+    #[test]
+    fn reads_whether_a_capture_fell_back() {
+        let fell_back: Capture = parse(Some(0), r#"{"fellBack":true,"lines":0,"text":"","words":[]}"#, "").unwrap();
+        assert!(fell_back.fell_back);
+        let accurate: Capture = parse(Some(0), r#"{"fellBack":false,"lines":0,"text":"","words":[]}"#, "").unwrap();
+        assert!(!accurate.fell_back);
+        // An older helper doesn't say.
+        let older: Capture = parse(Some(0), r#"{"lines":1,"text":"Hi"}"#, "").unwrap();
+        assert!(!older.fell_back);
+    }
+
+    #[test]
+    fn asks_for_the_area_and_for_fast_when_set() {
+        let area = Rect { x: 10.0, y: 20.5, width: 300.0, height: 40.0 };
+        assert_eq!(capture_args(&area, false), ["capture-text", "--rect", "10,20.5,300,40"]);
+        assert_eq!(capture_args(&area, true), ["capture-text", "--rect", "10,20.5,300,40", "--fast"]);
     }
 
     #[test]
@@ -290,6 +376,68 @@ mod tests {
         let missing = run::<Selection>(&Err("Part of Voisynk is missing. Install Voisynk again.".into()), &["selection"], SELECTION_FAILED, &note);
         assert_eq!(missing, Err(HelperError::Failed { error: "Part of Voisynk is missing. Install Voisynk again.".into() }));
         assert_eq!(lines.lock().unwrap().len(), 2);
+    }
+
+    /// A stand-in helper: a shell script with `body`.
+    fn stand_in(name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("voisynk-helper-test-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("helper.sh");
+        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    #[test]
+    fn a_stopped_helper_leaves_its_last_words() {
+        let script = stand_in(
+            "words",
+            "echo 'capture-text: taking the picture (10×10 pt)' >&2; echo 'capture-text: took the picture in 0.10 s (20×20 px)' >&2; echo 'capture-text: recognising the text' >&2; sleep 30",
+        );
+        let started = Instant::now();
+        // 3 s, not 1: a busy test run can take over a second to start the script and let it write.
+        let Err(HelperError::Failed { error }) = attempt::<Capture>(&script, &["capture-text"], Duration::from_secs(3)) else {
+            panic!("a helper that sleeps should be stopped");
+        };
+        assert!(error.starts_with("The macOS helper didn't answer within 3 s, so it was stopped"), "{error}");
+        assert!(error.contains("Its last words:"), "{error}");
+        assert!(error.contains("recognising the text"), "{error}");
+        // Its `sleep` still holds the pipe open; the wait for it is bounded.
+        assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_stopped_helper_that_said_nothing_gets_the_plain_message() {
+        let script = stand_in("silent", "sleep 30");
+        let result = attempt::<Capture>(&script, &["capture-text"], Duration::from_secs(1));
+        assert_eq!(result, Err(HelperError::Failed { error: "The macOS helper didn't answer within 1 s, so it was stopped".into() }));
+    }
+
+    #[test]
+    fn reads_a_warm_up() {
+        let warm: Warm = parse(Some(0), r#"{"seconds":28.4}"#, "").unwrap();
+        assert_eq!(warm, Warm { seconds: 28.4 });
+    }
+
+    #[test]
+    fn runs_the_helper_within_a_limit_and_keeps_its_own_words() {
+        let answers = stand_in("warm", r#"echo '{"seconds":0.21}'"#);
+        assert_eq!(run_within::<Warm>(&Ok(answers), &["warm-recognition"], Duration::from_secs(5)), Ok(Warm { seconds: 0.21 }));
+        // A failure is in the helper's own words (for the log), not a window's sentence.
+        let failed = run_within::<Warm>(&Ok(PathBuf::from("/usr/bin/false")), &["warm-recognition"], Duration::from_secs(5));
+        assert_eq!(failed, Err(HelperError::Failed { error: "The macOS helper failed (exit code 1)".into() }));
+        let missing = run_within::<Warm>(&Err("Part of Voisynk is missing.".into()), &["warm-recognition"], Duration::from_secs(5));
+        assert_eq!(missing, Err(HelperError::Failed { error: "Part of Voisynk is missing.".into() }));
+        let slow = stand_in("warm-slow", "sleep 30");
+        let stopped = run_within::<Warm>(&Ok(slow), &["warm-recognition"], Duration::from_secs(1));
+        assert_eq!(stopped, Err(HelperError::Failed { error: "The macOS helper didn't answer within 1 s, so it was stopped".into() }));
+    }
+
+    #[test]
+    fn a_warm_up_gets_ten_minutes_and_a_pick_waits_a_minute_for_it() {
+        assert_eq!(WARM_LIMIT, Duration::from_secs(600));
+        assert_eq!(PICK_WAIT, Duration::from_secs(60));
     }
 
     #[test]
