@@ -1579,7 +1579,7 @@ The first run on a Mac other than the developer's: a friend's MacBook on macOS 2
 **So a pick waits for the accurate pass instead of falling back to fast:**
 - **Warm-up:** `voisynk-mac warm-recognition` runs the accurate pass with correction on the sample sentence, with no budget, and says how long it took. It needs no Screen Recording.
   - The app runs it in the background at every launch, with a 10-minute limit. On a first install that's while setup shows; nothing new shows in setup.
-  - The log says how long it took when that was 2 s or more, and also says when it timed out or failed.
+  - The log says how long it took at every launch ("Text recognition ready in 0.2 s"), so a report shows the check ran and how long a fresh Mac waited. It also says when it timed out or failed.
   - Its state lives in memory only (`recognition.rs`), so a macOS update that resets the model is caught at the next launch.
 - **A pick during the warm-up waits for it:**
   - It waits up to 60 s, and the panel says "Getting ready to read the screen (first time only)…".

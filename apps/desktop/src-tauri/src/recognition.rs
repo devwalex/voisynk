@@ -73,25 +73,21 @@ impl Recognition {
     }
 }
 
-/// How long a warm-up may take before the log says how long it took: a normal launch's takes well under a second, so
-/// adds nothing.
-const WORTH_SAYING: f64 = 2.0;
 
-/// What a finished warm-up leaves, and what the log says of it (None: nothing worth saying). `answer`: the seconds it
-/// took, or why it gave none; `elapsed`: how long the app waited for it, which tells one stopped at `limit` from one
-/// that failed. Nothing here goes to a window or a report: the next pick simply tries again.
-pub fn outcome(answer: Result<f64, String>, elapsed: Duration, limit: Duration) -> (Warmth, Option<String>) {
+/// What a finished warm-up leaves, and what the log says of it. `answer`: the seconds it took, or why it gave none;
+/// `elapsed`: how long the app waited for it, which tells one stopped at `limit` from one that failed. Nothing here goes to a window or a report: the next pick simply tries again.
+pub fn outcome(answer: Result<f64, String>, elapsed: Duration, limit: Duration) -> (Warmth, String) {
     match answer {
-        Ok(seconds) if seconds >= WORTH_SAYING => (Warmth::Ready, Some(format!("Text recognition got ready in {seconds:.1} s"))),
-        Ok(_) => (Warmth::Ready, None),
+        // Said at every launch, however quick: the log then shows the check ran, and a fresh Mac's wait shows as its time.
+        Ok(seconds) => (Warmth::Ready, format!("Text recognition ready in {seconds:.1} s")),
         Err(_) if elapsed >= limit => (
             Warmth::TimedOut,
-            Some(format!(
+            format!(
                 "Text recognition wasn't ready after {} minutes; the next pick from screen tries again",
                 limit.as_secs() / 60
-            )),
+            ),
         ),
-        Err(error) => (Warmth::Failed, Some(format!("Text recognition couldn't get ready: {error}"))),
+        Err(error) => (Warmth::Failed, format!("Text recognition couldn't get ready: {error}")),
     }
 }
 
@@ -103,15 +99,14 @@ mod tests {
     use std::time::Instant;
 
     #[test]
-    fn a_warm_up_that_answered_is_ready_and_logged_only_when_slow() {
+    fn a_warm_up_that_answered_is_ready_and_always_says_how_long_it_took() {
+        // Every launch, quick or not: the log then shows the check ran, and a fresh Mac's wait shows as its time.
         let limit = Duration::from_secs(600);
-        assert_eq!(outcome(Ok(0.21), Duration::from_millis(400), limit), (Warmth::Ready, None));
-        assert_eq!(outcome(Ok(1.99), Duration::from_secs(2), limit), (Warmth::Ready, None));
+        assert_eq!(outcome(Ok(0.21), Duration::from_millis(400), limit), (Warmth::Ready, "Text recognition ready in 0.2 s".into()));
         assert_eq!(
             outcome(Ok(28.43), Duration::from_secs(29), limit),
-            (Warmth::Ready, Some("Text recognition got ready in 28.4 s".into()))
+            (Warmth::Ready, "Text recognition ready in 28.4 s".into())
         );
-        assert_eq!(outcome(Ok(2.0), Duration::from_secs(2), limit), (Warmth::Ready, Some("Text recognition got ready in 2.0 s".into())));
     }
 
     #[test]
@@ -120,7 +115,7 @@ mod tests {
         let stopped = Err("The macOS helper didn't answer within 600 s, so it was stopped".to_string());
         assert_eq!(
             outcome(stopped, Duration::from_secs(601), limit),
-            (Warmth::TimedOut, Some("Text recognition wasn't ready after 10 minutes; the next pick from screen tries again".into()))
+            (Warmth::TimedOut, "Text recognition wasn't ready after 10 minutes; the next pick from screen tries again".into())
         );
     }
 
@@ -129,7 +124,7 @@ mod tests {
         let limit = Duration::from_secs(600);
         assert_eq!(
             outcome(Err("Part of Voisynk is missing.".into()), Duration::from_millis(1), limit),
-            (Warmth::Failed, Some("Text recognition couldn't get ready: Part of Voisynk is missing.".into()))
+            (Warmth::Failed, "Text recognition couldn't get ready: Part of Voisynk is missing.".into())
         );
     }
 

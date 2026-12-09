@@ -115,7 +115,7 @@ The first pick after it became ready used the fast pass. Its text was jumbled ("
 - **Warm-up:** `voisynk-mac warm-recognition` runs the accurate pass with correction (the pick's mode) on the sample sentence, in its own process, with no budget. It answers `{"seconds": 0.21}`. It needs no Screen Recording.
   - The app starts it in the background at every launch. The first launch is when setup shows, so on a first install it runs during setup, next to the voice download. Nothing new shows in setup.
   - The app gives it 10 minutes. A pick never stops it.
-  - The log says how long it took when that was 2 s or more ("Text recognition got ready in 28.4 s"). It also says when it timed out or failed. A normal launch adds nothing.
+  - The log says how long it took at every launch ("Text recognition ready in 0.2 s"), so a report shows the check ran and how long a fresh Mac waited. It also says when it timed out or failed.
   - It isn't remembered across launches, so a macOS update that resets the model is caught at the next launch.
 - **A pick from screen:**
   - **Warm-up done:** the pick runs as now. The accurate pass runs in a child and is killed after 5 s, then fast. That fallback stays only as a safety net.

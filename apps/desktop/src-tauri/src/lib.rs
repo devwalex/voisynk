@@ -1260,7 +1260,7 @@ const WAITING_FOR_RECOGNITION: &str = "Getting ready to read the screen (first t
 
 /// Warm up the accurate text recognition in the background (recognition.rs), unless a warm-up is running or done: at
 /// launch, and at a pick after one timed out or failed. Nothing shows, whatever happens, and nothing is kept to
-/// report: the log says how it went when that's worth saying, and a pick that finds it not ready waits for it.
+/// report: the log says how it went (every launch, with its time), and a pick that finds it not ready waits for it.
 fn warm_recognition(app: &AppHandle) {
     let state = app.state::<AppState>();
     if !state.recognition.begin() {
@@ -1277,9 +1277,7 @@ fn warm_recognition(app: &AppHandle) {
             });
         let (outcome, said) = recognition::outcome(answer, started.elapsed(), helper::WARM_LIMIT);
         app.state::<AppState>().recognition.finish(outcome);
-        if let Some(said) = said {
-            log_detail(&app, &said);
-        }
+        log_detail(&app, &said);
     });
 }
 
