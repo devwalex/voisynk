@@ -28,7 +28,7 @@ export function GeneralTab({ settings, save }: TabProps) {
       />
       <h2 className="group-title">Startup</h2>
       <Group>
-        <Row label="Launch at login">
+        <Row label="Launch at login" detail="Starts Voisynk automatically when you log in.">
           <Switch label="Launch at login" checked={settings.launchAtLogin} onChange={(launchAtLogin) => save({ launchAtLogin })} />
         </Row>
       </Group>
