@@ -9,6 +9,7 @@ mod helper;
 mod highlight;
 mod menu_dot;
 mod paths;
+mod pick_flag;
 mod placement;
 mod prepare;
 mod recognition;
@@ -63,8 +64,11 @@ struct AppState {
     /// A restart or repair the user asked for is still being handled on its worker thread: another request is dropped,
     /// not queued (each click used to queue a full stop and start).
     engine_request: Arc<AtomicBool>,
-    /// While the picker is open: the reading it belongs to, ended by picker_done or by closing the picker.
-    picking: Mutex<Option<Reading>>,
+    /// While the picker is open: the reading it belongs to, with the held pick flag (so a reopen doesn't show Settings
+    /// mid-pick), ended by picker_done or by closing the picker.
+    picking: Mutex<Option<(Reading, pick_flag::Raised)>>,
+    /// A pick from the screen is under way: raised from the picker showing until its capture has been read.
+    pick_flag: pick_flag::PickFlag,
     /// The panel was showing when the picker opened, and was put away: it comes back if the pick is cancelled.
     panel_away: AtomicBool,
     /// The reading's highlight in the app it came from, while a selection reading is open in the panel.
@@ -723,11 +727,11 @@ fn give_front_back(_app: &AppHandle, _pid: i32) {}
 /// so a picker page that never answers (it failed to load, or crashed) can't keep both shortcuts dead.
 fn pick_from_screen(app: &AppHandle) {
     let open = app.state::<AppState>().picking.lock().unwrap().take();
-    if let Some(reading) = open {
+    if let Some(held) = open {
         if let Some(picker) = window(app, "picker") {
             let _ = picker.hide();
         }
-        drop(reading);
+        drop(held);
         bring_panel_back(app);
         return;
     }
@@ -737,7 +741,7 @@ fn pick_from_screen(app: &AppHandle) {
     let Some(picker) = window(app, "picker") else { return };
     put_panel_away(app);
     float_everywhere(&picker);
-    *app.state::<AppState>().picking.lock().unwrap() = Some(reading);
+    *app.state::<AppState>().picking.lock().unwrap() = Some((reading, app.state::<AppState>().pick_flag.raise()));
     let (px, py) = pointer(app);
     let (display, _) = display_at(app, px, py);
     let _ = picker.set_position(LogicalPosition::new(display.x, display.y));
@@ -1215,7 +1219,11 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
     if rect.is_none() && picked.is_none() {
         return;
     }
-    let reading = picked.or_else(|| begin_reading(&app));
+    let (reading, raised) = match picked {
+        Some((reading, raised)) => (Some(reading), Some(raised)),
+        None => (None, None),
+    };
+    let reading = reading.or_else(|| begin_reading(&app));
     let Some(picker) = window(&app, "picker") else { return };
     let origin = picker
         .outer_position()
@@ -1232,6 +1240,7 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
     let area = Rect { x: origin.0 + rect.x, y: origin.1 + rect.y, width: rect.width, height: rect.height };
     thread::spawn(move || {
         let _reading = reading;
+        let _raised = raised; // lowered when this capture has been read, or has failed
         thread::sleep(Duration::from_millis(150)); // let the overlay leave the screen before capturing it
         let fast = wait_for_recognition(&app);
         let args = helper::capture_args(&area, fast);
@@ -1639,6 +1648,7 @@ pub fn run() {
                 reading: AtomicBool::new(false),
                 engine_request: Arc::new(AtomicBool::new(false)),
                 picking: Mutex::new(None),
+                pick_flag: pick_flag::PickFlag::default(),
                 panel_away: AtomicBool::new(false),
                 highlight: Mutex::new(None),
                 highlight_generation: AtomicU64::new(0),
@@ -1707,8 +1717,8 @@ pub fn run() {
                 if window.label() == "picker" {
                     // A closed picker ends its reading, as cancelling does.
                     if let Some(state) = window.try_state::<AppState>() {
-                        let reading = state.picking.lock().unwrap().take();
-                        drop(reading);
+                        let held = state.picking.lock().unwrap().take();
+                        drop(held);
                     }
                     bring_panel_back(window.app_handle());
                 }
@@ -1719,6 +1729,12 @@ pub fn run() {
         .run(|app, event| match event {
             // Its Dock icon clicked, or opened again from Finder or Spotlight: macOS tells the running copy instead of
             // starting another.
+            // During a pick from the screen, Settings would come in front of the text being picked (macOS sends a
+            // reopen when its screen-capture prompt is allowed): a line in the log instead.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } if app.state::<AppState>().pick_flag.is_raised() => {
+                log_detail(app, "Voisynk was opened again during a pick from the screen; Settings not shown");
+            }
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => open_voisynk(app),
             RunEvent::Exit => {
@@ -1959,6 +1975,9 @@ mod tests {
         let source = include_str!("lib.rs");
         let run = &source[source.find(".run(|app, event|").expect("the run loop")..];
         assert!(run.contains("RunEvent::Reopen { .. } => open_voisynk(app)"), "{}", &run[..300]);
+        // During a pick from the screen it only logs; that arm comes before the plain one.
+        let guarded = run.find("RunEvent::Reopen { .. } if app.state::<AppState>().pick_flag.is_raised()").expect("the guarded arm");
+        assert!(guarded < run.find("RunEvent::Reopen { .. } => open_voisynk(app)").unwrap());
         let open = &source[source.find("fn open_voisynk(").expect("open_voisynk")..];
         let open = &open[..open.find("\n}\n").expect("its end")];
         assert!(open.contains("setup_finished"), "{open}");
