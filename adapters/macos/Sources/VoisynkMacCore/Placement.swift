@@ -74,15 +74,22 @@ public struct WindowInfo: Equatable {
 
 /// The windows in front of the app's window and in its layer (ordinary windows for an ordinary window, floating ones
 /// for a note set to float on top), given the on-screen windows front to back: the app's window is found as
-/// `appWindowIndex` finds it. Voisynk's own windows (`ownPID`) and see-through ones don't count. Nil when the app's
-/// window isn't on screen (another Space, minimised).
+/// `appWindowIndex` finds it. See-through windows don't count. Voisynk's own windows count when they're in the app's
+/// layer (Settings, setup); its panel and picker float above it and don't. Nil when the app's window isn't on screen
+/// (another Space, minimised).
 public func windowsAbove(_ windows: [WindowInfo], appPID: Int32, appWindow: Bounds, appWindowNumber: UInt32? = nil,
                          ownPID: Int32) -> [Bounds]? {
     guard let app = appWindowIndex(windows, appPID: appPID, appWindow: appWindow, number: appWindowNumber)
     else { return nil }
     return windows[..<app]
-        .filter { $0.layer == windows[app].layer && $0.alpha > 0 && $0.pid != ownPID }
+        .filter { $0.layer == windows[app].layer && $0.alpha > 0 }
         .map(\.bounds)
+}
+
+/// Voisynk's ordinary windows (Settings, setup: layer 0, not see-through), which cover a screen pick's words as any
+/// window would. Its panel and picker float on a higher layer and don't.
+public func ordinaryWindows(_ windows: [WindowInfo], of ownPID: Int32) -> [Bounds] {
+    windows.filter { $0.pid == ownPID && $0.layer == 0 && $0.alpha > 0 }.map(\.bounds)
 }
 
 /// Where the app's window is among `windows`: the one with its window `number` when that's known, else the first of

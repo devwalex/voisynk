@@ -73,7 +73,8 @@ final class ScreenSession: Following {
         }
     }
 
-    /// Draw the spoken word and its sentence's line bands, cut to the box, and the frame around the box.
+    /// Draw the spoken word and its sentence's line bands, cut to the box and left out where Voisynk's own windows cover
+    /// them, and the frame around the box.
     private func draw() {
         guard !lost else { return }
         let wordRects = word.map { rects(overlapping: $0, in: words) } ?? []
@@ -83,7 +84,13 @@ final class ScreenSession: Following {
             layer = Layer()
             layerCount += 1
         }
-        layer?.show(word: clipped(wordRects, to: area), sentence: clipped(bands, to: area), box: area, style: style)
+        // Voisynk's Settings or setup in front of the words covers them as any window would; the box frame stays.
+        let covering = ordinaryWindows(onScreenWindows(), of: getppid())
+        func uncovered(_ rects: [Bounds]) -> [Bounds] {
+            rects.filter { r in !covering.contains { cgRect($0).contains(CGPoint(x: r.x + r.width / 2, y: r.y + r.height / 2)) } }
+        }
+        layer?.show(word: uncovered(clipped(wordRects, to: area)), sentence: uncovered(clipped(bands, to: area)), box: area,
+                    style: style)
     }
 
     /// Capture the box (on another thread: this one runs its own run loop) and check it on this one.

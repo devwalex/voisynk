@@ -87,16 +87,35 @@ final class WindowsAboveTests: XCTestCase {
 
     func testWindowsInFrontOfTheAppsWindow() {
         let dialog = Bounds(x: 100, y: 100, width: 300, height: 200)
+        let settings = Bounds(x: 300, y: 200, width: 600, height: 400)
         let windows = [
             WindowInfo(pid: 0, bounds: Bounds(x: 0, y: 0, width: 1440, height: 25), layer: 25, alpha: 1),  // the menu bar
             WindowInfo(pid: voisynk, bounds: Bounds(x: 500, y: 500, width: 420, height: 60), layer: 25, alpha: 1),
-            WindowInfo(pid: voisynk, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 1),
+            WindowInfo(pid: voisynk, bounds: settings, layer: 0, alpha: 1),
             WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 0),  // see-through
             WindowInfo(pid: other, bounds: dialog, layer: 0, alpha: 1),
             WindowInfo(pid: app, bounds: Bounds(x: 0.4, y: 25, width: 800, height: 600.5), layer: 0, alpha: 1),
             WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 900, height: 700), layer: 0, alpha: 1),  // behind
         ]
-        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [dialog])
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [settings, dialog])
+    }
+
+    func testVoisynksFloatingPanelDoesNotCover() {
+        let panel = Bounds(x: 500, y: 500, width: 420, height: 60)
+        let windows = [
+            WindowInfo(pid: voisynk, bounds: panel, layer: 25, alpha: 1),
+            WindowInfo(pid: app, bounds: Bounds(x: 0.4, y: 25, width: 800, height: 600.5), layer: 0, alpha: 1),
+        ]
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [])
+    }
+
+    func testVoisynksOrdinaryWindowsCoverLikeOtherApps() {
+        XCTAssertEqual(ordinaryWindows([
+            WindowInfo(pid: voisynk, bounds: Bounds(x: 0, y: 0, width: 10, height: 10), layer: 0, alpha: 1),
+            WindowInfo(pid: voisynk, bounds: Bounds(x: 0, y: 0, width: 20, height: 20), layer: 25, alpha: 1),
+            WindowInfo(pid: voisynk, bounds: Bounds(x: 0, y: 0, width: 30, height: 30), layer: 0, alpha: 0),
+            WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 40, height: 40), layer: 0, alpha: 1),
+        ], of: voisynk), [Bounds(x: 0, y: 0, width: 10, height: 10)])
     }
 
     func testAFloatingAppWindowIsFoundAndOnlyItsLayerCovers() {
