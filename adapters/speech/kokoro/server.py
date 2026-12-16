@@ -42,6 +42,7 @@ from typing import Any
 import kokoro_engine
 from cache_secret import load_secret
 from describe import describe, quote
+import speech_cache
 from speech_cache import SpeechCache
 
 HERE = Path(__file__).resolve().parent
@@ -747,6 +748,7 @@ def main() -> None:
         except ValueError as err:
             parser.error(str(err))
     cache, secret = open_cache(cache_dir)
+    speech_cache.trim_every(cache, speech_cache.TRIM_EVERY, threading.Event())
     service = SpeechService(cache, voices, kokoro_engine.synthesize, kokoro_engine.ENGINE_VERSION, secret)
     idle = args.idle_exit * 60 if args.idle_exit else None
     server = EngineServer(("127.0.0.1", args.port), service, idle, allowed_origins=frozenset(args.allow_origin), key=key)

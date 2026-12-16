@@ -3,7 +3,6 @@ import { settingsActions, waitingForInternet } from "../reading/statusLine";
 import type { EngineStatus } from "../tauri";
 import { Group, Row } from "../ui/Group";
 import { Status } from "../ui/Status";
-import { CacheRow } from "./CacheRow";
 import { ModelMenu } from "./ModelMenu";
 import { MODELS, modelLine } from "./models";
 import type { TabProps } from "./tabs";
@@ -25,8 +24,6 @@ export function VoiceTab({ engine }: TabProps & { engine: EngineStatus }) {
           <EngineActions actions={settingsActions(engine)} engine={engine} problem={failed ? engine.problem : null} />
         </Row>
       </Group>
-      <h2 className="group-title">Saved speech</h2>
-      <CacheRow engine={engine} />
       <h2 className="group-title">Speech model</h2>
       <Group>
         <Row label="Model" detail={modelLine(MODELS[0])}>

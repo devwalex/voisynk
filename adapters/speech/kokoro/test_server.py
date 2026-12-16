@@ -717,7 +717,9 @@ class OpenCacheTest(unittest.TestCase):
             os.utime(path, (moment, moment))
 
     def open(self) -> tuple[speech_cache.SpeechCache, bytes]:
-        return server.open_cache(self.folder, free_bytes=lambda: 10**12)  # plenty of free space
+        # plenty of free space, and a long idle time, so a piece out of use for a while is only kept or cleared by what
+        # the test is about
+        return server.open_cache(self.folder, free_bytes=lambda: 10**12, idle=10 * speech_cache.PROTECT)
 
     def names(self) -> list[str]:
         return sorted(path.name for path in self.folder.iterdir())

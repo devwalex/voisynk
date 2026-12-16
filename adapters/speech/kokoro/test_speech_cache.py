@@ -30,7 +30,7 @@ class SpeechCacheTest(unittest.TestCase):
         self.clock = START
         self.free = PLENTY
         self.cache = SpeechCache(
-            self.folder, limit=1000, protect=600, now=lambda: self.clock, free_bytes=lambda: self.free
+            self.folder, limit=1000, protect=600, idle=600, now=lambda: self.clock, free_bytes=lambda: self.free
         )
 
     def put(self, n: int, size: int = 100, used: float | None = None) -> None:
@@ -41,6 +41,11 @@ class SpeechCacheTest(unittest.TestCase):
             path.write_bytes(b"x" * length)
             os.utime(path, (moment, moment))
 
+    def idle_for_long(self) -> None:
+        """Let entries wait far longer than `protect`, so a test of the size limit or the low disk isn't decided by the
+        idle time (which, set to `protect`, leaves no entry that is neither in use nor idle)."""
+        self.cache.idle = 100_000
+
     def keys(self) -> set[int]:
         return {
             int(path.stem, 16)
@@ -49,6 +54,7 @@ class SpeechCacheTest(unittest.TestCase):
         }
 
     def test_deletes_the_entries_used_longest_ago_until_under_the_limit(self) -> None:
+        self.idle_for_long()
         for n in range(12):  # 1,200 bytes, over the 1,000-byte limit
             self.put(n, used=START - 10_000 + n)
         self.cache.trim()
@@ -56,6 +62,7 @@ class SpeechCacheTest(unittest.TestCase):
         self.assertEqual(len(list(self.folder.iterdir())), 20)  # both halves of each deleted entry went
 
     def test_a_touch_moves_an_entry_to_the_back_of_the_queue(self) -> None:
+        self.idle_for_long()
         for n in range(11):
             self.put(n, used=START - 10_000 + n)
         self.cache.touch(key(0))
@@ -67,6 +74,7 @@ class SpeechCacheTest(unittest.TestCase):
         self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_keeps_entries_in_use_even_over_the_limit(self) -> None:
+        self.idle_for_long()
         for n in range(12):
             self.put(n, used=START - 599)
         self.cache.trim()
@@ -76,6 +84,7 @@ class SpeechCacheTest(unittest.TestCase):
         self.assertEqual(len(self.keys()), 10)
 
     def test_low_disk_keeps_only_the_entries_in_use(self) -> None:
+        self.idle_for_long()
         self.put(1, used=START - 700)
         self.put(2, used=START - 100)
         self.free = LOW
@@ -86,6 +95,7 @@ class SpeechCacheTest(unittest.TestCase):
         self.assertEqual(self.keys(), set())
 
     def test_caches_as_normal_once_the_disk_has_room_again(self) -> None:
+        self.idle_for_long()
         self.free = LOW
         self.cache.trim()
         self.free = PLENTY
@@ -109,6 +119,7 @@ class SpeechCacheTest(unittest.TestCase):
         )
 
     def test_a_failure_to_read_the_free_space_counts_as_room(self) -> None:
+        self.idle_for_long()
         self.cache.free_bytes = mock.Mock(side_effect=OSError("no disk"))
         self.put(1, used=START - 700)
         with self.assertLogs("voisynk.cache", "WARNING") as logs:
@@ -117,6 +128,7 @@ class SpeechCacheTest(unittest.TestCase):
         self.assertIn("couldn't read the free disk space: no disk", logs.output[0])
 
     def test_logs_what_a_trim_deleted(self) -> None:
+        self.idle_for_long()
         for n in range(11):
             self.put(n, used=START - 10_000 + n)
         with self.assertLogs("voisynk.cache") as logs:
@@ -171,6 +183,7 @@ class SpeechCacheTest(unittest.TestCase):
         self.assertTrue(self.cache.stats()["lowDisk"])
 
     def test_skips_a_file_another_engine_deleted_first(self) -> None:
+        self.idle_for_long()
         for n in range(11):
             self.put(n, used=START - 10_000 + n)
         unlink = os.unlink
@@ -184,6 +197,7 @@ class SpeechCacheTest(unittest.TestCase):
         self.assertEqual(self.keys(), set(range(1, 11)))
 
     def test_skips_an_entry_it_cannot_delete_and_carries_on(self) -> None:
+        self.idle_for_long()
         for n in range(12):
             self.put(n, used=START - 10_000 + n)
         unlink = os.unlink
@@ -228,6 +242,7 @@ class SpeechCacheTest(unittest.TestCase):
         self.assertEqual(list(self.folder.iterdir()), [])
 
     def test_does_not_delete_an_entry_touched_after_the_scan(self) -> None:
+        self.idle_for_long()
         for n in range(11):
             self.put(n, used=START - 10_000 + n)
 
@@ -262,6 +277,27 @@ class SpeechCacheTest(unittest.TestCase):
         os.utime(self.folder / f"{key(1)}.wav", (START, START))
         self.cache.clear()
         self.assertEqual([path.name for path in self.folder.iterdir()], [f"{key(1)}.wav"])
+
+    def test_deletes_entries_unused_for_longer_than_idle_even_under_the_limit(self) -> None:
+        self.put(1, used=START - 601)  # unused for just over the idle time
+        self.put(2, used=START - 599)  # used within it: kept
+        self.cache.trim()
+        self.assertEqual(self.keys(), {2})
+
+    def test_idle_cannot_be_shorter_than_protect(self) -> None:
+        with self.assertRaises(ValueError):
+            SpeechCache(self.folder, protect=600, idle=599)
+
+    def test_trims_every_so_often_by_itself(self) -> None:
+        self.put(1, used=START - 10_000)
+        stop = speech_cache.threading.Event()
+        thread = speech_cache.trim_every(self.cache, 0.05, stop)
+        deadline = speech_cache.time.monotonic() + 2
+        while self.keys() and speech_cache.time.monotonic() < deadline:
+            speech_cache.time.sleep(0.02)
+        stop.set()
+        thread.join(1)
+        self.assertEqual(self.keys(), set())
 
     def test_a_trim_never_raises(self) -> None:
         shutil.rmtree(self.folder)

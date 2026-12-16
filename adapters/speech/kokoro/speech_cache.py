@@ -1,4 +1,4 @@
-"""The speech cache's rules: a size limit, a low-disk safeguard and "Clear cache".
+"""The speech cache's rules: speech unused for an hour is deleted, a size limit, a low-disk safeguard and "Clear cache".
 
 An entry is a pair, <key>.json and <key>.wav (server.py writes the .wav first and the .json last). Its last use is
 the later of the two files' modified times. Entries used within `protect` seconds are never deleted: the reader makes a
@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ from pathlib import Path
 LIMIT = 500_000_000  # bytes, as Finder counts them: about 2.9 hours of speech
 MIN_FREE = 5_000_000_000  # below this much free disk space, the cache keeps only the entries in use
 PROTECT = 3600.0  # seconds: the reader makes a whole text's pieces ahead, so a piece can wait this long to be played
+IDLE = 3600.0  # seconds: speech unused for this long is deleted (most text isn't read twice); never below PROTECT
+TRIM_EVERY = 600.0  # seconds between trims while the engine runs, so an idle Mac clears too
 LEFTOVER_AGE = 3600.0  # seconds before a temporary file counts as left by a crash
 ENTRY_FILE = re.compile(r"([0-9a-f]{64})\.(json|wav)")
 
@@ -45,13 +48,17 @@ class SpeechCache:
         limit: int = LIMIT,
         min_free: int = MIN_FREE,
         protect: float = PROTECT,
+        idle: float = IDLE,
         now: Callable[[], float] = time.time,
         free_bytes: Callable[[], int] | None = None,
     ):
+        if idle < protect:
+            raise ValueError("idle must be at least protect")
         self.folder = folder
         self.limit = limit
         self.min_free = min_free
         self.protect = protect
+        self.idle = idle
         self.now = now
         self.free_bytes = free_bytes or (lambda: shutil.disk_usage(folder).free)
         self.low = False  # whether the disk was low at the last check, to log when that changes
@@ -68,16 +75,16 @@ class SpeechCache:
             log.debug("cache: couldn't mark %s as used: %s", key, err)
 
     def trim(self) -> None:
-        """Delete entries, the one used longest ago first, until the cache fits: under the limit, or, when the disk is
-        low, down to the entries in use. Never raises: the cache never fails speech."""
+        """Delete entries unused for `idle`, and then, the one used longest ago first, until the cache fits: under the
+        limit, or, when the disk is low, down to the entries in use. Never raises: the cache never fails speech."""
         try:
             entries, failures = self._sweep()
             target = 0 if self.low_disk() else self.limit
             total = sum(entry.size for entry in entries)
             deleted, freed = 0, 0
             for entry in sorted(entries, key=lambda entry: entry.used):
-                if total <= target:
-                    break
+                if total <= target and self.now() - entry.used < self.idle:
+                    continue
                 if self._in_use(entry.used) or self._used_since_scan(entry.key):
                     continue
                 failure = self._delete(entry.key)
@@ -218,3 +225,15 @@ class SpeechCache:
         except OSError as err:
             return f"{path.name}: {err.strerror or err}"
         return None
+
+
+def trim_every(cache: SpeechCache, every: float, stop: threading.Event) -> threading.Thread:
+    """Trim `cache` every `every` seconds until `stop` is set, on a daemon thread (trim never raises)."""
+
+    def loop() -> None:
+        while not stop.wait(every):
+            cache.trim()
+
+    thread = threading.Thread(target=loop, daemon=True)
+    thread.start()
+    return thread
