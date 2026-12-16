@@ -87,6 +87,29 @@ The Permissions tab's line above them ("Voisynk needs these to read the text you
 - The user repeats a reading on their Mac; the log says where the time goes and whether the highlight starts after the audio (the likely reason the first words are missed).
 - The fix is then written into this spec (a section 9a) and the plan, on the same branch.
 
+## 10. Chrome's first reading still went to the panel
+
+**Seen (the fresh Mac):** the first reading in Chrome was read in the panel, not highlighted on the page; later ones were. No log from that Mac. The user's own Mac has placed every Chrome reading since PR #38.
+
+**Why (likely):** Chrome builds the Accessibility tree the highlight needs only once an app asks for it. Since PR #38 `locate` asks and waits up to 3 s (`switchWait`) for it; on the fresh Mac that wasn't enough, and a reading that isn't placed at its start stays in the panel to its end.
+
+**To confirm first, on the user's Mac:** quit Chrome (⌘Q), open it, read a selection at once. If it goes to the panel, the log's "not placed" reason says why.
+
+**The fix, two parts:**
+
+**10a. Ask Chrome early.** When a Chromium browser comes to the front, Voisynk asks it once for its focused element, which is what makes Chrome start building its tree, so it's ready by the first reading.
+- **Which apps:** Chromium browsers by bundle identifier (Chrome and its Beta, Dev and Canary, Chromium, Edge, Brave, Arc, Vivaldi, Opera).
+- **When:** each time one comes to the front, once per running copy (its process) per Voisynk run; also at Voisynk's launch for one already in front.
+- **How:** the app watches which app comes to the front, and runs a short helper command (`voisynk-mac wake-tree --pid N`) that asks for the focused element and its window, and reads no text. It never sets a switch, so it changes nothing that must be put back. It needs Accessibility; without it, it does nothing.
+- **The cost:** Chrome with its tree on uses some more memory. It's on anyway once Voisynk has read from that Chrome; this only turns it on earlier, and only when Chrome is used.
+
+**10b. Don't give up after 3 s.** A reading whose words aren't placed reads in the panel at once, as today, and the highlight session keeps trying in the background, every 0.5 s for up to 15 s. Once the words are found, it says "placed" and the highlight moves to the page from the word being spoken; the panel shrinks to the bar as for a reading placed at its start, and the selection is removed then, as it is at a start.
+- **Stops trying** when the reading ends or changes, or the front app changes.
+- **The log** says when a reading was placed late, and after how long.
+- This helps any slow app, not only Chrome.
+
+**Tests:** the bundle list and the once-per-copy rule; the session's retry (found on the n-th try: placed, said once; never found: still not placed after 15 s, no more tries); the app and panel take a late "placed" (the panel's mode goes from full to the bar mid-reading). **On the Mac:** Chrome quit and opened, then a reading at once: highlighted on the page, or moved there within seconds.
+
 ## Docs
 
 `TECHNICAL_DECISION.md` §50: what the fresh-Mac test found, the fixes, and why (the cache's hour, "Runs on" removed, the permission words chosen by the user).
