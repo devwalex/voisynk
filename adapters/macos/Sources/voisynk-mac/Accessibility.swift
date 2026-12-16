@@ -113,11 +113,15 @@ func onScreenWindows() -> [WindowInfo] {
     }
 }
 
-/// The element and its ancestors, itself first (at most `limit`: a page's tree is deep, but not that deep).
-func ancestry(_ element: AXUIElement, limit: Int = 80) -> [AXUIElement] {
+/// The element and its ancestors, itself first (at most `limit`: a page's tree is deep, but not that deep), and
+/// whether the chain is whole: false when it was cut at `limit`.
+func ancestry(_ element: AXUIElement, limit: Int = 80) -> (chain: [AXUIElement], complete: Bool) {
     var chain = [element]
-    while chain.count < limit, let parent = elementAttribute(chain[chain.count - 1], "AXParent") { chain.append(parent) }
-    return chain
+    while chain.count < limit {
+        guard let parent = elementAttribute(chain[chain.count - 1], "AXParent") else { return (chain, true) }
+        chain.append(parent)
+    }
+    return (chain, false)
 }
 
 /// What the app has at `point` (Accessibility's space), or nil when it doesn't say.
@@ -129,6 +133,6 @@ func element(at point: CGPoint, in application: AXUIElement) -> AXUIElement? {
 
 /// The page `element` belongs to: its nearest web area, else the element itself.
 func pageOf(_ element: AXUIElement) -> AXUIElement {
-    let chain = ancestry(element)
+    let chain = ancestry(element).chain
     return chain[pageIndex(roles: chain.map { stringAttribute($0, "AXRole") })]
 }

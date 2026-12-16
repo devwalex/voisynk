@@ -11,10 +11,21 @@ final class PageCheckTests: XCTestCase {
     }
 
     func testAWordOnThePageIsOnIt() {
-        XCTAssertTrue(isOnPage("page", hitChain: ["text", "group", "page", "window"], same: ==))
+        XCTAssertTrue(isOnPage("page", pageChain: ["page", "scrollArea", "window"], hitChain: ["text", "group", "page", "window"], same: ==))
     }
 
     func testAWordOnAnotherTabIsNot() {
-        XCTAssertFalse(isOnPage("page", hitChain: ["text", "otherPage", "window"], same: ==))
+        XCTAssertFalse(isOnPage("page", pageChain: ["page", "scrollArea", "window"], hitChain: ["text", "otherPage", "window"], same: ==))
+    }
+
+    func testAContainerOfThePageIsOnIt() {
+        let chain = ["page", "scrollArea", "window"]
+        XCTAssertTrue(isOnPage("page", pageChain: chain, hitChain: ["scrollArea", "window"], same: ==))
+        XCTAssertTrue(isOnPage("page", pageChain: chain, hitChain: ["window"], same: ==))
+    }
+
+    func testAnotherPageInTheSameWindowIsNot() {
+        XCTAssertFalse(isOnPage("page", pageChain: ["page", "scrollArea", "window"],
+                                hitChain: ["text", "otherPage", "window"], same: ==))
     }
 }

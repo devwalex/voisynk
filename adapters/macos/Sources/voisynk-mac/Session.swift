@@ -45,6 +45,8 @@ final class Session: Following {
     private var lost = false
     /// The reading's page (a browser tab's web area), set when the words are located.
     private var page: AXUIElement?
+    /// `page` and its ancestors, found once when it is set.
+    private var pageChain: [AXUIElement] = []
     /// The last answer to whether the word is on `page` (another tab's page is not).
     private var onPage = true
     private var pageCheckedAt = Date.distantPast
@@ -69,7 +71,9 @@ final class Session: Following {
         switch attempt {
         case let .found(located):
             self.located = located
-            page = pageOf(located.element)
+            let page = pageOf(located.element)
+            self.page = page
+            pageChain = ancestry(page).chain
             // The first word's left edge, where a click puts the caret before it.
             let first = located.ranges.lazy.compactMap { $0.flatMap(located.rectangle) }.first(where: isReal)
             let selection = deselect(application, pid: pid, element: located.element,
@@ -140,7 +144,11 @@ final class Session: Following {
                 pageCheckedAt = Date()
                 if let hit = element(at: CGPoint(x: first.x + first.width / 2, y: first.y + first.height / 2),
                                      in: application) {
-                    onPage = isOnPage(page, hitChain: ancestry(hit), same: { CFEqual($0, $1) })
+                    // A chain cut short is no answer.
+                    let hits = ancestry(hit)
+                    if hits.complete {
+                        onPage = isOnPage(page, pageChain: pageChain, hitChain: hits.chain, same: { CFEqual($0, $1) })
+                    }
                 }
             }
             let others = onScreenWindows().filter { $0.pid != getpid() }  // not this session's own layer
