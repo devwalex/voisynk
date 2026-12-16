@@ -14,6 +14,9 @@ let followInterval: TimeInterval = 0.1
 /// How long the app may stop answering, or the matched word go without a rectangle, before the text counts as lost.
 let lossLimit: TimeInterval = 2
 
+/// How often the session asks the app what's at the word to tell its page from another tab's: at most twice a second.
+let pageCheckEvery: TimeInterval = 0.5
+
 /// Set by the reading thread when the input closes: the main thread then stops following, and ends.
 let inputClosed = OSAllocatedUnfairLock(initialState: false)
 
@@ -40,6 +43,11 @@ final class Session: Following {
     /// What the app was last told: nil until the first word is placed.
     private var onScreen: Bool?
     private var lost = false
+    /// The reading's page (a browser tab's web area), set when the words are located.
+    private var page: AXUIElement?
+    /// The last answer to whether the word is on `page` (another tab's page is not).
+    private var onPage = true
+    private var pageCheckedAt = Date.distantPast
     private var watch = LossWatch(limit: lossLimit)
     private var followQueued = false
     /// Made on the first drawing, and again when the screens change.
@@ -61,6 +69,7 @@ final class Session: Following {
         switch attempt {
         case let .found(located):
             self.located = located
+            page = pageOf(located.element)
             // The first word's left edge, where a click puts the caret before it.
             let first = located.ranges.lazy.compactMap { $0.flatMap(located.rectangle) }.first(where: isReal)
             let selection = deselect(application, pid: pid, element: located.element,
@@ -125,12 +134,21 @@ final class Session: Following {
         let window = windowBounds(of: located.element)
         // A word without a rectangle (unmatched, or no word) keeps the last state.
         if let first = wordRects.first {
+            // On another tab the page is still alive and still gives rectangles: ask the app what's at the word, and
+            // count it off screen when that isn't this reading's page. No answer keeps the last one.
+            if let page, Date().timeIntervalSince(pageCheckedAt) >= pageCheckEvery {
+                pageCheckedAt = Date()
+                if let hit = element(at: CGPoint(x: first.x + first.width / 2, y: first.y + first.height / 2),
+                                     in: application) {
+                    onPage = isOnPage(page, hitChain: ancestry(hit), same: { CFEqual($0, $1) })
+                }
+            }
             let others = onScreenWindows().filter { $0.pid != getpid() }  // not this session's own layer
             let number = windowNumber(of: located.element)
             let above = window.flatMap {
                 windowsAbove(others, appPID: pid, appWindow: $0, appWindowNumber: number, ownPID: getppid())
             }
-            let visible = isOnScreen(first, window: window, screens: screenBounds(), above: window == nil ? [] : above)
+            let visible = onPage && isOnScreen(first, window: window, screens: screenBounds(), above: window == nil ? [] : above)
             if visible != onScreen {
                 onScreen = visible
                 say(visible ? .onScreen : .offScreen)

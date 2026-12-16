@@ -112,3 +112,23 @@ func onScreenWindows() -> [WindowInfo] {
                           number: (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value)
     }
 }
+
+/// The element and its ancestors, itself first (at most `limit`: a page's tree is deep, but not that deep).
+func ancestry(_ element: AXUIElement, limit: Int = 80) -> [AXUIElement] {
+    var chain = [element]
+    while chain.count < limit, let parent = elementAttribute(chain[chain.count - 1], "AXParent") { chain.append(parent) }
+    return chain
+}
+
+/// What the app has at `point` (Accessibility's space), or nil when it doesn't say.
+func element(at point: CGPoint, in application: AXUIElement) -> AXUIElement? {
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &hit) == .success else { return nil }
+    return hit
+}
+
+/// The page `element` belongs to: its nearest web area, else the element itself.
+func pageOf(_ element: AXUIElement) -> AXUIElement {
+    let chain = ancestry(element)
+    return chain[pageIndex(roles: chain.map { stringAttribute($0, "AXRole") })]
+}
