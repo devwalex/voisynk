@@ -12,7 +12,7 @@ The fresh-Mac test (a local-signed build, macOS 27) passed its main check: text 
 
 **The fix:**
 - **The picture leaves out Voisynk's own windows.** `capture-text` captures with an `SCContentFilter` of the display holding the box, excluding the windows of the app that started it (its parent process) and its own, cropped to the box: as `ScreenSession` already does for its watch pictures. Settings, setup, the panel, the picker and the highlight can never be read, whatever is in front.
-  - A box across two displays: the part on the display holding its centre is read (the picker spans one display today; to check in the plan).
+  - The picker covers one display (the pointer's), so a box is always on one display.
 - **No Settings during a pick.** A reopen that comes while a pick is under way (from the picker showing until its capture ends) doesn't open Settings.
 
 **Tests:** the reopen rule (a pick under way: ignored; otherwise Settings or setup as today); the helper's filter excludes the parent's and its own windows (a unit test on the window choice). **On the Mac:** a pick over a page with Settings in front of it reads the page.
@@ -21,11 +21,11 @@ The fresh-Mac test (a local-signed build, macOS 27) passed its main check: text 
 
 **Seen:** the hint below the menu bar ("Drag a box around the text to read", Esc, and the keep-still note) is easy to miss. A countdown was suggested and turned down: the reading starts as soon as the box is drawn.
 
-**The change:** the hint moves to the middle of the display, larger and on a solid backdrop so it reads over any page. It goes away as soon as a drag starts (it would sit over the text being boxed), and comes back if the drag is cancelled without a box. Its words stay.
+**The change:** the hint moves to the middle of the display, larger and on a solid backdrop so it reads over any page. It shows whenever no box is being drawn: it goes away as soon as a drag starts (it would sit over the text being boxed). Its words stay.
 
 **Can the hint be read instead of the text?** No: the picker, hint included, is hidden before the picture, and (1) leaves Voisynk's windows out of it anyway.
 
-**Tests:** the hint shows before a drag, hides once one starts, returns after a box too small to count.
+**Tests:** the picker shows the hint with no box, and not while one is drawn.
 
 ## 3. The highlight stayed when switching browser tabs
 
@@ -66,7 +66,7 @@ The fresh-Mac test (a local-signed build, macOS 27) passed its main check: text 
 
 ## 7. "Runs on" leaves Settings
 
-"Runs on" (Auto, CPU, Apple GPU) is technical and the engine already picks the fastest by itself. The row goes, with its "can be changed once the voice is set up" note. The `device` setting stays in the settings file and is still honoured (a way out if the graphics chip ever gives trouble), with "auto" as its default as today. The Voice tab then shows the engine's state, the voice and the speech model.
+"Runs on" (Auto, CPU, Apple GPU) is technical and the engine already picks the fastest by itself. The row goes, with its "can be changed once the voice is set up" note. The `device` setting stays in the settings file and is still honoured (a way out if the graphics chip ever gives trouble), with "auto" as its default as today. The Voice tab then shows the engine's state and the speech model.
 
 ## 8. The two permissions read as different things
 
