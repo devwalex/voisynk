@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { highlightNote } from "../reading/logbook";
 import { ReadingView } from "../reading/ReadingView";
+import { ReadingTimings } from "../reading/timings";
 import { useReading } from "../reading/useReading";
 import { commands, type HelperError, type HighlightEvent, type ReadPayload } from "../tauri";
 import { Icon } from "../ui/Icon";
@@ -29,6 +30,8 @@ export function Panel() {
   /** The highlight session of the reading on show: its words go to it, and another session's states are ignored. */
   const session = useRef<number | null>(null);
   const bar = highlight.mode === "bar" && !notice && !problem;
+  /** The timings of the reading on show, for the log (none when the app didn't say when it was asked). */
+  const timings = useRef<ReadingTimings | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const panel = getCurrentWindow();
 
@@ -39,7 +42,16 @@ export function Panel() {
     void panel.hide();
   }
 
+  /** Mark a step of the reading's start, and say the timings once they're all known. */
+  function mark(step: "text" | "audio" | "placed" | "panel") {
+    timings.current?.mark(step, Date.now());
+    const note = timings.current?.line(new Date());
+    if (note) void commands.logNote(note).catch(() => {});
+  }
+
   const onRead = useEffectEvent((payload: ReadPayload) => {
+    timings.current = payload.asked === null ? null : new ReadingTimings(payload.asked, payload.highlight !== null);
+    mark("text");
     setNotice(null);
     setProblem(null);
     session.current = payload.highlight;
@@ -53,6 +65,8 @@ export function Panel() {
     if (event.state === "clicked") return reading.readFrom(event.word.start);
     const note = highlightNote(new Date(), event);
     if (note) void commands.logNote(note).catch(() => {});
+    if (event.state === "placed") mark("placed");
+    else if (event.state === "notPlaced") mark("panel");
     const now = Date.now();
     setHighlight((current) => onState(current, event, now));
   });
@@ -125,6 +139,11 @@ export function Panel() {
   // buffering), so the last one stays; a word Core couldn't place on the text, and a stopped or finished reading,
   // hide it (null).
   const { state } = reading;
+  // The first time the reading's audio plays is a step of its start (marked once: later marks are ignored).
+  const playing = state.status === "playing";
+  useEffect(() => {
+    if (playing) mark("audio");
+  }, [playing]);
   const hide = state.status === "empty" || state.status === "loading" || state.status === "stopped" || state.status === "ended";
   const word = hide ? null : state.currentWord?.source;
   const sentence = hide ? null : (state.currentSentence?.source ?? null);

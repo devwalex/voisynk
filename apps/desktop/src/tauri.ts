@@ -133,6 +133,8 @@ export interface ReadPayload {
   source: string;
   /** The highlight-in-the-app session this reading's words go to, if it has one. */
   highlight: number | null;
+  /** When the shortcut was pressed or the box drawn, in ms since the epoch (for the timings in the log). */
+  asked: number | null;
 }
 
 /** What the report window shows (report_preview): the report as it will be sent, without the note; that the problem is

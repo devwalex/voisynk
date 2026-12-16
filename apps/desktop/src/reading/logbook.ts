@@ -7,7 +7,7 @@ import { describe } from "./describe";
 /** How much of a reading its header quotes. */
 const QUOTE_LENGTH = 70;
 
-function clock(now: Date): string {
+export function clock(now: Date): string {
   return [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
 }
 

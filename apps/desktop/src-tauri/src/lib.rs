@@ -154,6 +154,13 @@ struct ReadPayload {
     source: String,
     /// The highlight-in-the-app session this reading's words go to, if it has one: "highlight-state" names it too.
     highlight: Option<u64>,
+    /// When the shortcut was pressed or the box drawn, in ms since the epoch: the panel logs the reading's timings from it.
+    asked: Option<u64>,
+}
+
+/// Now, in ms since the epoch.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The repository `tauri dev` runs the engine and helper from: $VOISYNK_REPO, else the one it was built from.
@@ -468,12 +475,12 @@ fn show_panel(app: &AppHandle, bar: bool) {
 /// Show the panel with `text` to read (its words going to highlight session `highlight`, if any: the
 /// panel then shows as the bar), or with a short notice when there's nothing to read. The last reading's highlight
 /// must already be ended.
-fn read_in_panel(app: &AppHandle, text: String, source: String, empty_notice: &str, highlight: Option<u64>) {
+fn read_in_panel(app: &AppHandle, text: String, source: String, empty_notice: &str, highlight: Option<u64>, asked: Option<u64>) {
     show_panel(app, highlight.is_some());
     if text.trim().is_empty() {
         let _ = app.emit_to("panel", "notice", empty_notice);
     } else {
-        let _ = app.emit_to("panel", "read", ReadPayload { text, format: "text", source, highlight });
+        let _ = app.emit_to("panel", "read", ReadPayload { text, format: "text", source, highlight, asked });
     }
 }
 
@@ -612,6 +619,7 @@ const HIGHLIGHT_END_WAIT: Duration = Duration::from_secs(2);
 // MARK: - the three ways to read
 
 fn read_selection(app: AppHandle) {
+    let asked = now_ms();
     let Some(reading) = begin_reading(&app) else { return };
     thread::spawn(move || {
         let _reading = reading;
@@ -624,7 +632,7 @@ fn read_selection(app: AppHandle) {
                 change_tray(&app, |inputs| inputs.accessibility = Some(true));
                 let text = selection.text.clone();
                 let session = new_highlight(&app, &text);
-                read_in_panel(&app, selection.text, selection.app, "Nothing selected", session);
+                read_in_panel(&app, selection.text, selection.app, "Nothing selected", session, Some(asked));
                 // With or without a highlight in the app: the panel taking the front takes the app's keyboard too.
                 if let Some(pid) = selection.pid {
                     give_front_back(&app, pid);
@@ -775,7 +783,7 @@ fn bring_panel_back(app: &AppHandle) {
 fn read_clipboard(app: &AppHandle) {
     let text = app.clipboard().read_text().unwrap_or_default();
     end_highlight(app);
-    read_in_panel(app, text, "Clipboard".into(), "The clipboard has no text", None);
+    read_in_panel(app, text, "Clipboard".into(), "The clipboard has no text", None, None);
 }
 
 fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
@@ -1213,6 +1221,7 @@ fn open_permission_settings(code: String) {
 /// The picker's answer: a box in the picker window's points, or None when it was cancelled.
 #[tauri::command]
 fn picker_done(app: AppHandle, rect: Option<Rect>) {
+    let asked = now_ms();
     // The reading pick_from_screen began (or a new one, should the picker answer twice); it ends with this work.
     let picked = app.state::<AppState>().picking.lock().unwrap().take();
     // A late cancel (the picker blurred after its pick ended): nothing is open to cancel.
@@ -1254,7 +1263,7 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
                 end_highlight(&app);
                 // Highlighted on the screen, where text recognition saw the words, when it gave their rectangles.
                 let session = if capture.words.is_empty() { None } else { new_highlight(&app, &capture.text) };
-                read_in_panel(&app, capture.text, "Screen".into(), "No text found", session);
+                read_in_panel(&app, capture.text, "Screen".into(), "No text found", session, Some(asked));
                 if let Some(session) = session {
                     start_highlight(&app, session, |settings| screen_start_line(area, &capture.words, settings));
                 }
