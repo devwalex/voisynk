@@ -75,7 +75,8 @@ export function Picker() {
       onPointerCancel={() => start.current && finish(null)}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <PickerHint />
+      {/* Gone while a box is drawn: it would sit over the text being boxed. */}
+      {!box && <PickerHint />}
       {box && <div className="picker-box" style={{ left: box.x, top: box.y, width: box.width, height: box.height }} />}
     </div>
   );
