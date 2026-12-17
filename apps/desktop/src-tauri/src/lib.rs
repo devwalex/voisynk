@@ -1212,8 +1212,8 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
             let autostart = app.autolaunch();
             let result = if next.launch_at_login { autostart.enable() } else { autostart.disable() };
             if let Err(err) = result {
-                let shown = "Couldn't change launch at login. Try again.";
-                let id = note_problem(&app, Kind::LaunchAtLogin, shown, &format!("Couldn't change launch at login: {err}"));
+                let shown = "Couldn't change launch at startup. Try again.";
+                let id = note_problem(&app, Kind::LaunchAtLogin, shown, &format!("Couldn't change launch at startup: {err}"));
                 problem = Some((shown.to_string(), id));
                 saved.launch_at_login = previous.launch_at_login;
             }
@@ -2204,8 +2204,8 @@ mod tests {
         let json = serde_json::json!({ "state": "shown", "problem": 4, "message": "Voisynk quit unexpectedly last time.", "text": "…", "crash": true });
         assert_eq!(serde_json::to_value(preview).unwrap(), json);
         let kept = Shown { settings: Settings::default(), unavailable: vec![] };
-        let refused = Refusal { error: "Couldn't change launch at login. Try again.".into(), problem: Some(2), settings: Box::new(kept.clone()) };
-        let json = serde_json::json!({ "error": "Couldn't change launch at login. Try again.", "problem": 2, "settings": kept });
+        let refused = Refusal { error: "Couldn't change launch at startup. Try again.".into(), problem: Some(2), settings: Box::new(kept.clone()) };
+        let json = serde_json::json!({ "error": "Couldn't change launch at startup. Try again.", "problem": 2, "settings": kept });
         assert_eq!(serde_json::to_value(refused).unwrap(), json);
     }
 
