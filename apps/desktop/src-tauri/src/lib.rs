@@ -271,12 +271,22 @@ fn round_corners(_window: &WebviewWindow) {}
 // it doesn't activate Voisynk, which closed a <select>'s menu as it opened; and it never takes the focus from the app
 // being read, where the highlight is. It stays when another app is active (a panel's default is to hide then), and
 // its level is float_everywhere's, set after the conversion (a floating panel's own level is lower).
+// The picker's class: the same, but it becomes key, so the drag and Esc reach it while the app being picked from stays
+// the active one. Activating Voisynk for them brought all its windows forward: an open Settings came in front of the
+// text being picked, and stayed there. (A borderless window can't become key by default: it must say it can.)
 // (A plain comment: rustdoc can't document a macro invocation.)
 #[cfg(target_os = "macos")]
 tauri_nspanel::tauri_panel! {
     panel!(BarPanel {
         config: {
             can_become_key_window: false,
+            is_floating_panel: true,
+            hides_on_deactivate: false
+        }
+    })
+    panel!(PickerPanel {
+        config: {
+            can_become_key_window: true,
             is_floating_panel: true,
             hides_on_deactivate: false
         }
@@ -301,8 +311,50 @@ fn make_panel(_window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-/// The app's windows, hidden; what went wrong making the panel a panel, if anything, for the log.
-fn create_windows(app: &AppHandle) -> tauri::Result<Option<String>> {
+/// The picker as a non-activating NSPanel that can become key (PickerPanel): shown with show_picker, it takes the
+/// pointer and the keys without activating Voisynk, so its other windows stay where they are. If that fails it stays
+/// an ordinary window, shown as before (activating Voisynk), and what failed is returned for the log.
+#[cfg(target_os = "macos")]
+fn make_picker_panel(window: &WebviewWindow) -> Result<(), String> {
+    use tauri_nspanel::WebviewWindowExt;
+    let panel = window.to_panel::<PickerPanel>().map_err(|err| format!("Couldn't make the picker a panel: {err}"))?;
+    panel
+        .add_style_mask(objc2_app_kit::NSWindowStyleMask::NonactivatingPanel)
+        .map_err(|err| format!("Couldn't make the picker non-activating: {err:?}"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn make_picker_panel(_window: &WebviewWindow) -> Result<(), String> {
+    Ok(())
+}
+
+/// Show the picker in front, taking the pointer and the keys, without activating Voisynk: activating an app brings
+/// all its windows forward, so an open Settings came in front of the text being picked. Ordered front regardless,
+/// as Voisynk isn't the active app, then made key. Not the panel's show_and_make_key: that makes the window's content
+/// view the first responder, taking the keys (Esc) from the web view in it. An ordinary window (make_picker_panel
+/// failed) is shown and focused as before.
+#[cfg(target_os = "macos")]
+fn show_picker(app: &AppHandle, picker: &WebviewWindow) {
+    use tauri_nspanel::ManagerExt;
+    let Ok(panel) = app.get_webview_panel("picker") else {
+        let _ = picker.show();
+        let _ = picker.set_focus();
+        return;
+    };
+    let _ = app.run_on_main_thread(move || {
+        panel.order_front_regardless();
+        panel.make_key_window();
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn show_picker(_app: &AppHandle, picker: &WebviewWindow) {
+    let _ = picker.show();
+    let _ = picker.set_focus();
+}
+
+/// The app's windows, hidden; what went wrong making the panel and the picker panels, if anything, for the log.
+fn create_windows(app: &AppHandle) -> tauri::Result<Vec<String>> {
     // The panel takes the click that activates it as a click on the page too (macOS gives it only to the window by
     // default), so pause and play work on the first click.
     let panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
@@ -320,8 +372,10 @@ fn create_windows(app: &AppHandle) -> tauri::Result<Option<String>> {
     let panel_problem = make_panel(&panel).err();
     float_everywhere(&panel);
     round_corners(&panel);
+    // Its first click starts the drag, should it not be key by then.
     let picker = WebviewWindowBuilder::new(app, "picker", WebviewUrl::App("picker.html".into()))
         .title("Pick from screen")
+        .accept_first_mouse(true)
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -331,6 +385,7 @@ fn create_windows(app: &AppHandle) -> tauri::Result<Option<String>> {
         .resizable(false)
         .visible(false)
         .build()?;
+    let picker_problem = make_picker_panel(&picker).err();
     float_everywhere(&picker);
     WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Voisynk Settings")
@@ -350,7 +405,7 @@ fn create_windows(app: &AppHandle) -> tauri::Result<Option<String>> {
         .resizable(false)
         .visible(false)
         .build()?;
-    Ok(panel_problem)
+    Ok([panel_problem, picker_problem].into_iter().flatten().collect())
 }
 
 fn show_and_focus(app: &AppHandle, label: &str) {
@@ -757,8 +812,7 @@ fn pick_from_screen(app: &AppHandle) {
     let (display, _) = display_at(app, px, py);
     let _ = picker.set_position(LogicalPosition::new(display.x, display.y));
     let _ = picker.set_size(LogicalSize::new(display.width, display.height));
-    let _ = picker.show();
-    let _ = picker.set_focus();
+    show_picker(app, &picker);
 }
 
 /// Put the panel away while the picker is open: it would cover the screen being picked from, and show in the capture.
@@ -1627,7 +1681,7 @@ pub fn run() {
             let last_log_written = last_log_meta.and_then(|meta| meta.modified().ok());
             app.manage(Updates::default());
             let settings = load_settings(&handle);
-            let panel_problem = create_windows(&handle)?;
+            let panel_problems = create_windows(&handle)?;
             let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
             let reports = Arc::new(Reports::new(report::Dsn::built_in()));
             let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin(), &paths.log, reports.clone());
@@ -1637,8 +1691,9 @@ pub fn run() {
                     engine.note(&format!("── Not found: {part}: {error} ──"));
                 }
             }
-            // The panel stayed an ordinary window (its menus need a second click): why, now that the log is open.
-            if let Some(problem) = panel_problem {
+            // The panel or the picker stayed an ordinary window (the panel's menus need a second click, the picker
+            // activates Voisynk): why, now that the log is open.
+            for problem in panel_problems {
                 engine.note(&format!("── {problem} ──"));
             }
             // Reports clicked Send on earlier and not sent yet go now, or once the Mac is online.
@@ -1981,8 +2036,44 @@ mod tests {
         assert!(make[..make.find("\n}\n").unwrap()].contains("NonactivatingPanel"));
         // A failure reaches the log: noted once the engine (and its log) exists, not before.
         let run = &source[source.find("pub fn run() {").expect("run")..];
-        let (engine, noted) = (run.find("Engine::new(").expect("the engine"), run.find("if let Some(problem) = panel_problem").expect("noted"));
+        let (engine, noted) = (run.find("Engine::new(").expect("the engine"), run.find("for problem in panel_problems").expect("noted"));
         assert!(engine < noted);
+    }
+
+    #[test]
+    fn the_picker_is_a_panel_that_takes_the_keys_without_activating_voisynk() {
+        // Activating Voisynk for the pick brought all its windows forward: an open Settings came in front of the text
+        // being picked, and stayed there. The picker is a non-activating panel that can become key instead, so the
+        // drag and Esc reach it while the app being picked from stays the active one.
+        let source = include_str!("lib.rs");
+        let class = &source[source.find("panel!(PickerPanel").expect("PickerPanel")..];
+        let class = &class[..class.find("})").expect("its end")];
+        assert!(class.contains("can_become_key_window: true"), "{class}");
+        assert!(class.contains("hides_on_deactivate: false"), "{class}");
+        let make = &source[source.find("fn make_picker_panel(").expect("make_picker_panel")..];
+        let make = &make[..make.find("\n}\n").unwrap()];
+        assert!(make.contains("to_panel::<PickerPanel>()") && make.contains("NonactivatingPanel"), "{make}");
+        // Converted before its level is set (a floating panel's own level is lower).
+        let create = &source[source.find("fn create_windows(").expect("create_windows")..];
+        let (made, floated) = (
+            create.find("make_picker_panel(&picker)").expect("made a panel"),
+            create.find("float_everywhere(&picker)").expect("floated"),
+        );
+        assert!(made < floated, "converted before its level is set");
+        // Shown without activating Voisynk: no set_focus (it activates), but ordered front and made key.
+        let pick = &source[source.find("fn pick_from_screen(").expect("pick_from_screen")..];
+        let pick = &pick[..pick.find("\n}\n").unwrap()];
+        assert!(!pick.contains("set_focus"), "{pick}");
+        assert!(pick.contains("show_picker(app, &picker)"), "{pick}");
+        let show = &source[source.find("#[cfg(target_os = \"macos\")]\nfn show_picker(").expect("show_picker")..];
+        let show = &show[..show.find("\n}\n").unwrap()];
+        let (front, key) = (
+            show.find("panel.order_front_regardless()").expect("ordered front"),
+            show.find("panel.make_key_window()").expect("made key"),
+        );
+        assert!(front < key, "{show}");
+        // The web view keeps the keys: show_and_make_key would make the content view the first responder.
+        assert!(!show.contains("panel.show_and_make_key()"), "{show}");
     }
 
     #[test]
