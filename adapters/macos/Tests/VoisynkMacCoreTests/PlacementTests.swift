@@ -97,7 +97,7 @@ final class WindowsAboveTests: XCTestCase {
             WindowInfo(pid: app, bounds: Bounds(x: 0.4, y: 25, width: 800, height: 600.5), layer: 0, alpha: 1),
             WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 900, height: 700), layer: 0, alpha: 1),  // behind
         ]
-        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [settings, dialog])
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame), [settings, dialog])
     }
 
     func testVoisynksFloatingPanelDoesNotCover() {
@@ -106,7 +106,7 @@ final class WindowsAboveTests: XCTestCase {
             WindowInfo(pid: voisynk, bounds: panel, layer: 25, alpha: 1),
             WindowInfo(pid: app, bounds: Bounds(x: 0.4, y: 25, width: 800, height: 600.5), layer: 0, alpha: 1),
         ]
-        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [])
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame), [])
     }
 
     func testAFloatingAppWindowIsFoundAndOnlyItsLayerCovers() {
@@ -118,12 +118,12 @@ final class WindowsAboveTests: XCTestCase {
             WindowInfo(pid: other, bounds: ahead, layer: 3, alpha: 1),
             WindowInfo(pid: app, bounds: note, layer: 3, alpha: 1),
         ]
-        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: note, ownPID: voisynk), [ahead])
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: note), [ahead])
     }
 
     func testAnAppWindowNotOnScreenHasNone() {
         let windows = [WindowInfo(pid: other, bounds: frame, layer: 0, alpha: 1)]
-        XCTAssertNil(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk))
+        XCTAssertNil(windowsAbove(windows, appPID: app, appWindow: frame))
     }
 
     func testTwoWindowsOfTheAppWithTheSameFrameAreToldApartByNumber() {
@@ -132,10 +132,10 @@ final class WindowsAboveTests: XCTestCase {
             WindowInfo(pid: app, bounds: frame, layer: 0, alpha: 1, number: 2),
             WindowInfo(pid: app, bounds: frame, layer: 0, alpha: 1, number: 1),
         ]
-        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, appWindowNumber: 1, ownPID: voisynk), [frame])
-        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [])  // by frame: the front one
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, appWindowNumber: 1), [frame])
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame), [])  // by frame: the front one
         // The text's window in another Space (full screen): not on screen.
-        XCTAssertNil(windowsAbove([windows[0]], appPID: app, appWindow: frame, appWindowNumber: 1, ownPID: voisynk))
+        XCTAssertNil(windowsAbove([windows[0]], appPID: app, appWindow: frame, appWindowNumber: 1))
     }
 }
 

@@ -77,8 +77,8 @@ public struct WindowInfo: Equatable {
 /// `appWindowIndex` finds it. See-through windows don't count. Voisynk's own windows count when they're in the app's
 /// layer (Settings, setup); its panel and picker float above it and don't. Nil when the app's window isn't on screen
 /// (another Space, minimised).
-public func windowsAbove(_ windows: [WindowInfo], appPID: Int32, appWindow: Bounds, appWindowNumber: UInt32? = nil,
-                         ownPID: Int32) -> [Bounds]? {
+public func windowsAbove(_ windows: [WindowInfo], appPID: Int32, appWindow: Bounds,
+                         appWindowNumber: UInt32? = nil) -> [Bounds]? {
     guard let app = appWindowIndex(windows, appPID: appPID, appWindow: appWindow, number: appWindowNumber)
     else { return nil }
     return windows[..<app]

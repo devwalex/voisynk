@@ -209,7 +209,7 @@ final class Session: Following {
             let others = onScreenWindows().filter { $0.pid != getpid() }  // not this session's own layer
             let number = windowNumber(of: located.element)
             let above = window.flatMap {
-                windowsAbove(others, appPID: pid, appWindow: $0, appWindowNumber: number, ownPID: getppid())
+                windowsAbove(others, appPID: pid, appWindow: $0, appWindowNumber: number)
             }
             let visible = onPage && isOnScreen(first, window: window, screens: screenBounds(), above: window == nil ? [] : above)
             if visible != onScreen {

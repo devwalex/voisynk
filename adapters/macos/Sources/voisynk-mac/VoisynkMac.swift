@@ -228,8 +228,9 @@ func recognise(
 let accurateBudget: TimeInterval = 5
 let fastBudget: TimeInterval = 8
 
-/// The picture of `area` without Voisynk's own windows (Settings, setup, the panel, the picker, the highlight) or the
-/// pointer: what's under them is pictured instead, so a pick reads the page even with Settings in front of it.
+/// The picture of `area` without Voisynk's own windows (the app's Settings, setup and panel, and this helper's picker)
+/// or the pointer: what's under them is pictured instead, so a pick reads the page even with Settings in front of it.
+/// A reading's highlight is drawn by another helper process and isn't left out: it's ended before the picker opens.
 func captureWithoutVoisynk(_ area: CGRect) async throws -> CGImage {
     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
     guard let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: area.midX, y: area.midY)) }) else {

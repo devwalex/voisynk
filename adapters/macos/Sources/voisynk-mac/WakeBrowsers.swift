@@ -23,8 +23,9 @@ func runWakeBrowsers() throws -> Never {
     }
 
     if let front = NSWorkspace.shared.frontmostApplication { wake(front) }
+    // No queue: AppKit posts workspace notifications on the main thread, and the block runs where it's posted.
     let observer = NSWorkspace.shared.notificationCenter.addObserver(
-        forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
     ) { note in
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
         MainActor.assumeIsolated { wake(app) }
