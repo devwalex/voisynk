@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Settings } from "../tauri";
+import { GeneralTab } from "./GeneralTab";
 import { PermissionsTab } from "./PermissionsTab";
 import { VoiceTab } from "./VoiceTab";
 
@@ -19,5 +20,20 @@ describe("Settings' words", () => {
     );
     expect(html).toContain("Speech engine");
     for (const gone of ["Saved speech", "Clear cache", "Runs on"]) expect(html).not.toContain(gone);
+  });
+
+  it("says Launch at Startup, in the user's words", () => {
+    const settings = {
+      shortcuts: { readSelection: "Alt+Space", pickFromScreen: "Alt+Shift+Space" },
+      unavailable: [],
+      autoplay: true,
+      panelPosition: "bottom-right",
+      launchAtLogin: false,
+    } as unknown as Settings;
+    const html = renderToStaticMarkup(<GeneralTab settings={settings} save={() => {}} />);
+    expect(html).toContain("Launch at Startup");
+    expect(html).toContain('aria-label="Launch at Startup"');
+    expect(html).toContain("Automatically opens Voisynk when you start your Mac.");
+    expect(html).not.toContain("Launch at login");
   });
 });
