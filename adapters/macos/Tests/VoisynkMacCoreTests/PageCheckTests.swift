@@ -29,3 +29,43 @@ final class PageCheckTests: XCTestCase {
                                 hitChain: ["text", "otherPage", "window"], same: ==))
     }
 }
+
+final class ClimbTests: XCTestCase {
+    /// A tree as each element's parent; an element missing here is the top, one in `failing` gives an error.
+    let parents = ["text": "group", "group": "page", "page": "scrollArea", "scrollArea": "window", "window": "app"]
+
+    func answer(failing: Set<String> = []) -> (String) -> ParentAnswer<String> {
+        { element in
+            if failing.contains(element) { return .noAnswer }
+            return self.parents[element].map { .parent($0) } ?? .top
+        }
+    }
+
+    func testClimbsToTheTopAndIsWhole() {
+        let climbed = climb(from: "text", parent: answer())
+        XCTAssertEqual(climbed.chain, ["text", "group", "page", "scrollArea", "window", "app"])
+        XCTAssertTrue(climbed.complete)
+    }
+
+    func testAnErrorIsNoAnswerNotTheTop() {
+        // The app didn't answer (timeout, cannot complete) for the group's parent: the chain isn't known to be whole.
+        let climbed = climb(from: "text", parent: answer(failing: ["group"]))
+        XCTAssertEqual(climbed.chain, ["text", "group"])
+        XCTAssertFalse(climbed.complete)
+    }
+
+    func testCutAtTheLimitIsNotWhole() {
+        let climbed = climb(from: "text", limit: 3, parent: answer())
+        XCTAssertEqual(climbed.chain, ["text", "group", "page"])
+        XCTAssertFalse(climbed.complete)
+    }
+
+    func testStopsWholeAtTheGivenElement() {
+        let climbed = climb(from: "text", stopsAt: { $0 == "page" }, parent: answer(failing: ["page"]))
+        XCTAssertEqual(climbed.chain, ["text", "group", "page"])
+        XCTAssertTrue(climbed.complete)
+        let itself = climb(from: "page", stopsAt: { $0 == "page" }, parent: answer())
+        XCTAssertEqual(itself.chain, ["page"])
+        XCTAssertTrue(itself.complete)
+    }
+}

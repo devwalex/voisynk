@@ -194,8 +194,8 @@ final class Session: Following {
                 pageCheckedAt = Date()
                 if let hit = element(at: CGPoint(x: first.x + first.width / 2, y: first.y + first.height / 2),
                                      in: application) {
-                    // A chain cut short is no answer.
-                    let hits = ancestry(hit)
+                    // A chain cut short, or a failed ask, is no answer. It ends at the page, when it's on it.
+                    let hits = ancestry(hit, stopAt: page)
                     if hits.complete {
                         onPage = isOnPage(page, pageChain: pageChain, hitChain: hits.chain, same: { CFEqual($0, $1) })
                     }

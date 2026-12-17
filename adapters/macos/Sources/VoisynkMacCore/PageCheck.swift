@@ -13,3 +13,30 @@ public func isOnPage<Element>(_ page: Element, pageChain: [Element], hitChain: [
                               same: (Element, Element) -> Bool) -> Bool {
     hitChain.contains { same($0, page) } || pageChain.contains { ancestor in same(ancestor, hitChain[0]) }
 }
+
+/// What an app answers when asked for an element's parent.
+public enum ParentAnswer<Element> {
+    case parent(Element)
+    /// No parent: the element is the top (the app).
+    case top
+    /// An error other than "no parent" (the app didn't answer in time, couldn't complete): nothing is known.
+    case noAnswer
+}
+
+/// An element and its ancestors, itself first, and whether the chain is whole: it reached the top, or the element
+/// `stopsAt` says is far enough (included). Not whole when an ask got no answer, or the chain was cut at `limit` (a
+/// page's tree is deep, but not that deep).
+public func climb<Element>(from element: Element, limit: Int = 80, stopsAt: (Element) -> Bool = { _ in false },
+                           parent: (Element) -> ParentAnswer<Element>) -> (chain: [Element], complete: Bool) {
+    var chain = [element]
+    while true {
+        let last = chain[chain.count - 1]
+        if stopsAt(last) { return (chain, true) }
+        guard chain.count < limit else { return (chain, false) }
+        switch parent(last) {
+        case let .parent(next): chain.append(next)
+        case .top: return (chain, true)
+        case .noAnswer: return (chain, false)
+        }
+    }
+}

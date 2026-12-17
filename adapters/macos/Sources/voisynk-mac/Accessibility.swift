@@ -113,15 +113,23 @@ func onScreenWindows() -> [WindowInfo] {
     }
 }
 
-/// The element and its ancestors, itself first (at most `limit`: a page's tree is deep, but not that deep), and
-/// whether the chain is whole: false when it was cut at `limit`.
-func ancestry(_ element: AXUIElement, limit: Int = 80) -> (chain: [AXUIElement], complete: Bool) {
-    var chain = [element]
-    while chain.count < limit {
-        guard let parent = elementAttribute(chain[chain.count - 1], "AXParent") else { return (chain, true) }
-        chain.append(parent)
+/// The element and its ancestors, itself first (at most `limit`: a page's tree is deep, but not that deep), up to the
+/// top or to `stopAt`, and whether the chain is whole: false when it was cut at `limit`, or an ask for a parent failed
+/// (the app didn't answer in time, couldn't complete). Only "no value" or "unsupported" (or no parent) is the top.
+func ancestry(_ element: AXUIElement, limit: Int = 80,
+              stopAt: AXUIElement? = nil) -> (chain: [AXUIElement], complete: Bool) {
+    climb(from: element, limit: limit, stopsAt: { here in stopAt.map { CFEqual(here, $0) } ?? false }) { element in
+        let (value, error) = attribute(element, "AXParent")
+        switch error {
+        case .success:
+            guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return .top }
+            return .parent(value as! AXUIElement)
+        case .noValue, .attributeUnsupported:
+            return .top
+        default:
+            return .noAnswer
+        }
     }
-    return (chain, false)
 }
 
 /// What the app has at `point` (Accessibility's space), or nil when it doesn't say.
