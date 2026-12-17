@@ -15,6 +15,9 @@
 //   voisynk-mac permissions                        whether Accessibility and Screen Recording are granted
 //   voisynk-mac highlight                          one reading's in-place highlighting, lines of JSON both ways until
 //                                                  its input closes (Session.swift)
+//   voisynk-mac wake-browsers                      asks each Chromium browser that comes to the front for its focused
+//                                                  element, so it builds the Accessibility tree before the first
+//                                                  reading; one line of JSON each; runs until its input closes
 //   voisynk-mac run-disclaimed <program> [args…]   becomes <program>, without Voisynk's permissions (the app starts
 //                                                  the engine's Python and uv this way)
 // Exit codes: 0 success; 2 a permission is missing ({"error", "code"}); 1 any other failure ({"error"}).
@@ -63,6 +66,8 @@ struct VoisynkMac {
                     accessibility: AXIsProcessTrusted(), screenRecording: CGPreflightScreenCaptureAccess())))
             case "highlight":
                 try runHighlight()
+            case "wake-browsers":
+                try runWakeBrowsers()
             case "run-disclaimed":
                 do {
                     try runDisclaimed(Array(args.dropFirst()))
@@ -75,7 +80,7 @@ struct VoisynkMac {
                 throw Failure(
                     "Usage: voisynk-mac selection | capture-text --rect x,y,width,height [--fast]"
                     + " | recognize --rect x,y,width,height [--fast] | check-recognition [--mode <name>] | warm-recognition"
-                    + " | permissions | highlight"
+                    + " | permissions | highlight | wake-browsers"
                     + " | run-disclaimed /path/to/program [arguments…]")
             }
         } catch let failure as Failure {

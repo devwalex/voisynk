@@ -2,6 +2,7 @@
 //! The windows (React, src/) do the reading with @voisynk/core; this side runs the speech engine and the macOS
 //! helper, owns the menu-bar icon, the windows, the global shortcuts and the settings.
 
+mod browser_wake;
 mod catalog;
 mod download;
 mod engine;
@@ -71,6 +72,8 @@ struct AppState {
     pick_flag: pick_flag::PickFlag,
     /// The panel was showing when the picker opened, and was put away: it comes back if the pick is cancelled.
     panel_away: AtomicBool,
+    /// The wake-browsers helper (browser_wake.rs): kept so its stdin stays open; it ends when Voisynk quits.
+    wake: Mutex<Option<std::process::Child>>,
     /// The reading's highlight in the app it came from, while a selection reading is open in the panel.
     highlight: Mutex<Option<HighlightSession>>,
     /// Counts highlight sessions: an answer from a session that has since ended (or been replaced) isn't passed on.
@@ -1659,6 +1662,7 @@ pub fn run() {
                 picking: Mutex::new(None),
                 pick_flag: pick_flag::PickFlag::default(),
                 panel_away: AtomicBool::new(false),
+                wake: Mutex::new(None),
                 highlight: Mutex::new(None),
                 highlight_generation: AtomicU64::new(0),
                 try_it: Mutex::new(None),
@@ -1684,6 +1688,18 @@ pub fn run() {
             // The text recognition gets ready in the background, so a pick from screen needn't wait for it (on a first
             // install, macOS prepares it while setup shows).
             warm_recognition(&handle);
+            // Chromium browsers are asked for their Accessibility tree as they come to the front, so the first reading
+            // in one is placed.
+            match &handle.state::<AppState>().paths.helper {
+                Ok(helper) => {
+                    let noting = handle.clone();
+                    match browser_wake::start(helper, move |note| log_detail(&noting, &note)) {
+                        Ok(child) => *handle.state::<AppState>().wake.lock().unwrap() = Some(child),
+                        Err(err) => log_detail(&handle, &err),
+                    }
+                }
+                Err(_) => {} // the missing helper is noted above
+            }
             // Whether Accessibility is allowed, for the menu-bar icon: the helper says, off the main thread (unless
             // it's missing, already noted above).
             if handle.state::<AppState>().paths.helper.is_ok() {
