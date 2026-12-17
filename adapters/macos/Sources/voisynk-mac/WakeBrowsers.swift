@@ -9,7 +9,7 @@ func runWakeBrowsers() throws -> Never {
     signal(SIGPIPE, SIG_IGN)
     let list = WakeBox()
 
-    func wake(_ app: NSRunningApplication) {
+    let wake: @MainActor @Sendable (NSRunningApplication) -> Void = { app in
         // Without Accessibility there's nothing to ask: the browser isn't marked, so the next time it's tried again.
         guard AXIsProcessTrusted(),
             list.value.shouldWake(bundle: app.bundleIdentifier, pid: app.processIdentifier)
@@ -28,7 +28,10 @@ func runWakeBrowsers() throws -> Never {
         forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
     ) { note in
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-        MainActor.assumeIsolated { wake(app) }
+        let pid = app.processIdentifier
+        MainActor.assumeIsolated {
+            if let app = NSRunningApplication(processIdentifier: pid) { wake(app) }
+        }
     }
     // Input closing (Voisynk gone) ends it.
     let reader = Thread {
