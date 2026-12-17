@@ -65,10 +65,10 @@ export function Panel() {
     if (event.state === "clicked") return reading.readFrom(event.word.start);
     const note = highlightNote(new Date(), event);
     if (note) void commands.logNote(note).catch(() => {});
-    // A late "placed" marks "placed" too (its time shows how long the move took); a notPlaced still being retried
-    // marks nothing yet.
+    // The first notPlaced (retrying or not) is when the panel takes over, so the "Reading started" line says when it
+    // was used. A late "placed" is logged by its own note; after the line is said, marks change nothing.
     if (event.state === "placed") mark("placed");
-    else if (event.state === "notPlaced" && !event.retrying) mark("panel");
+    else if (event.state === "notPlaced") mark("panel");
     const now = Date.now();
     setHighlight((current) => onState(current, event, now));
   });

@@ -25,4 +25,13 @@ describe("a reading's timings", () => {
     t.mark("panel", 3000);
     expect(t.line(new Date(0))).toMatch(/audio 0\.80 s · panel 3\.00 s/);
   });
+
+  it("says nothing more when a word is placed late, after the panel was used", () => {
+    const t = new ReadingTimings(0, true);
+    t.mark("audio", 800);
+    t.mark("panel", 1000);
+    expect(t.line(new Date(0))).toMatch(/panel 1\.00 s/);
+    t.mark("placed", 30000);
+    expect(t.line(new Date(0))).toBeNull();
+  });
 });
