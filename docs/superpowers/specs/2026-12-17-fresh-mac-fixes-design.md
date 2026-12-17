@@ -33,7 +33,8 @@ The fresh-Mac test (a local-signed build, macOS 27) passed its main check: text 
 
 **Why (likely; to confirm in Chrome and Safari first):** `Session.follow` hides the highlight when the text's element is gone, or its first word is under another window. A background tab's page is still alive and still gives rectangles, at its old place, so neither happens.
 
-**The fix:** each follow, ask the app what's at the spoken word's position (`AXUIElementCopyElementAtPosition`). If the answer isn't part of the reading's page (its web area, or the element itself outside a browser), the word counts as off screen: hidden, and "offScreen" said, as when a window covers it. Back on the tab, it shows again. No answer (the app is slow, or doesn't say): today's behaviour.
+**The fix:** each follow, ask the app what's at the spoken word's position (`AXUIElementCopyElementAtPosition`). If the answer isn't part of the reading's page (its web area, or a container of it), the word counts as off screen: hidden, and "offScreen" said, as when a window covers it. Back on the tab, it shows again. No answer (the app is slow, doesn't say, or an ask fails partway up the page): today's behaviour.
+- **Web pages only.** Outside a browser some apps answer with a view next to the text, which would hide the highlight for a whole reading; a native app's tabs are separate windows, which the window check already handles. (Found in review.)
 
 **Tests:** the "part of the reading's page" rule on stand-in element chains. **On the Mac:** Chrome and Safari, switch away and back during a reading; also a page in a normal window (no change).
 
@@ -100,15 +101,15 @@ The Permissions tab's line above them ("Voisynk needs these to read the text you
 **10a. Ask Chrome early.** When a Chromium browser comes to the front, Voisynk asks it once for its focused element, which is what makes Chrome start building its tree, so it's ready by the first reading.
 - **Which apps:** Chromium browsers by bundle identifier (Chrome and its Beta, Dev and Canary, Chromium, Edge, Brave, Arc, Vivaldi, Opera).
 - **When:** each time one comes to the front, once per running copy (its process) per Voisynk run; also at Voisynk's launch for one already in front.
-- **How:** the app watches which app comes to the front, and runs a short helper command (`voisynk-mac wake-tree --pid N`) that asks for the focused element and its window, and reads no text. It never sets a switch, so it changes nothing that must be put back. It needs Accessibility; without it, it does nothing.
+- **How:** the app starts a long-running helper command at launch (`voisynk-mac wake-browsers`, until Voisynk quits), which watches which app comes to the front and asks a Chromium browser for its focused element and its window, reading no text. The log says each browser asked, and if the helper stops. It never sets a switch, so it changes nothing that must be put back. It needs Accessibility; without it, it does nothing.
 - **The cost:** Chrome with its tree on uses some more memory. It's on anyway once Voisynk has read from that Chrome; this only turns it on earlier, and only when Chrome is used.
 
-**10b. Don't give up after 3 s.** A reading whose words aren't placed reads in the panel at once, as today, and the highlight session keeps trying in the background, every 0.5 s for up to 15 s. Once the words are found, it says "placed" and the highlight moves to the page from the word being spoken; the panel shrinks to the bar as for a reading placed at its start, and the selection is removed then, as it is at a start.
-- **Stops trying** when the reading ends or changes, or the front app changes.
+**10b. Don't give up after 3 s.** A reading whose words aren't placed reads in the panel at once, as today, and the highlight session keeps trying in the background, every 0.5 s for up to 30 s (Chrome placed text 26 s after being asked on the clean Mac). In a Chromium browser, a switch it accepted is kept on while it tries, and set back when the session ends. Once the words are found, it says "placed" and the highlight moves to the page from the word being spoken; the panel shrinks to the bar as for a reading placed at its start, and the selection is removed then, as it is at a start.
+- **Stops trying** when the reading ends or changes, or another app comes to the front (Voisynk's own panel in front only pauses it).
 - **The log** says when a reading was placed late, and after how long.
 - This helps any slow app, not only Chrome.
 
-**Tests:** the bundle list and the once-per-copy rule; the session's retry (found on the n-th try: placed, said once; never found: still not placed after 15 s, no more tries); the app and panel take a late "placed" (the panel's mode goes from full to the bar mid-reading). **On the Mac:** Chrome quit and opened, then a reading at once: highlighted on the page, or moved there within seconds.
+**Tests:** the bundle list and the once-per-copy rule; the session's retry (found on the n-th try: placed, said once; never found: still not placed after 30 s, no more tries); the app and panel take a late "placed" (the panel's mode goes from full to the bar mid-reading). **On the Mac:** Chrome quit and opened, then a reading at once: highlighted on the page, or moved there within seconds.
 
 ## Docs
 
