@@ -73,7 +73,7 @@ struct AppState {
     /// The panel was showing when the picker opened, and was put away: it comes back if the pick is cancelled.
     panel_away: AtomicBool,
     /// The wake-browsers helper (browser_wake.rs): kept so its stdin stays open; it ends when Voisynk quits.
-    wake: Mutex<Option<std::process::Child>>,
+    wake: Mutex<Option<std::process::ChildStdin>>,
     /// The reading's highlight in the app it came from, while a selection reading is open in the panel.
     highlight: Mutex<Option<HighlightSession>>,
     /// Counts highlight sessions: an answer from a session that has since ended (or been replaced) isn't passed on.
@@ -1694,7 +1694,7 @@ pub fn run() {
                 Ok(helper) => {
                     let noting = handle.clone();
                     match browser_wake::start(helper, move |note| log_detail(&noting, &note)) {
-                        Ok(child) => *handle.state::<AppState>().wake.lock().unwrap() = Some(child),
+                        Ok(input) => *handle.state::<AppState>().wake.lock().unwrap() = Some(input),
                         Err(err) => log_detail(&handle, &err),
                     }
                 }
