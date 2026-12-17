@@ -109,15 +109,6 @@ final class WindowsAboveTests: XCTestCase {
         XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [])
     }
 
-    func testVoisynksOrdinaryWindowsCoverLikeOtherApps() {
-        XCTAssertEqual(ordinaryWindows([
-            WindowInfo(pid: voisynk, bounds: Bounds(x: 0, y: 0, width: 10, height: 10), layer: 0, alpha: 1),
-            WindowInfo(pid: voisynk, bounds: Bounds(x: 0, y: 0, width: 20, height: 20), layer: 25, alpha: 1),
-            WindowInfo(pid: voisynk, bounds: Bounds(x: 0, y: 0, width: 30, height: 30), layer: 0, alpha: 0),
-            WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 40, height: 40), layer: 0, alpha: 1),
-        ], of: voisynk), [Bounds(x: 0, y: 0, width: 10, height: 10)])
-    }
-
     func testAFloatingAppWindowIsFoundAndOnlyItsLayerCovers() {
         // A note set to float on top is in a higher layer than ordinary windows.
         let note = Bounds(x: 200, y: 200, width: 300, height: 300)
@@ -145,6 +136,59 @@ final class WindowsAboveTests: XCTestCase {
         XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [])  // by frame: the front one
         // The text's window in another Space (full screen): not on screen.
         XCTAssertNil(windowsAbove([windows[0]], appPID: app, appWindow: frame, appWindowNumber: 1, ownPID: voisynk))
+    }
+}
+
+final class CoveredByOwnWindowTests: XCTestCase {
+    let app: Int32 = 10, voisynk: Int32 = 99, session: Int32 = 98, other: Int32 = 20
+    let point = CGPoint(x: 400, y: 300)
+    let settings = Bounds(x: 300, y: 200, width: 600, height: 400)
+    let chrome = Bounds(x: 0, y: 25, width: 800, height: 600)
+    /// The session's own layer, over every screen: never counts.
+    var layer: WindowInfo { WindowInfo(pid: session, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 1) }
+
+    func testSettingsInFrontOfTheAppCovers() {
+        let windows = [
+            layer,
+            WindowInfo(pid: voisynk, bounds: settings, layer: 0, alpha: 1),
+            WindowInfo(pid: app, bounds: chrome, layer: 0, alpha: 1),
+        ]
+        XCTAssertTrue(coveredByOwnWindow(point, windows: windows, ownPID: voisynk, sessionPID: session))
+    }
+
+    func testSettingsBehindTheAppDoesNot() {
+        // Setup open, then the user clicked Chrome to the front and picked text where Chrome overlaps setup.
+        let windows = [
+            layer,
+            WindowInfo(pid: app, bounds: chrome, layer: 0, alpha: 1),
+            WindowInfo(pid: voisynk, bounds: settings, layer: 0, alpha: 1),
+        ]
+        XCTAssertFalse(coveredByOwnWindow(point, windows: windows, ownPID: voisynk, sessionPID: session))
+    }
+
+    func testNothingAtThePointDoesNot() {
+        let windows = [
+            layer,
+            WindowInfo(pid: voisynk, bounds: Bounds(x: 1000, y: 600, width: 200, height: 100), layer: 0, alpha: 1),
+        ]
+        XCTAssertFalse(coveredByOwnWindow(point, windows: windows, ownPID: voisynk, sessionPID: session))
+    }
+
+    func testVoisynksFloatingPanelDoesNot() {
+        let windows = [
+            WindowInfo(pid: voisynk, bounds: Bounds(x: 200, y: 280, width: 420, height: 60), layer: 25, alpha: 1),
+            WindowInfo(pid: app, bounds: chrome, layer: 0, alpha: 1),
+        ]
+        XCTAssertFalse(coveredByOwnWindow(point, windows: windows, ownPID: voisynk, sessionPID: session))
+    }
+
+    func testASeeThroughWindowIsLookedThrough() {
+        let windows = [
+            WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 0),
+            WindowInfo(pid: voisynk, bounds: settings, layer: 0, alpha: 1),
+            WindowInfo(pid: app, bounds: chrome, layer: 0, alpha: 1),
+        ]
+        XCTAssertTrue(coveredByOwnWindow(point, windows: windows, ownPID: voisynk, sessionPID: session))
     }
 }
 

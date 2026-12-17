@@ -84,10 +84,14 @@ final class ScreenSession: Following {
             layer = Layer()
             layerCount += 1
         }
-        // Voisynk's Settings or setup in front of the words covers them as any window would; the box frame stays.
-        let covering = ordinaryWindows(onScreenWindows(), of: getppid())
+        // Voisynk's Settings or setup in front of the words covers them as any window would (not when it's behind the
+        // app there); the box frame stays.
+        let windows = onScreenWindows()
         func uncovered(_ rects: [Bounds]) -> [Bounds] {
-            rects.filter { r in !covering.contains { cgRect($0).contains(CGPoint(x: r.x + r.width / 2, y: r.y + r.height / 2)) } }
+            rects.filter { r in
+                !coveredByOwnWindow(CGPoint(x: r.x + r.width / 2, y: r.y + r.height / 2), windows: windows,
+                                    ownPID: getppid(), sessionPID: getpid())
+            }
         }
         layer?.show(word: uncovered(clipped(wordRects, to: area)), sentence: uncovered(clipped(bands, to: area)), box: area,
                     style: style)

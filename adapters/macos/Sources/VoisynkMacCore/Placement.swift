@@ -86,10 +86,15 @@ public func windowsAbove(_ windows: [WindowInfo], appPID: Int32, appWindow: Boun
         .map(\.bounds)
 }
 
-/// Voisynk's ordinary windows (Settings, setup: layer 0, not see-through), which cover a screen pick's words as any
-/// window would. Its panel and picker float on a higher layer and don't.
-public func ordinaryWindows(_ windows: [WindowInfo], of ownPID: Int32) -> [Bounds] {
-    windows.filter { $0.pid == ownPID && $0.layer == 0 && $0.alpha > 0 }.map(\.bounds)
+/// Whether one of Voisynk's ordinary windows (Settings, setup) is in front at `point`, given the on-screen windows
+/// front to back: the frontmost ordinary window there (layer 0, not see-through, not the session's own layer) is
+/// Voisynk's (`ownPID`). It covers a screen pick's words as any window would; behind the app's window it doesn't. Its
+/// panel and picker float on a higher layer and don't.
+public func coveredByOwnWindow(_ point: CGPoint, windows: [WindowInfo], ownPID: Int32, sessionPID: Int32) -> Bool {
+    let front = windows.first { window in
+        window.pid != sessionPID && window.layer == 0 && window.alpha > 0 && cgRect(window.bounds).contains(point)
+    }
+    return front?.pid == ownPID
 }
 
 /// Where the app's window is among `windows`: the one with its window `number` when that's known, else the first of
