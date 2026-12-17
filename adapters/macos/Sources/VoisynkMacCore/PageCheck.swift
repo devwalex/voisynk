@@ -1,5 +1,6 @@
 /// The page a reading's element belongs to, from its roles, itself first, then each ancestor: the nearest web area (a
-/// browser tab's page, or a frame in it), else the element itself.
+/// browser tab's page, or a frame in it), else the element itself. The session checks the page only when it's a web
+/// area: outside browsers, some native apps answer "what's here" with a sibling view, which would hide the highlight.
 public func pageIndex(roles: [String]) -> Int {
     roles.firstIndex(of: "AXWebArea") ?? 0
 }

@@ -54,7 +54,8 @@ final class Session: Following {
     /// What the app was last told: nil until the first word is placed.
     private var onScreen: Bool?
     private var lost = false
-    /// The reading's page (a browser tab's web area), set when the words are located.
+    /// The reading's page (a browser tab's web area), set when the words are located; nil outside a web page, where
+    /// the tab check doesn't run and `onPage` stays true.
     private var page: AXUIElement?
     /// `page` and its ancestors, found once when it is set.
     private var pageChain: [AXUIElement] = []
@@ -97,7 +98,7 @@ final class Session: Following {
     private func place(_ located: Located, after: Double?) {
         let page = pageOf(located.element)
         self.page = page
-        pageChain = ancestry(page).chain
+        pageChain = page.map { ancestry($0).chain } ?? []
         // The first word's left edge, where a click puts the caret before it.
         let first = located.ranges.lazy.compactMap { $0.flatMap(located.rectangle) }.first(where: isReal)
         let selection = deselect(application, pid: pid, element: located.element,
@@ -187,7 +188,8 @@ final class Session: Following {
         // A word without a rectangle (unmatched, or no word) keeps the last state.
         if let first = wordRects.first {
             // On another tab the page is still alive and still gives rectangles: ask the app what's at the word, and
-            // count it off screen when that isn't this reading's page. No answer keeps the last one.
+            // count it off screen when that isn't this reading's page. No answer keeps the last one. Only on a web
+            // page (`page` is nil elsewhere): some native apps answer with a sibling view of the text.
             if let page, Date().timeIntervalSince(pageCheckedAt) >= pageCheckEvery {
                 pageCheckedAt = Date()
                 if let hit = element(at: CGPoint(x: first.x + first.width / 2, y: first.y + first.height / 2),

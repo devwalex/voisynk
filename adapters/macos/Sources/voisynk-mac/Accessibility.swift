@@ -131,8 +131,11 @@ func element(at point: CGPoint, in application: AXUIElement) -> AXUIElement? {
     return hit
 }
 
-/// The page `element` belongs to: its nearest web area, else the element itself.
-func pageOf(_ element: AXUIElement) -> AXUIElement {
+/// The web page `element` belongs to: its nearest web area (a browser tab's page, or a frame in it), or nil outside
+/// a web page. Only a web page's tab is checked: some native apps answer "what's here" with a sibling view.
+func pageOf(_ element: AXUIElement) -> AXUIElement? {
     let chain = ancestry(element).chain
-    return chain[pageIndex(roles: chain.map { stringAttribute($0, "AXRole") })]
+    let roles = chain.map { stringAttribute($0, "AXRole") }
+    let index = pageIndex(roles: roles)
+    return roles[index] == "AXWebArea" ? chain[index] : nil
 }
