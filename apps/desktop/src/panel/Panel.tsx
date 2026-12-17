@@ -65,8 +65,10 @@ export function Panel() {
     if (event.state === "clicked") return reading.readFrom(event.word.start);
     const note = highlightNote(new Date(), event);
     if (note) void commands.logNote(note).catch(() => {});
+    // A late "placed" marks "placed" too (its time shows how long the move took); a notPlaced still being retried
+    // marks nothing yet.
     if (event.state === "placed") mark("placed");
-    else if (event.state === "notPlaced") mark("panel");
+    else if (event.state === "notPlaced" && !event.retrying) mark("panel");
     const now = Date.now();
     setHighlight((current) => onState(current, event, now));
   });

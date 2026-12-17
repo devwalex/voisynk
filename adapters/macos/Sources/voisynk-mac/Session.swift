@@ -11,6 +11,11 @@ import VoisynkMacCore
 /// How often the session asks again where the word is.
 let followInterval: TimeInterval = 0.1
 
+/// How long, and how often, a session whose words weren't placed at its start tries again (Chrome may build its tree
+/// only after the first ask).
+let retryFor: TimeInterval = 15
+let retryEvery: TimeInterval = 0.5
+
 /// How long the app may stop answering, or the matched word go without a rectangle, before the text counts as lost.
 let lossLimit: TimeInterval = 2
 
@@ -38,6 +43,12 @@ final class Session: Following {
     private var style: HighlightStyle
     private var located: Located?
     private var change: Switch?
+    /// The reading's text, kept to try again when its words weren't placed at the start.
+    private var text = ""
+    /// When the session started looking for the words: a late placing says how long after.
+    private var startedAt = Date()
+    /// Set while the words weren't placed at the start: until when to try again, and when it last tried.
+    private var retry: (until: Date, last: Date)?
     private var word: Span?
     private var sentence: Span?
     /// What the app was last told: nil until the first word is placed.
@@ -63,28 +74,64 @@ final class Session: Following {
         self.style = style
     }
 
-    /// Find the words and say whether they're placed.
+    /// Find the words and say whether they're placed. When they aren't, `follow` keeps trying for `retryFor`.
     func start(text: String) {
+        self.text = text
+        startedAt = Date()
         guard pid != getppid() else { return say(.notPlaced(reason: "the text is in Voisynk itself")) }
         let (attempt, change) = locate(application, text: text)
         self.change = change
         switch attempt {
         case let .found(located):
-            self.located = located
-            let page = pageOf(located.element)
-            self.page = page
-            pageChain = ancestry(page).chain
-            // The first word's left edge, where a click puts the caret before it.
-            let first = located.ranges.lazy.compactMap { $0.flatMap(located.rectangle) }.first(where: isReal)
-            let selection = deselect(application, pid: pid, element: located.element,
-                                     start: first.map { CGPoint(x: $0.x + 1, y: $0.y + $0.height / 2) },
-                                     reaches: { reachesApp($0, element: located.element) })
+            place(located, after: nil)
+        case let .failed(reason):
+            retry = (Date().addingTimeInterval(retryFor), Date())
+            say(.notPlacedYet(reason: reason))
+        }
+    }
+
+    /// The words are found: keep them and their page, take the app's selection away, say they're placed (`after`
+    /// seconds in, when placed late), and watch for ⌥-clicks. `located` is kept only after "placed" is said: taking the
+    /// selection away can turn the run loop, whose timer then follows, and a late placing's first "onScreen" must not
+    /// come before its "placed".
+    private func place(_ located: Located, after: Double?) {
+        let page = pageOf(located.element)
+        self.page = page
+        pageChain = ancestry(page).chain
+        // The first word's left edge, where a click puts the caret before it.
+        let first = located.ranges.lazy.compactMap { $0.flatMap(located.rectangle) }.first(where: isReal)
+        let selection = deselect(application, pid: pid, element: located.element,
+                                 start: first.map { CGPoint(x: $0.x + 1, y: $0.y + $0.height / 2) },
+                                 reaches: { reachesApp($0, element: located.element) })
+        if let after {
+            say(.placedLate(way: located.way, words: located.words.count, unmatched: located.unmatched,
+                            selection: selection, after: after))
+        } else {
             say(.placed(way: located.way, words: located.words.count, unmatched: located.unmatched,
                         selection: selection))
-            clicks = ClickWatch.start { [weak self] point in self?.click(at: point) ?? false }
-        case let .failed(reason):
-            say(.notPlaced(reason: reason))
         }
+        self.located = located
+        clicks = ClickWatch.start { [weak self] point in self?.click(at: point) ?? false }
+    }
+
+    /// Try once more to place the words (every `retryEvery`, until `retryFor`): no switches, just the focused element.
+    /// Voisynk in front (its panel showing) only waits: it hands the front back.
+    private func retryPlacing() {
+        guard let current = retry, Date().timeIntervalSince(current.last) >= retryEvery else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        if front != pid, front != getppid() {
+            retry = nil
+            return say(.notPlaced(reason: "the app was left; stopped trying again"))
+        }
+        if Date() >= current.until {
+            retry = nil
+            return say(.notPlaced(reason: "tried again for \(Int(retryFor)) s, still not placed"))
+        }
+        retry = (current.until, Date())
+        guard front == pid, let element = focusedElement(of: application),
+              case let .found(found) = findWords(element, text: text) else { return }
+        retry = nil
+        place(found, after: Date().timeIntervalSince(startedAt))
     }
 
     func receive(_ line: String) {
@@ -118,7 +165,8 @@ final class Session: Following {
     /// Ask where the word and sentence are now, say when the word comes on or goes off screen, and draw them, cut to
     /// the app's window.
     func follow() {
-        guard let located, !lost, !inputClosed.withLock({ $0 }) else { return }
+        guard !lost, !inputClosed.withLock({ $0 }) else { return }
+        guard let located else { return retryPlacing() }
         guard kill(pid, 0) == 0 || errno == EPERM else { return lose("the app quit") }
         switch liveness(located.element) {
         case .gone:

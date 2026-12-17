@@ -554,7 +554,7 @@ fn start_highlight(app: &AppHandle, session: u64, first_line: impl FnOnce(&Highl
             }
         }
         Err(reason) => {
-            let event = HighlightEvent { session, state: HighlightState::NotPlaced { reason } };
+            let event = HighlightEvent { session, state: HighlightState::NotPlaced { reason, retrying: false } };
             let _ = app.emit_to("panel", "highlight-state", event);
         }
     }

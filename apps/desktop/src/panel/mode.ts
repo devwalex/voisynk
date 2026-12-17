@@ -25,6 +25,8 @@ export interface Highlight {
    * couldn't be placed or were lost, or the panel closed or shows a notice.
    */
   settled: boolean;
+  /** Its words weren't placed at the start and the helper is still trying: a late "placed" brings them back. */
+  late: boolean;
 }
 
 /**
@@ -32,16 +34,20 @@ export interface Highlight {
  * the full panel doesn't show only to shrink away; any other reading is full throughout.
  */
 export function start(inApp: boolean): Highlight {
-  return { mode: inApp ? "bar" : "full", pending: null, live: false, onScreen: null, pinned: false, settled: !inApp };
+  return { mode: inApp ? "bar" : "full", pending: null, live: false, onScreen: null, pinned: false, settled: !inApp, late: false };
 }
 
 /** The highlight after `state` arrived at `now` (milliseconds). */
 export function onState(highlight: Highlight, state: HighlightState, now: number): Highlight {
+  if (highlight.late && state.state === "placed") return { ...highlight, settled: false, late: false, live: true };
+  // The helper gave up trying.
+  if (highlight.late && state.state === "notPlaced") return { ...highlight, late: state.retrying === true };
   if (highlight.settled) return highlight;
   switch (state.state) {
     case "placed":
       return { ...highlight, live: true };
     case "notPlaced":
+      return { ...settle(highlight), late: state.retrying === true };
     case "lost":
       return settle(highlight);
     case "clicked":
@@ -80,7 +86,7 @@ export function shrink(highlight: Highlight): Highlight {
 
 /** The reading ended: the bar, which the word no longer moves (the user can still open it), until it closes. */
 export function finish(highlight: Highlight): Highlight {
-  return { ...highlight, mode: "bar", pending: null, pinned: false, settled: true };
+  return { ...highlight, mode: "bar", pending: null, pinned: false, settled: true, late: false };
 }
 
 /** After a reading ends (`ended`), in how many milliseconds the panel closes; null when it doesn't (`touched`). */
@@ -93,5 +99,5 @@ export function closeAfterEnd(ended: boolean, touched: boolean): number | null {
  * notice.
  */
 export function settle(highlight: Highlight): Highlight {
-  return { ...highlight, mode: "full", pending: null, live: false, settled: true };
+  return { ...highlight, mode: "full", pending: null, live: false, settled: true, late: false };
 }

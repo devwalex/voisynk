@@ -88,6 +88,30 @@ describe("the panel's mode", () => {
     expect(settled.mode).toBe("full");
     expect(onTick(onState(settled, on, 1000), 5000).mode).toBe("full");
   });
+
+  it("takes a late placing: from the full panel to the bar once the word is on screen", () => {
+    let h = start(true);
+    h = onState(h, { state: "notPlaced", reason: "x", retrying: true }, 0);
+    expect(h.mode).toBe("full");
+    h = onState(h, { state: "placed", way: "w", words: 5, unmatched: 0, selection: "", after: 4 }, 4000);
+    expect(h.live).toBe(true);
+    h = onState(h, { state: "onScreen" }, 4100);
+    expect(onTick(h, 4100 + HOLD_MS).mode).toBe("bar");
+  });
+
+  it("ignores a late placing once the panel was settled for another reason", () => {
+    let h = onState(start(true), { state: "notPlaced", reason: "x", retrying: true }, 0);
+    h = settle(h); // a notice, or the panel closed
+    h = onState(h, { state: "placed", way: "w", words: 5, unmatched: 0, selection: "" }, 1000);
+    expect(h.live).toBe(false);
+  });
+
+  it("ignores a placing after a final not placed", () => {
+    let h = onState(start(true), { state: "notPlaced", reason: "x", retrying: true }, 0);
+    h = onState(h, { state: "notPlaced", reason: "tried again for 15 s, still not placed" }, 15000);
+    h = onState(h, { state: "placed", way: "w", words: 5, unmatched: 0, selection: "" }, 15100);
+    expect(h.live).toBe(false);
+  });
 });
 
 describe("the panel when a reading ends", () => {
