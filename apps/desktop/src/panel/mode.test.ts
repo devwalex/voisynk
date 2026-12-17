@@ -108,7 +108,7 @@ describe("the panel's mode", () => {
 
   it("ignores a placing after a final not placed", () => {
     let h = onState(start(true), { state: "notPlaced", reason: "x", retrying: true }, 0);
-    h = onState(h, { state: "notPlaced", reason: "tried again for 15 s, still not placed" }, 15000);
+    h = onState(h, { state: "notPlaced", reason: "tried again for 30 s, still not placed" }, 30000);
     h = onState(h, { state: "placed", way: "w", words: 5, unmatched: 0, selection: "" }, 15100);
     expect(h.live).toBe(false);
   });

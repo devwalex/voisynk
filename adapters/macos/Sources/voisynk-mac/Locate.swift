@@ -193,11 +193,14 @@ let switchWait: TimeInterval = 3
 /// Find the words in the front app's focused element, setting a Chromium switch when no way places them (or when the
 /// app reports no focused element: an Electron app may have none until its tree is built), asked again every 0.25 s
 /// for up to 3 s. A switch that doesn't help is set back at once; the one that helps is returned, to be set back when
-/// the session ends. When every switch is refused and the app reports no focused element, it still waits the same 3 s,
-/// because Chrome builds its tree once asked; nothing was set then, so nothing is returned to set back. The reason for not placing them says what each
+/// the session ends. In a Chromium browser (`keepsSwitchOn`), which may build its tree long after being asked, a switch
+/// that was accepted but didn't help in 3 s stays on instead and is returned the same way, so the session's tries
+/// again run with it on (one switch at a time: a later accepted switch sets the earlier back). When every switch is
+/// refused and the app reports no focused element, it still waits the same 3 s, because Chrome builds its tree once
+/// asked; nothing was set then, so nothing is returned to set back. The reason for not placing them says what each
 /// switch did.
 @MainActor
-func locate(_ application: AXUIElement, text: String) -> (Attempt, Switch?) {
+func locate(_ application: AXUIElement, text: String, keepsSwitchOn: Bool) -> (Attempt, Switch?) {
     func attempt() -> Attempt {
         guard let element = focusedElement(of: application) else {
             return .failed("the app reports no focused element")
@@ -211,19 +214,30 @@ func locate(_ application: AXUIElement, text: String) -> (Attempt, Switch?) {
     }
     guard case let .failed(reason) = first else { return (first, nil) }
     var tried: [String] = []
+    var kept: Switch?
     for name in switches {
         let was = attribute(application, name).0 as? Bool ?? false
         guard AXUIElementSetAttributeValue(application, name as CFString, kCFBooleanTrue) == .success else {
             tried.append("\(name) refused")
             continue
         }
+        if let earlier = kept {
+            setBack(earlier, on: application)
+            kept = nil
+        }
+        let change = Switch(name: name, was: was)
         let deadline = Date(timeIntervalSinceNow: switchWait)
         repeat {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
-            if case let .found(located) = attempt() { return (.found(located), Switch(name: name, was: was)) }
+            if case let .found(located) = attempt() { return (.found(located), change) }
         } while Date() < deadline
-        AXUIElementSetAttributeValue(application, name as CFString, was ? kCFBooleanTrue : kCFBooleanFalse)
-        tried.append("\(name) didn't help")
+        if keepsSwitchOn {
+            kept = change
+            tried.append("\(name) didn't help yet, kept on")
+        } else {
+            setBack(change, on: application)
+            tried.append("\(name) didn't help")
+        }
     }
     if tried.allSatisfy({ $0.hasSuffix("refused") }), focusedElement(of: application) == nil {
         // Refused, but asked: Chrome builds its tree by itself a moment after an assistive app asks (it placed the same
@@ -237,7 +251,7 @@ func locate(_ application: AXUIElement, text: String) -> (Attempt, Switch?) {
         } while Date() < deadline
         tried.append("waited \(Int(switchWait)) s, still not placed")
     }
-    return (.failed(([reason] + tried).joined(separator: "; ")), nil)
+    return (.failed(([reason] + tried).joined(separator: "; ")), kept)
 }
 
 /// Put a switch back as it was.

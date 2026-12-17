@@ -59,7 +59,7 @@ export function highlightNote(now: Date, state: HighlightState): string | null {
       ? `placed ${state.after === undefined ? "" : `late, after ${state.after.toFixed(1)} s, `}with ${state.way} (${state.words} words, ${state.unmatched} unmatched${state.selection ? `; selection ${state.selection}` : ""})`
       : state.state === "notPlaced"
         ? state.retrying
-          ? `not placed yet (${state.reason}); trying again for 15 s`
+          ? `not placed yet (${state.reason}); trying again for 30 s`
           : `not placed (${state.reason})`
         : state.state === "lost"
           ? `lost (${state.reason})`

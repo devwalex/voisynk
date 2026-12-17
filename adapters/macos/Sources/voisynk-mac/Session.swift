@@ -12,8 +12,8 @@ import VoisynkMacCore
 let followInterval: TimeInterval = 0.1
 
 /// How long, and how often, a session whose words weren't placed at its start tries again (Chrome may build its tree
-/// only after the first ask).
-let retryFor: TimeInterval = 15
+/// only some time after the first ask: it placed the text 26 s after being asked on a clean Mac).
+let retryFor: TimeInterval = 30
 let retryEvery: TimeInterval = 0.5
 
 /// How long the app may stop answering, or the matched word go without a rectangle, before the text counts as lost.
@@ -47,8 +47,8 @@ final class Session: Following {
     private var text = ""
     /// When the session started looking for the words: a late placing says how long after.
     private var startedAt = Date()
-    /// Set while the words weren't placed at the start: until when to try again, and when it last tried.
-    private var retry: (until: Date, last: Date)?
+    /// Set while the words weren't placed at the start: when to try again, until when.
+    private var retry: RetryPlan?
     private var word: Span?
     private var sentence: Span?
     /// What the app was last told: nil until the first word is placed.
@@ -80,13 +80,16 @@ final class Session: Following {
         self.text = text
         startedAt = Date()
         guard pid != getppid() else { return say(.notPlaced(reason: "the text is in Voisynk itself")) }
-        let (attempt, change) = locate(application, text: text)
+        // A Chromium browser keeps an accepted switch on, so the tries again run with it (it's set back at the end).
+        let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        let chromium = bundle.map(chromiumBrowsers.contains) ?? false
+        let (attempt, change) = locate(application, text: text, keepsSwitchOn: chromium)
         self.change = change
         switch attempt {
         case let .found(located):
             place(located, after: nil)
         case let .failed(reason):
-            retry = (Date().addingTimeInterval(retryFor), Date())
+            retry = RetryPlan(start: Date(), for: retryFor, every: retryEvery)
             say(.notPlacedYet(reason: reason))
         }
     }
@@ -115,24 +118,26 @@ final class Session: Following {
         clicks = ClickWatch.start { [weak self] point in self?.click(at: point) ?? false }
     }
 
-    /// Try once more to place the words (every `retryEvery`, until `retryFor`): no switches, just the focused element.
-    /// Voisynk in front (its panel showing) only waits: it hands the front back.
+    /// Try once more to place the words (every `retryEvery`, until `retryFor`, as `RetryPlan` says): no new switches,
+    /// just the focused element (a Chromium browser's switch, kept on at the start, stays on). Voisynk in front (its
+    /// panel showing) only waits: it hands the front back.
     private func retryPlacing() {
-        guard let current = retry, Date().timeIntervalSince(current.last) >= retryEvery else { return }
+        guard var plan = retry else { return }
         let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        if front != pid, front != getppid() {
+        let step = plan.next(now: Date(), appInFront: front == pid, voisynkInFront: front == getppid())
+        retry = plan
+        switch step {
+        case .wait:
+            return
+        case let .stop(reason):
             retry = nil
-            return say(.notPlaced(reason: "the app was left; stopped trying again"))
-        }
-        if Date() >= current.until {
+            say(.notPlaced(reason: reason))
+        case .tryNow:
+            guard let element = focusedElement(of: application),
+                  case let .found(found) = findWords(element, text: text) else { return }
             retry = nil
-            return say(.notPlaced(reason: "tried again for \(Int(retryFor)) s, still not placed"))
+            place(found, after: Date().timeIntervalSince(startedAt))
         }
-        retry = (current.until, Date())
-        guard front == pid, let element = focusedElement(of: application),
-              case let .found(found) = findWords(element, text: text) else { return }
-        retry = nil
-        place(found, after: Date().timeIntervalSince(startedAt))
     }
 
     func receive(_ line: String) {

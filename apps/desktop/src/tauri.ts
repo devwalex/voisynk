@@ -104,7 +104,7 @@ export type HighlightState =
   /** `selection`: how taking the app's selection away went ("removed with ←", "kept (why)"). `after`: placed after
    * the start, this many seconds in. */
   | { state: "placed"; way: string; words: number; unmatched: number; selection: string; after?: number }
-  /** `retrying`: not placed at the start, and the helper keeps trying for 15 s (a late "placed" may follow). */
+  /** `retrying`: not placed at the start, and the helper keeps trying for 30 s (a late "placed" may follow). */
   | { state: "notPlaced"; reason: string; retrying?: boolean }
   | { state: "onScreen" }
   | { state: "offScreen" }
