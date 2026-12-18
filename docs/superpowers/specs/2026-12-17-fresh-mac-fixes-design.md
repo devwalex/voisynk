@@ -48,9 +48,9 @@ The fresh-Mac test (a local-signed build, macOS 27) passed its main check: text 
 
 **Tests:** `windowsAbove` with an own window on the app's layer (counts) and on a floating layer (doesn't). **On the Mac:** open Settings over a reading's text, the highlight hides there; move it away, it's back.
 
-## 5. Launch at login says what it does
+## 5. Launch at Startup says what it does
 
-"Launch at login" gets a line under it: **"Starts Voisynk automatically when you log in."**
+The row is renamed, in the user's words: **"Launch at Startup"**, with the line **"Automatically opens Voisynk when you start your Mac."** under it (first written as "Launch at login" / "Starts Voisynk automatically when you log in."; changed by the user on 2026-12-17). Its error says "Couldn't change launch at startup. Try again."
 
 ## 6. The speech cache keeps itself, out of sight
 
