@@ -88,6 +88,24 @@ The Permissions tab's line above them ("Voisynk needs these to read the text you
 - The user repeats a reading on their Mac; the log says where the time goes and whether the highlight starts after the audio (the likely reason the first words are missed).
 - The fix is then written into this spec (a section 9a) and the plan, on the same branch.
 
+### 9a. What the timings showed, and what waits until after launch (user, 2026-12-18)
+
+**The user's Mac (about 40 readings on this branch):** the text is got in about 0.15 s (0.6–0.8 s for a pick, through text recognition). The voice starts 0.5–1.2 s after the shortcut (about 1.8 s for a pick); the time between is mostly making the first piece (0.5–1.0 s). The words were placed 0.6–0.9 s after the shortcut: before the audio, or at most 0.13 s after it. No reading here would have missed its first words.
+
+**The friend's Mac (M1, macOS 27; a build from before this branch, so times to the second):**
+- Each piece costs about 1 s however short it is (9 characters: 1.0 s; 42: 1.2 s; 85: 1.0 s), so the voice starts 1–2 s after the shortcut.
+- A long first sentence with no clause makes a long first piece (196 characters: 2.0 s), since a run's first piece may run on to LONG_SENTENCE.
+- The missed first words were in Chromium browsers: in Brave the words were placed about 1 s after the audio started; in Brave and Chrome a first reading gave up after 3 s and went to the panel. §10 (asked early, then retrying) is this branch's fix for that.
+- Its disk had under 5 GB free too; the hourly trim (§6) keeps the cache small.
+- New, rare: a Chrome selection starting on an image's name ("vote-card") wasn't found in the page's text, so it wasn't placed.
+
+**Decided (the user): no change for §9 before launch.** After launch:
+- the first piece kept short even when the first sentence is long (cut at a clause within about 150 characters, else at a space near 100);
+- the engine logs how long a piece's pronunciation and its voice model take (times only), to find the fixed second on an M1;
+- a selection that starts on an image's name.
+
+**Launch at Startup** stays off by default, and isn't offered in setup, for now (the user, 2026-12-18). Considered: a ticked box on setup's Try it step, a tick item in the menu bar menu, a one-time question later.
+
 ## 10. Chrome's first reading still went to the panel
 
 **Seen (the fresh Mac):** the first reading in Chrome was read in the panel, not highlighted on the page; later ones were. No log from that Mac. The user's own Mac has placed every Chrome reading since PR #38.

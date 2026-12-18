@@ -900,7 +900,7 @@ mod tests {
 
 ### Task 12: the §9 fix, once the timings are in
 
-- [ ] **Step 1:** From the user's "Reading started" lines, write spec §9a: where the time goes, and why the first words are missed. Add the fix's tasks to this plan, as Task 12 onwards, before implementing them.
+- [x] **Step 1:** Spec §9a written from the user's timings and the friend's log. The user decided no §9 change before launch; the fixes wait until after it (listed in §9a).
 
 ### Task 13: docs
 
@@ -910,7 +910,9 @@ mod tests {
   - "Runs on" removed, with `device` still honoured;
   - the permission and launch-at-login words, chosen by the user;
   - the timings line;
-  - Chrome asked early, and the 15 s retry.
+  - Chrome asked early, and the 30 s retry;
+  - the picker as a panel that doesn't make Voisynk the active app;
+  - §9a: what the timings showed, and what waits until after launch.
 
 - [ ] **Step 2:** Update §49's "Still open" line, if it has one, to point at §50.
 
