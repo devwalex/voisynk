@@ -1590,3 +1590,50 @@ The first run on a Mac other than the developer's: a friend's MacBook on macOS 2
 - **The 5 s child and its fast fallback stay** as a safety net only. The session memory ("fast until Voisynk restarts") is gone.
 
 **Also found:** the .dmg shows macOS's generic disk-image icon (to do later).
+
+# 50. What the fresh-Mac test found (2026-12-16)
+
+A second run on a Mac other than the developer's: a friend's M1 on macOS 27, with a build signed with the local certificate. Text recognition got ready and picks used it (§49). Watching the friend use it turned up ten things. The full spec is `docs/superpowers/specs/2026-12-17-fresh-mac-fixes-design.md`.
+
+**1. Pick from screen read Voisynk's Settings, not the page.**
+- Seen: a pick over Chrome, started from the menu. Settings came to the front after the drag, and the text read was Settings'.
+- Cause: the first capture brings up macOS 27's one-time screen-capture prompt. Allowing it makes Voisynk the active app, macOS sends a reopen, and Voisynk shows Settings. `capture-text` took a picture of every window, so it read Settings.
+- Fix: the picture leaves out Voisynk's own windows. `capture-text` uses a filter of the display holding the box, excluding the windows of the app that started it and its own, as `ScreenSession` already did. A reopen during a pick doesn't open Settings.
+- A later fix went to the cause: the picker is a non-activating panel. It takes the pointer and keys without making Voisynk the active app, so Settings stays behind (160912c).
+
+**2. The picker's hint was easy to miss.** It moved to the middle of the display, larger, on a solid backdrop. It is hidden while a box is drawn, since it would sit over the text being boxed. A countdown was turned down: the reading starts as soon as the box is drawn.
+
+**3. The highlight stayed when the browser tab changed.**
+- Cause: a background tab's page is still alive and still gives rectangles, so the highlight was neither "gone" nor "covered".
+- Fix: each follow, ask the app what is at the spoken word's position. If the answer isn't part of the reading's page, the word counts as off screen. A container of the page counts as on the page. If the ask fails or the parent chain is cut off, that is no answer, not "the top", and today's behaviour stays.
+- It runs on web pages only. Outside a browser, some apps answer with a view next to the text, which would hide the highlight for a whole reading.
+
+**4. The highlight covered Voisynk's own Settings.** `windowsAbove` left out every window of Voisynk. Now its ordinary windows (Settings, setup) cover the highlight like any other app's. The panel and picker float higher and still don't. Only the frontmost window at a point counts, so a Voisynk window behind the app being read doesn't hide a word.
+
+**5. "Launch at Startup".** The row reads "Launch at Startup", with the line "Automatically opens Voisynk when you start your Mac." These are the user's words. It is off by default and not offered in setup, for now (the user, 2026-12-18; spec §9a). Considered: a ticked box on setup's last step, a tick item in the menu bar menu, a one-time question later.
+
+**6. The speech cache keeps itself.**
+- "Saved speech" and "Clear cache" left Settings. Most text isn't read twice.
+- Pieces unused for an hour are deleted. The engine checks at start, after each piece, and every 10 minutes while it runs, so an idle Mac clears too. The 500 MB limit and the low-disk rule stay as a backstop.
+- Why an hour and not 30 minutes: the hour equals `PROTECT`. The cache protects pieces in use for 3600 s, because a long text's pieces are made ahead and must be there when played. The idle time must not be below that.
+- A reading resumed after more than an hour makes its pieces again.
+
+**7. "Runs on" left Settings.** Auto, CPU and Apple GPU is technical, and the engine picks the fastest. The `device` setting stays in the settings file and is still honoured, as a way out if the graphics chip gives trouble. Its default is still "auto".
+
+**8. The two permissions read as different things.** The words are the user's:
+- Accessibility: "Allows Voisynk to read text you select in other apps."
+- Screen Recording: "Allows Voisynk to read text displayed anywhere on your screen."
+- The line above them in the Permissions tab was removed.
+
+**9. A slow start, and the first words not highlighted.**
+- First measure, not guess. Each reading writes one line to the log: "Reading started: text X s · audio Y s · placed Z s". Times only, never text.
+- On the user's Mac, the voice started 0.5-1.2 s after the shortcut (about 1.8 s for a pick). Words were placed 0.6-0.9 s after the shortcut, before the audio or at most 0.13 s after it. No reading would have missed its first words.
+- On the friend's Mac, each piece cost about 1 s however short (9 characters: 1.0 s; 42: 1.2 s; 85: 1.0 s). A long first sentence with no clause made a long first piece (196 characters: 2.0 s). The missed first words were in Chromium browsers: in Brave the words were placed about 1 s after the audio started. §10 is the fix for that.
+- A Chrome selection that starts on an image's name wasn't found in the page's text, so it wasn't placed.
+- Decided by the user (2026-12-18): the §9 fixes wait until after launch. They are: a short first piece (cut at a clause within about 150 characters, else at a space near 100); the engine logging how long a piece's pronunciation and voice model take; and a selection that starts on an image's name.
+
+**10. Chrome's first reading went to the panel.**
+- Cause (likely): Chrome builds the Accessibility tree the highlight needs only once an app asks. `locate` waited 3 s, which wasn't enough on that Mac, and a reading not placed at its start stayed in the panel to its end.
+- Fix, part one: a long-running helper, `voisynk-mac wake-browsers`, runs from Voisynk's launch until it quits. When a Chromium browser comes to the front, it asks it once per running copy for its focused element and window, which makes the browser build its tree. It reads no text and sets no switch.
+- Fix, part two: a reading that isn't placed reads in the panel at once, and keeps trying in the background every 0.5 s for up to 30 s. In a Chromium browser, a switch it accepted is kept on during the tries and set back when they end. When the words are found, the highlight moves to the page and the log says "placed late, after N s". This helps any slow app, not only Chrome.
+- The cost: Chrome with its tree on uses some more memory. It is on anyway once Voisynk has read from that Chrome.

@@ -112,3 +112,38 @@ func onScreenWindows() -> [WindowInfo] {
                           number: (window[kCGWindowNumber as String] as? NSNumber)?.uint32Value)
     }
 }
+
+/// The element and its ancestors, itself first (at most `limit`: a page's tree is deep, but not that deep), up to the
+/// top or to `stopAt`, and whether the chain is whole: false when it was cut at `limit`, or an ask for a parent failed
+/// (the app didn't answer in time, couldn't complete). Only "no value" or "unsupported" (or no parent) is the top.
+func ancestry(_ element: AXUIElement, limit: Int = 80,
+              stopAt: AXUIElement? = nil) -> (chain: [AXUIElement], complete: Bool) {
+    climb(from: element, limit: limit, stopsAt: { here in stopAt.map { CFEqual(here, $0) } ?? false }) { element in
+        let (value, error) = attribute(element, "AXParent")
+        switch error {
+        case .success:
+            guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return .top }
+            return .parent(value as! AXUIElement)
+        case .noValue, .attributeUnsupported:
+            return .top
+        default:
+            return .noAnswer
+        }
+    }
+}
+
+/// What the app has at `point` (Accessibility's space), or nil when it doesn't say.
+func element(at point: CGPoint, in application: AXUIElement) -> AXUIElement? {
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &hit) == .success else { return nil }
+    return hit
+}
+
+/// The web page `element` belongs to: its nearest web area (a browser tab's page, or a frame in it), or nil outside
+/// a web page. Only a web page's tab is checked: some native apps answer "what's here" with a sibling view.
+func pageOf(_ element: AXUIElement) -> AXUIElement? {
+    let chain = ancestry(element).chain
+    let roles = chain.map { stringAttribute($0, "AXRole") }
+    let index = pageIndex(roles: roles)
+    return roles[index] == "AXWebArea" ? chain[index] : nil
+}

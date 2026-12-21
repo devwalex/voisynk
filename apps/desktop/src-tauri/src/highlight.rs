@@ -36,9 +36,17 @@ pub enum HighlightState {
         unmatched: usize,
         #[serde(default)]
         selection: String,
+        /// Placed after the start, this many seconds in (the session kept trying); None at the start.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<f64>,
     },
-    /// The words couldn't be placed; the session draws nothing.
-    NotPlaced { reason: String },
+    /// The words couldn't be placed; the session draws nothing. `retrying`: not placed at the start, and the session
+    /// keeps trying for a while (a late Placed may follow).
+    NotPlaced {
+        reason: String,
+        #[serde(default)]
+        retrying: bool,
+    },
     OnScreen,
     OffScreen,
     /// The text went away (the app quit, the window closed) or the helper stopped.
@@ -101,7 +109,11 @@ struct FailureJson {
 pub fn parse_line(line: &str) -> Option<HighlightState> {
     serde_json::from_str::<HighlightState>(line)
         .ok()
-        .or_else(|| serde_json::from_str::<FailureJson>(line).ok().map(|failure| HighlightState::NotPlaced { reason: failure.error }))
+        .or_else(|| {
+            serde_json::from_str::<FailureJson>(line)
+                .ok()
+                .map(|failure| HighlightState::NotPlaced { reason: failure.error, retrying: false })
+        })
 }
 
 /// A running session. Its lines go through a writer thread, so a busy helper never blocks the caller. Ending it (or
@@ -170,7 +182,7 @@ impl HighlightSession {
                 if placed {
                     on_state(HighlightState::Lost { reason: "the macOS helper stopped".into() });
                 } else if !answered {
-                    on_state(HighlightState::NotPlaced { reason: "the macOS helper stopped before answering".into() });
+                    on_state(HighlightState::NotPlaced { reason: "the macOS helper stopped before answering".into(), retrying: false });
                 }
             }
             let _ = exit_signal.send(());
@@ -273,9 +285,9 @@ mod tests {
     fn reads_each_answer() {
         assert_eq!(
             parse_line(r#"{"selection":"removed with ←","state":"placed","unmatched":3,"way":"static text","words":212}"#),
-            Some(HighlightState::Placed { way: "static text".into(), words: 212, unmatched: 3, selection: "removed with ←".into() })
+            Some(HighlightState::Placed { way: "static text".into(), words: 212, unmatched: 3, selection: "removed with ←".into(), after: None })
         );
-        assert_eq!(parse_line(r#"{"reason":"none","state":"notPlaced"}"#), Some(HighlightState::NotPlaced { reason: "none".into() }));
+        assert_eq!(parse_line(r#"{"reason":"none","state":"notPlaced"}"#), Some(HighlightState::NotPlaced { reason: "none".into(), retrying: false }));
         assert_eq!(
             parse_line(r#"{"state":"clicked","word":{"end":17,"start":12}}"#),
             Some(HighlightState::Clicked { word: Span { start: 12, end: 17 } })
@@ -290,9 +302,21 @@ mod tests {
         // A failure to start (a missing permission) means the words can't be placed.
         assert_eq!(
             parse_line(r#"{"code":"accessibility","error":"Needs Accessibility."}"#),
-            Some(HighlightState::NotPlaced { reason: "Needs Accessibility.".into() })
+            Some(HighlightState::NotPlaced { reason: "Needs Accessibility.".into(), retrying: false })
         );
         assert_eq!(parse_line("Segmentation fault"), None);
+    }
+
+    #[test]
+    fn reads_a_late_placing_and_a_not_placed_yet() {
+        assert_eq!(
+            parse_line(r#"{"after":4.25,"selection":"kept","state":"placed","unmatched":0,"way":"w","words":5}"#),
+            Some(HighlightState::Placed { way: "w".into(), words: 5, unmatched: 0, selection: "kept".into(), after: Some(4.25) })
+        );
+        assert_eq!(
+            parse_line(r#"{"reason":"x","retrying":true,"state":"notPlaced"}"#),
+            Some(HighlightState::NotPlaced { reason: "x".into(), retrying: true })
+        );
     }
 
     #[test]
@@ -304,7 +328,7 @@ mod tests {
              while read line; do echo \"$line\" >> \"$DIR/in.log\"; echo '{\"state\":\"onScreen\"}'; done\n",
         );
         let (session, answers) = session(&helper);
-        assert_eq!(next(&answers), HighlightState::Placed { way: "plain ranges".into(), words: 2, unmatched: 0, selection: String::new() });
+        assert_eq!(next(&answers), HighlightState::Placed { way: "plain ranges".into(), words: 2, unmatched: 0, selection: String::new(), after: None });
         session.word(Some(Span { start: 0, end: 5 }), None);
         assert_eq!(next(&answers), HighlightState::OnScreen);
         session.end();
@@ -353,10 +377,10 @@ mod tests {
         let _turn = one_at_a_time();
         let helper = stand_in("silent", "exit 1\n");
         let (_session, answers) = session(&helper);
-        assert_eq!(next(&answers), HighlightState::NotPlaced { reason: "the macOS helper stopped before answering".into() });
+        assert_eq!(next(&answers), HighlightState::NotPlaced { reason: "the macOS helper stopped before answering".into(), retrying: false });
         let refused = stand_in("refused", "echo '{\"code\":\"accessibility\",\"error\":\"Needs Accessibility.\"}'\nexit 2\n");
         let (session, answers) = session(&refused);
-        assert_eq!(next(&answers), HighlightState::NotPlaced { reason: "Needs Accessibility.".into() });
+        assert_eq!(next(&answers), HighlightState::NotPlaced { reason: "Needs Accessibility.".into(), retrying: false });
         assert!(session.end().wait(Duration::from_secs(5)));
         assert!(answers.try_recv().is_err(), "nothing more once it said why");
     }

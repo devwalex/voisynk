@@ -7,7 +7,7 @@ import { describe } from "./describe";
 /** How much of a reading its header quotes. */
 const QUOTE_LENGTH = 70;
 
-function clock(now: Date): string {
+export function clock(now: Date): string {
   return [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
@@ -49,15 +49,18 @@ export function voiceChange(now: Date, voice: string): string {
   return `── ${clock(now)} · Same text, now in the voice ${voice} ──`;
 }
 
-/** The note saying how the highlight in the app went: placed (which way, and how taking the app's selection away
- * went, when there was one: a screen pick has none), not placed or lost (why), or an ⌥-click left to the app (why).
- * Null for on and off screen, which change too often to log, and for a word clicked. */
+/** The note saying how the highlight in the app went: placed (which way, how taking the app's selection away went,
+ * when there was one: a screen pick has none, and how long after the start, when placed late), not placed (why, and
+ * whether the helper keeps trying) or lost (why), or an ⌥-click left to the app (why). Null for on and off screen,
+ * which change too often to log, and for a word clicked. */
 export function highlightNote(now: Date, state: HighlightState): string | null {
   const said =
     state.state === "placed"
-      ? `placed with ${state.way} (${state.words} words, ${state.unmatched} unmatched${state.selection ? `; selection ${state.selection}` : ""})`
+      ? `placed ${state.after === undefined ? "" : `late, after ${state.after.toFixed(1)} s, `}with ${state.way} (${state.words} words, ${state.unmatched} unmatched${state.selection ? `; selection ${state.selection}` : ""})`
       : state.state === "notPlaced"
-        ? `not placed (${state.reason})`
+        ? state.retrying
+          ? `not placed yet (${state.reason}); trying again for 30 s`
+          : `not placed (${state.reason})`
         : state.state === "lost"
           ? `lost (${state.reason})`
           : state.state === "clickMissed"

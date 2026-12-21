@@ -37,7 +37,7 @@ pub struct TryEnd {
 
 /// What the panel hears for a reading of Voisynk's own window with setup closed: as before, nothing can mark it.
 pub fn in_voisynk() -> HighlightState {
-    HighlightState::NotPlaced { reason: "the text is in Voisynk itself".into() }
+    HighlightState::NotPlaced { reason: "the text is in Voisynk itself".into(), retrying: false }
 }
 
 /// What the panel hears once setup answered: found, the words are placed (setup marks them, with the page's selection
@@ -45,11 +45,11 @@ pub fn in_voisynk() -> HighlightState {
 pub fn answer_states(found: bool, words: usize) -> Vec<HighlightState> {
     if found {
         vec![
-            HighlightState::Placed { way: "setup's own marks".into(), words, unmatched: 0, selection: "removed".into() },
+            HighlightState::Placed { way: "setup's own marks".into(), words, unmatched: 0, selection: "removed".into(), after: None },
             HighlightState::OnScreen,
         ]
     } else {
-        vec![HighlightState::NotPlaced { reason: "the text isn't Try it's sentence".into() }]
+        vec![HighlightState::NotPlaced { reason: "the text isn't Try it's sentence".into(), retrying: false }]
     }
 }
 
@@ -59,17 +59,17 @@ mod tests {
 
     #[test]
     fn found_is_placed_by_setup_and_on_screen() {
-        let placed = HighlightState::Placed { way: "setup's own marks".into(), words: 15, unmatched: 0, selection: "removed".into() };
+        let placed = HighlightState::Placed { way: "setup's own marks".into(), words: 15, unmatched: 0, selection: "removed".into(), after: None };
         assert_eq!(answer_states(true, 15), vec![placed, HighlightState::OnScreen]);
     }
 
     #[test]
     fn not_found_is_not_placed() {
-        assert_eq!(answer_states(false, 15), vec![HighlightState::NotPlaced { reason: "the text isn't Try it's sentence".into() }]);
+        assert_eq!(answer_states(false, 15), vec![HighlightState::NotPlaced { reason: "the text isn't Try it's sentence".into(), retrying: false }]);
     }
 
     #[test]
     fn with_setup_closed_it_is_not_placed_as_before() {
-        assert_eq!(in_voisynk(), HighlightState::NotPlaced { reason: "the text is in Voisynk itself".into() });
+        assert_eq!(in_voisynk(), HighlightState::NotPlaced { reason: "the text is in Voisynk itself".into(), retrying: false });
     }
 }

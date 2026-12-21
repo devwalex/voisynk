@@ -52,7 +52,11 @@ public enum SessionOutput: Equatable {
     /// The words are found. `selection`: how taking the app's selection away went ("removed with ←", "kept (why)"),
     /// so its colour doesn't mix with the word's.
     case placed(way: String, words: Int, unmatched: Int, selection: String)
+    /// Placed after the start, `after` seconds in (§10b).
+    case placedLate(way: String, words: Int, unmatched: Int, selection: String, after: Double)
     case notPlaced(reason: String)
+    /// Not placed at the start; the session keeps trying for `retryFor`.
+    case notPlacedYet(reason: String)
     case onScreen
     case offScreen
     case lost(reason: String)
@@ -132,6 +136,8 @@ private struct OutputLine: Encodable {
     var selection: String?
     var reason: String?
     var word: Span?
+    var after: Double?
+    var retrying: Bool?
 }
 
 /// A line out, as one line of JSON.
@@ -139,8 +145,12 @@ public func outputLine(_ output: SessionOutput) -> String {
     switch output {
     case let .placed(way, words, unmatched, selection):
         json(OutputLine(state: "placed", way: way, words: words, unmatched: unmatched, selection: selection))
+    case let .placedLate(way, words, unmatched, selection, after):
+        json(OutputLine(state: "placed", way: way, words: words, unmatched: unmatched, selection: selection, after: after))
     case let .notPlaced(reason):
         json(OutputLine(state: "notPlaced", reason: reason))
+    case let .notPlacedYet(reason):
+        json(OutputLine(state: "notPlaced", reason: reason, retrying: true))
     case .onScreen:
         json(OutputLine(state: "onScreen"))
     case .offScreen:

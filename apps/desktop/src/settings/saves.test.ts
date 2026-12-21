@@ -86,7 +86,7 @@ describe("Settings' saves", () => {
     const { sent, answers, shown, refused, saves } = rust();
     saves.save(base, { launchAtLogin: true });
     saves.save({ ...base, launchAtLogin: true }, { autoplay: false });
-    const refusal = { error: "Couldn't change launch at login. Try again.", problem: 2, settings: base };
+    const refusal = { error: "Couldn't change launch at startup. Try again.", problem: 2, settings: base };
     answers[0].refuse(refusal);
     await settle();
     expect(refused).toEqual([refusal]);
@@ -97,7 +97,7 @@ describe("Settings' saves", () => {
   it("shows what Rust kept after a refusal with nothing waiting", async () => {
     const { answers, shown, refused, saves } = rust();
     saves.save(base, { launchAtLogin: true });
-    answers[0].refuse({ error: "Couldn't change launch at login. Try again.", problem: null, settings: base });
+    answers[0].refuse({ error: "Couldn't change launch at startup. Try again.", problem: null, settings: base });
     await settle();
     expect(refused).toHaveLength(1);
     expect(shown).toEqual([base]);

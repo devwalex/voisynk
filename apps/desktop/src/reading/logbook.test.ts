@@ -78,6 +78,15 @@ describe("highlightNote", () => {
     );
   });
 
+  it("says when the words were placed late, and when the helper keeps trying", () => {
+    expect(
+      highlightNote(at, { state: "placed", way: "static text", words: 5, unmatched: 0, selection: "kept", after: 4.25 }),
+    ).toBe("── 11:05:02 · Highlight in the app: placed late, after 4.3 s, with static text (5 words, 0 unmatched; selection kept) ──");
+    expect(highlightNote(at, { state: "notPlaced", reason: "x", retrying: true })).toBe(
+      "── 11:05:02 · Highlight in the app: not placed yet (x); trying again for 30 s ──",
+    );
+  });
+
   it("leaves on and off screen out of the log", () => {
     expect(highlightNote(at, { state: "onScreen" })).toBeNull();
     expect(highlightNote(at, { state: "offScreen" })).toBeNull();

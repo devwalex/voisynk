@@ -87,16 +87,26 @@ final class WindowsAboveTests: XCTestCase {
 
     func testWindowsInFrontOfTheAppsWindow() {
         let dialog = Bounds(x: 100, y: 100, width: 300, height: 200)
+        let settings = Bounds(x: 300, y: 200, width: 600, height: 400)
         let windows = [
             WindowInfo(pid: 0, bounds: Bounds(x: 0, y: 0, width: 1440, height: 25), layer: 25, alpha: 1),  // the menu bar
             WindowInfo(pid: voisynk, bounds: Bounds(x: 500, y: 500, width: 420, height: 60), layer: 25, alpha: 1),
-            WindowInfo(pid: voisynk, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 1),
+            WindowInfo(pid: voisynk, bounds: settings, layer: 0, alpha: 1),
             WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 0),  // see-through
             WindowInfo(pid: other, bounds: dialog, layer: 0, alpha: 1),
             WindowInfo(pid: app, bounds: Bounds(x: 0.4, y: 25, width: 800, height: 600.5), layer: 0, alpha: 1),
             WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 900, height: 700), layer: 0, alpha: 1),  // behind
         ]
-        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [dialog])
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame), [settings, dialog])
+    }
+
+    func testVoisynksFloatingPanelDoesNotCover() {
+        let panel = Bounds(x: 500, y: 500, width: 420, height: 60)
+        let windows = [
+            WindowInfo(pid: voisynk, bounds: panel, layer: 25, alpha: 1),
+            WindowInfo(pid: app, bounds: Bounds(x: 0.4, y: 25, width: 800, height: 600.5), layer: 0, alpha: 1),
+        ]
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame), [])
     }
 
     func testAFloatingAppWindowIsFoundAndOnlyItsLayerCovers() {
@@ -108,12 +118,12 @@ final class WindowsAboveTests: XCTestCase {
             WindowInfo(pid: other, bounds: ahead, layer: 3, alpha: 1),
             WindowInfo(pid: app, bounds: note, layer: 3, alpha: 1),
         ]
-        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: note, ownPID: voisynk), [ahead])
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: note), [ahead])
     }
 
     func testAnAppWindowNotOnScreenHasNone() {
         let windows = [WindowInfo(pid: other, bounds: frame, layer: 0, alpha: 1)]
-        XCTAssertNil(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk))
+        XCTAssertNil(windowsAbove(windows, appPID: app, appWindow: frame))
     }
 
     func testTwoWindowsOfTheAppWithTheSameFrameAreToldApartByNumber() {
@@ -122,10 +132,63 @@ final class WindowsAboveTests: XCTestCase {
             WindowInfo(pid: app, bounds: frame, layer: 0, alpha: 1, number: 2),
             WindowInfo(pid: app, bounds: frame, layer: 0, alpha: 1, number: 1),
         ]
-        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, appWindowNumber: 1, ownPID: voisynk), [frame])
-        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, ownPID: voisynk), [])  // by frame: the front one
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame, appWindowNumber: 1), [frame])
+        XCTAssertEqual(windowsAbove(windows, appPID: app, appWindow: frame), [])  // by frame: the front one
         // The text's window in another Space (full screen): not on screen.
-        XCTAssertNil(windowsAbove([windows[0]], appPID: app, appWindow: frame, appWindowNumber: 1, ownPID: voisynk))
+        XCTAssertNil(windowsAbove([windows[0]], appPID: app, appWindow: frame, appWindowNumber: 1))
+    }
+}
+
+final class CoveredByOwnWindowTests: XCTestCase {
+    let app: Int32 = 10, voisynk: Int32 = 99, session: Int32 = 98, other: Int32 = 20
+    let point = CGPoint(x: 400, y: 300)
+    let settings = Bounds(x: 300, y: 200, width: 600, height: 400)
+    let chrome = Bounds(x: 0, y: 25, width: 800, height: 600)
+    /// The session's own layer, over every screen: never counts.
+    var layer: WindowInfo { WindowInfo(pid: session, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 1) }
+
+    func testSettingsInFrontOfTheAppCovers() {
+        let windows = [
+            layer,
+            WindowInfo(pid: voisynk, bounds: settings, layer: 0, alpha: 1),
+            WindowInfo(pid: app, bounds: chrome, layer: 0, alpha: 1),
+        ]
+        XCTAssertTrue(coveredByOwnWindow(point, windows: windows, ownPID: voisynk, sessionPID: session))
+    }
+
+    func testSettingsBehindTheAppDoesNot() {
+        // Setup open, then the user clicked Chrome to the front and picked text where Chrome overlaps setup.
+        let windows = [
+            layer,
+            WindowInfo(pid: app, bounds: chrome, layer: 0, alpha: 1),
+            WindowInfo(pid: voisynk, bounds: settings, layer: 0, alpha: 1),
+        ]
+        XCTAssertFalse(coveredByOwnWindow(point, windows: windows, ownPID: voisynk, sessionPID: session))
+    }
+
+    func testNothingAtThePointDoesNot() {
+        let windows = [
+            layer,
+            WindowInfo(pid: voisynk, bounds: Bounds(x: 1000, y: 600, width: 200, height: 100), layer: 0, alpha: 1),
+        ]
+        XCTAssertFalse(coveredByOwnWindow(point, windows: windows, ownPID: voisynk, sessionPID: session))
+    }
+
+    func testVoisynksFloatingPanelDoesNot() {
+        let windows = [
+            WindowInfo(pid: voisynk, bounds: Bounds(x: 200, y: 280, width: 420, height: 60), layer: 25, alpha: 1),
+            WindowInfo(pid: app, bounds: chrome, layer: 0, alpha: 1),
+        ]
+        XCTAssertFalse(coveredByOwnWindow(point, windows: windows, ownPID: voisynk, sessionPID: session))
+    }
+
+    func testASeeThroughWindowIsLookedThrough() {
+        let windows = [
+            WindowInfo(pid: other, bounds: Bounds(x: 0, y: 0, width: 1440, height: 900), layer: 0, alpha: 0),
+            WindowInfo(pid: voisynk, bounds: settings, layer: 0, alpha: 1),
+            WindowInfo(pid: app, bounds: chrome, layer: 0, alpha: 1),
+        ]
+        XCTAssertTrue(coveredByOwnWindow(point, windows: windows, ownPID: voisynk, sessionPID: session))
     }
 }
 

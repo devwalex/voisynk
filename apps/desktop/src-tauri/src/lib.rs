@@ -2,6 +2,7 @@
 //! The windows (React, src/) do the reading with @voisynk/core; this side runs the speech engine and the macOS
 //! helper, owns the menu-bar icon, the windows, the global shortcuts and the settings.
 
+mod browser_wake;
 mod catalog;
 mod download;
 mod engine;
@@ -9,6 +10,7 @@ mod helper;
 mod highlight;
 mod menu_dot;
 mod paths;
+mod pick_flag;
 mod placement;
 mod prepare;
 mod recognition;
@@ -63,10 +65,15 @@ struct AppState {
     /// A restart or repair the user asked for is still being handled on its worker thread: another request is dropped,
     /// not queued (each click used to queue a full stop and start).
     engine_request: Arc<AtomicBool>,
-    /// While the picker is open: the reading it belongs to, ended by picker_done or by closing the picker.
-    picking: Mutex<Option<Reading>>,
+    /// While the picker is open: the reading it belongs to, with the held pick flag (so a reopen doesn't show Settings
+    /// mid-pick), ended by picker_done or by closing the picker.
+    picking: Mutex<Option<(Reading, pick_flag::Raised)>>,
+    /// A pick from the screen is under way: raised from the picker showing until its capture has been read.
+    pick_flag: pick_flag::PickFlag,
     /// The panel was showing when the picker opened, and was put away: it comes back if the pick is cancelled.
     panel_away: AtomicBool,
+    /// The wake-browsers helper (browser_wake.rs): kept so its stdin stays open; it ends when Voisynk quits.
+    wake: Mutex<Option<std::process::ChildStdin>>,
     /// The reading's highlight in the app it came from, while a selection reading is open in the panel.
     highlight: Mutex<Option<HighlightSession>>,
     /// Counts highlight sessions: an answer from a session that has since ended (or been replaced) isn't passed on.
@@ -150,6 +157,13 @@ struct ReadPayload {
     source: String,
     /// The highlight-in-the-app session this reading's words go to, if it has one: "highlight-state" names it too.
     highlight: Option<u64>,
+    /// When the shortcut was pressed or the box drawn, in ms since the epoch: the panel logs the reading's timings from it.
+    asked: Option<u64>,
+}
+
+/// Now, in ms since the epoch.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The repository `tauri dev` runs the engine and helper from: $VOISYNK_REPO, else the one it was built from.
@@ -257,12 +271,22 @@ fn round_corners(_window: &WebviewWindow) {}
 // it doesn't activate Voisynk, which closed a <select>'s menu as it opened; and it never takes the focus from the app
 // being read, where the highlight is. It stays when another app is active (a panel's default is to hide then), and
 // its level is float_everywhere's, set after the conversion (a floating panel's own level is lower).
+// The picker's class: the same, but it becomes key, so the drag and Esc reach it while the app being picked from stays
+// the active one. Activating Voisynk for them brought all its windows forward: an open Settings came in front of the
+// text being picked, and stayed there. (A borderless window can't become key by default: it must say it can.)
 // (A plain comment: rustdoc can't document a macro invocation.)
 #[cfg(target_os = "macos")]
 tauri_nspanel::tauri_panel! {
     panel!(BarPanel {
         config: {
             can_become_key_window: false,
+            is_floating_panel: true,
+            hides_on_deactivate: false
+        }
+    })
+    panel!(PickerPanel {
+        config: {
+            can_become_key_window: true,
             is_floating_panel: true,
             hides_on_deactivate: false
         }
@@ -287,8 +311,50 @@ fn make_panel(_window: &WebviewWindow) -> Result<(), String> {
     Ok(())
 }
 
-/// The app's windows, hidden; what went wrong making the panel a panel, if anything, for the log.
-fn create_windows(app: &AppHandle) -> tauri::Result<Option<String>> {
+/// The picker as a non-activating NSPanel that can become key (PickerPanel): shown with show_picker, it takes the
+/// pointer and the keys without activating Voisynk, so its other windows stay where they are. If that fails it stays
+/// an ordinary window, shown as before (activating Voisynk), and what failed is returned for the log.
+#[cfg(target_os = "macos")]
+fn make_picker_panel(window: &WebviewWindow) -> Result<(), String> {
+    use tauri_nspanel::WebviewWindowExt;
+    let panel = window.to_panel::<PickerPanel>().map_err(|err| format!("Couldn't make the picker a panel: {err}"))?;
+    panel
+        .add_style_mask(objc2_app_kit::NSWindowStyleMask::NonactivatingPanel)
+        .map_err(|err| format!("Couldn't make the picker non-activating: {err:?}"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn make_picker_panel(_window: &WebviewWindow) -> Result<(), String> {
+    Ok(())
+}
+
+/// Show the picker in front, taking the pointer and the keys, without activating Voisynk: activating an app brings
+/// all its windows forward, so an open Settings came in front of the text being picked. Ordered front regardless,
+/// as Voisynk isn't the active app, then made key. Not the panel's show_and_make_key: that makes the window's content
+/// view the first responder, taking the keys (Esc) from the web view in it. An ordinary window (make_picker_panel
+/// failed) is shown and focused as before.
+#[cfg(target_os = "macos")]
+fn show_picker(app: &AppHandle, picker: &WebviewWindow) {
+    use tauri_nspanel::ManagerExt;
+    let Ok(panel) = app.get_webview_panel("picker") else {
+        let _ = picker.show();
+        let _ = picker.set_focus();
+        return;
+    };
+    let _ = app.run_on_main_thread(move || {
+        panel.order_front_regardless();
+        panel.make_key_window();
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn show_picker(_app: &AppHandle, picker: &WebviewWindow) {
+    let _ = picker.show();
+    let _ = picker.set_focus();
+}
+
+/// The app's windows, hidden; what went wrong making the panel and the picker panels, if anything, for the log.
+fn create_windows(app: &AppHandle) -> tauri::Result<Vec<String>> {
     // The panel takes the click that activates it as a click on the page too (macOS gives it only to the window by
     // default), so pause and play work on the first click.
     let panel = WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
@@ -306,8 +372,10 @@ fn create_windows(app: &AppHandle) -> tauri::Result<Option<String>> {
     let panel_problem = make_panel(&panel).err();
     float_everywhere(&panel);
     round_corners(&panel);
+    // Its first click starts the drag, should it not be key by then.
     let picker = WebviewWindowBuilder::new(app, "picker", WebviewUrl::App("picker.html".into()))
         .title("Pick from screen")
+        .accept_first_mouse(true)
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -317,6 +385,7 @@ fn create_windows(app: &AppHandle) -> tauri::Result<Option<String>> {
         .resizable(false)
         .visible(false)
         .build()?;
+    let picker_problem = make_picker_panel(&picker).err();
     float_everywhere(&picker);
     WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
         .title("Voisynk Settings")
@@ -336,7 +405,7 @@ fn create_windows(app: &AppHandle) -> tauri::Result<Option<String>> {
         .resizable(false)
         .visible(false)
         .build()?;
-    Ok(panel_problem)
+    Ok([panel_problem, picker_problem].into_iter().flatten().collect())
 }
 
 fn show_and_focus(app: &AppHandle, label: &str) {
@@ -464,12 +533,12 @@ fn show_panel(app: &AppHandle, bar: bool) {
 /// Show the panel with `text` to read (its words going to highlight session `highlight`, if any: the
 /// panel then shows as the bar), or with a short notice when there's nothing to read. The last reading's highlight
 /// must already be ended.
-fn read_in_panel(app: &AppHandle, text: String, source: String, empty_notice: &str, highlight: Option<u64>) {
+fn read_in_panel(app: &AppHandle, text: String, source: String, empty_notice: &str, highlight: Option<u64>, asked: Option<u64>) {
     show_panel(app, highlight.is_some());
     if text.trim().is_empty() {
         let _ = app.emit_to("panel", "notice", empty_notice);
     } else {
-        let _ = app.emit_to("panel", "read", ReadPayload { text, format: "text", source, highlight });
+        let _ = app.emit_to("panel", "read", ReadPayload { text, format: "text", source, highlight, asked });
     }
 }
 
@@ -543,7 +612,7 @@ fn start_highlight(app: &AppHandle, session: u64, first_line: impl FnOnce(&Highl
             }
         }
         Err(reason) => {
-            let event = HighlightEvent { session, state: HighlightState::NotPlaced { reason } };
+            let event = HighlightEvent { session, state: HighlightState::NotPlaced { reason, retrying: false } };
             let _ = app.emit_to("panel", "highlight-state", event);
         }
     }
@@ -608,6 +677,7 @@ const HIGHLIGHT_END_WAIT: Duration = Duration::from_secs(2);
 // MARK: - the three ways to read
 
 fn read_selection(app: AppHandle) {
+    let asked = now_ms();
     let Some(reading) = begin_reading(&app) else { return };
     thread::spawn(move || {
         let _reading = reading;
@@ -620,7 +690,7 @@ fn read_selection(app: AppHandle) {
                 change_tray(&app, |inputs| inputs.accessibility = Some(true));
                 let text = selection.text.clone();
                 let session = new_highlight(&app, &text);
-                read_in_panel(&app, selection.text, selection.app, "Nothing selected", session);
+                read_in_panel(&app, selection.text, selection.app, "Nothing selected", session, Some(asked));
                 // With or without a highlight in the app: the panel taking the front takes the app's keyboard too.
                 if let Some(pid) = selection.pid {
                     give_front_back(&app, pid);
@@ -723,11 +793,11 @@ fn give_front_back(_app: &AppHandle, _pid: i32) {}
 /// so a picker page that never answers (it failed to load, or crashed) can't keep both shortcuts dead.
 fn pick_from_screen(app: &AppHandle) {
     let open = app.state::<AppState>().picking.lock().unwrap().take();
-    if let Some(reading) = open {
+    if let Some(held) = open {
         if let Some(picker) = window(app, "picker") {
             let _ = picker.hide();
         }
-        drop(reading);
+        drop(held);
         bring_panel_back(app);
         return;
     }
@@ -737,13 +807,12 @@ fn pick_from_screen(app: &AppHandle) {
     let Some(picker) = window(app, "picker") else { return };
     put_panel_away(app);
     float_everywhere(&picker);
-    *app.state::<AppState>().picking.lock().unwrap() = Some(reading);
+    *app.state::<AppState>().picking.lock().unwrap() = Some((reading, app.state::<AppState>().pick_flag.raise()));
     let (px, py) = pointer(app);
     let (display, _) = display_at(app, px, py);
     let _ = picker.set_position(LogicalPosition::new(display.x, display.y));
     let _ = picker.set_size(LogicalSize::new(display.width, display.height));
-    let _ = picker.show();
-    let _ = picker.set_focus();
+    show_picker(app, &picker);
 }
 
 /// Put the panel away while the picker is open: it would cover the screen being picked from, and show in the capture.
@@ -771,7 +840,7 @@ fn bring_panel_back(app: &AppHandle) {
 fn read_clipboard(app: &AppHandle) {
     let text = app.clipboard().read_text().unwrap_or_default();
     end_highlight(app);
-    read_in_panel(app, text, "Clipboard".into(), "The clipboard has no text", None);
+    read_in_panel(app, text, "Clipboard".into(), "The clipboard has no text", None, None);
 }
 
 fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
@@ -1143,8 +1212,8 @@ fn update_settings(app: AppHandle, state: State<AppState>, next: Settings) -> Re
             let autostart = app.autolaunch();
             let result = if next.launch_at_login { autostart.enable() } else { autostart.disable() };
             if let Err(err) = result {
-                let shown = "Couldn't change launch at login. Try again.";
-                let id = note_problem(&app, Kind::LaunchAtLogin, shown, &format!("Couldn't change launch at login: {err}"));
+                let shown = "Couldn't change launch at startup. Try again.";
+                let id = note_problem(&app, Kind::LaunchAtLogin, shown, &format!("Couldn't change launch at startup: {err}"));
                 problem = Some((shown.to_string(), id));
                 saved.launch_at_login = previous.launch_at_login;
             }
@@ -1209,13 +1278,18 @@ fn open_permission_settings(code: String) {
 /// The picker's answer: a box in the picker window's points, or None when it was cancelled.
 #[tauri::command]
 fn picker_done(app: AppHandle, rect: Option<Rect>) {
+    let asked = now_ms();
     // The reading pick_from_screen began (or a new one, should the picker answer twice); it ends with this work.
     let picked = app.state::<AppState>().picking.lock().unwrap().take();
     // A late cancel (the picker blurred after its pick ended): nothing is open to cancel.
     if rect.is_none() && picked.is_none() {
         return;
     }
-    let reading = picked.or_else(|| begin_reading(&app));
+    let (reading, raised) = match picked {
+        Some((reading, raised)) => (Some(reading), Some(raised)),
+        None => (None, None),
+    };
+    let reading = reading.or_else(|| begin_reading(&app));
     let Some(picker) = window(&app, "picker") else { return };
     let origin = picker
         .outer_position()
@@ -1232,6 +1306,7 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
     let area = Rect { x: origin.0 + rect.x, y: origin.1 + rect.y, width: rect.width, height: rect.height };
     thread::spawn(move || {
         let _reading = reading;
+        let _raised = raised; // lowered when this capture has been read, or has failed
         thread::sleep(Duration::from_millis(150)); // let the overlay leave the screen before capturing it
         let fast = wait_for_recognition(&app);
         let args = helper::capture_args(&area, fast);
@@ -1245,7 +1320,7 @@ fn picker_done(app: AppHandle, rect: Option<Rect>) {
                 end_highlight(&app);
                 // Highlighted on the screen, where text recognition saw the words, when it gave their rectangles.
                 let session = if capture.words.is_empty() { None } else { new_highlight(&app, &capture.text) };
-                read_in_panel(&app, capture.text, "Screen".into(), "No text found", session);
+                read_in_panel(&app, capture.text, "Screen".into(), "No text found", session, Some(asked));
                 if let Some(session) = session {
                     start_highlight(&app, session, |settings| screen_start_line(area, &capture.words, settings));
                 }
@@ -1606,7 +1681,7 @@ pub fn run() {
             let last_log_written = last_log_meta.and_then(|meta| meta.modified().ok());
             app.manage(Updates::default());
             let settings = load_settings(&handle);
-            let panel_problem = create_windows(&handle)?;
+            let panel_problems = create_windows(&handle)?;
             let (read_item, pick_item) = create_tray(&handle, &settings.shortcuts)?;
             let reports = Arc::new(Reports::new(report::Dsn::built_in()));
             let engine = Engine::new(handle.clone(), engine_install(&paths), window_origin(), &paths.log, reports.clone());
@@ -1616,8 +1691,9 @@ pub fn run() {
                     engine.note(&format!("── Not found: {part}: {error} ──"));
                 }
             }
-            // The panel stayed an ordinary window (its menus need a second click): why, now that the log is open.
-            if let Some(problem) = panel_problem {
+            // The panel or the picker stayed an ordinary window (the panel's menus need a second click, the picker
+            // activates Voisynk): why, now that the log is open.
+            for problem in panel_problems {
                 engine.note(&format!("── {problem} ──"));
             }
             // Reports clicked Send on earlier and not sent yet go now, or once the Mac is online.
@@ -1639,7 +1715,9 @@ pub fn run() {
                 reading: AtomicBool::new(false),
                 engine_request: Arc::new(AtomicBool::new(false)),
                 picking: Mutex::new(None),
+                pick_flag: pick_flag::PickFlag::default(),
                 panel_away: AtomicBool::new(false),
+                wake: Mutex::new(None),
                 highlight: Mutex::new(None),
                 highlight_generation: AtomicU64::new(0),
                 try_it: Mutex::new(None),
@@ -1665,6 +1743,18 @@ pub fn run() {
             // The text recognition gets ready in the background, so a pick from screen needn't wait for it (on a first
             // install, macOS prepares it while setup shows).
             warm_recognition(&handle);
+            // Chromium browsers are asked for their Accessibility tree as they come to the front, so the first reading
+            // in one is placed.
+            match &handle.state::<AppState>().paths.helper {
+                Ok(helper) => {
+                    let noting = handle.clone();
+                    match browser_wake::start(helper, move |note| log_detail(&noting, &note)) {
+                        Ok(input) => *handle.state::<AppState>().wake.lock().unwrap() = Some(input),
+                        Err(err) => log_detail(&handle, &err),
+                    }
+                }
+                Err(_) => {} // the missing helper is noted above
+            }
             // Whether Accessibility is allowed, for the menu-bar icon: the helper says, off the main thread (unless
             // it's missing, already noted above).
             if handle.state::<AppState>().paths.helper.is_ok() {
@@ -1707,8 +1797,8 @@ pub fn run() {
                 if window.label() == "picker" {
                     // A closed picker ends its reading, as cancelling does.
                     if let Some(state) = window.try_state::<AppState>() {
-                        let reading = state.picking.lock().unwrap().take();
-                        drop(reading);
+                        let held = state.picking.lock().unwrap().take();
+                        drop(held);
                     }
                     bring_panel_back(window.app_handle());
                 }
@@ -1719,6 +1809,12 @@ pub fn run() {
         .run(|app, event| match event {
             // Its Dock icon clicked, or opened again from Finder or Spotlight: macOS tells the running copy instead of
             // starting another.
+            // During a pick from the screen, Settings would come in front of the text being picked (macOS sends a
+            // reopen when its screen-capture prompt is allowed): a line in the log instead.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } if app.state::<AppState>().pick_flag.is_raised() => {
+                log_detail(app, "Voisynk was opened again during a pick from the screen; Settings not shown");
+            }
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => open_voisynk(app),
             RunEvent::Exit => {
@@ -1940,8 +2036,44 @@ mod tests {
         assert!(make[..make.find("\n}\n").unwrap()].contains("NonactivatingPanel"));
         // A failure reaches the log: noted once the engine (and its log) exists, not before.
         let run = &source[source.find("pub fn run() {").expect("run")..];
-        let (engine, noted) = (run.find("Engine::new(").expect("the engine"), run.find("if let Some(problem) = panel_problem").expect("noted"));
+        let (engine, noted) = (run.find("Engine::new(").expect("the engine"), run.find("for problem in panel_problems").expect("noted"));
         assert!(engine < noted);
+    }
+
+    #[test]
+    fn the_picker_is_a_panel_that_takes_the_keys_without_activating_voisynk() {
+        // Activating Voisynk for the pick brought all its windows forward: an open Settings came in front of the text
+        // being picked, and stayed there. The picker is a non-activating panel that can become key instead, so the
+        // drag and Esc reach it while the app being picked from stays the active one.
+        let source = include_str!("lib.rs");
+        let class = &source[source.find("panel!(PickerPanel").expect("PickerPanel")..];
+        let class = &class[..class.find("})").expect("its end")];
+        assert!(class.contains("can_become_key_window: true"), "{class}");
+        assert!(class.contains("hides_on_deactivate: false"), "{class}");
+        let make = &source[source.find("fn make_picker_panel(").expect("make_picker_panel")..];
+        let make = &make[..make.find("\n}\n").unwrap()];
+        assert!(make.contains("to_panel::<PickerPanel>()") && make.contains("NonactivatingPanel"), "{make}");
+        // Converted before its level is set (a floating panel's own level is lower).
+        let create = &source[source.find("fn create_windows(").expect("create_windows")..];
+        let (made, floated) = (
+            create.find("make_picker_panel(&picker)").expect("made a panel"),
+            create.find("float_everywhere(&picker)").expect("floated"),
+        );
+        assert!(made < floated, "converted before its level is set");
+        // Shown without activating Voisynk: no set_focus (it activates), but ordered front and made key.
+        let pick = &source[source.find("fn pick_from_screen(").expect("pick_from_screen")..];
+        let pick = &pick[..pick.find("\n}\n").unwrap()];
+        assert!(!pick.contains("set_focus"), "{pick}");
+        assert!(pick.contains("show_picker(app, &picker)"), "{pick}");
+        let show = &source[source.find("#[cfg(target_os = \"macos\")]\nfn show_picker(").expect("show_picker")..];
+        let show = &show[..show.find("\n}\n").unwrap()];
+        let (front, key) = (
+            show.find("panel.order_front_regardless()").expect("ordered front"),
+            show.find("panel.make_key_window()").expect("made key"),
+        );
+        assert!(front < key, "{show}");
+        // The web view keeps the keys: show_and_make_key would make the content view the first responder.
+        assert!(!show.contains("panel.show_and_make_key()"), "{show}");
     }
 
     #[test]
@@ -1959,6 +2091,9 @@ mod tests {
         let source = include_str!("lib.rs");
         let run = &source[source.find(".run(|app, event|").expect("the run loop")..];
         assert!(run.contains("RunEvent::Reopen { .. } => open_voisynk(app)"), "{}", &run[..300]);
+        // During a pick from the screen it only logs; that arm comes before the plain one.
+        let guarded = run.find("RunEvent::Reopen { .. } if app.state::<AppState>().pick_flag.is_raised()").expect("the guarded arm");
+        assert!(guarded < run.find("RunEvent::Reopen { .. } => open_voisynk(app)").unwrap());
         let open = &source[source.find("fn open_voisynk(").expect("open_voisynk")..];
         let open = &open[..open.find("\n}\n").expect("its end")];
         assert!(open.contains("setup_finished"), "{open}");
@@ -2069,8 +2204,8 @@ mod tests {
         let json = serde_json::json!({ "state": "shown", "problem": 4, "message": "Voisynk quit unexpectedly last time.", "text": "…", "crash": true });
         assert_eq!(serde_json::to_value(preview).unwrap(), json);
         let kept = Shown { settings: Settings::default(), unavailable: vec![] };
-        let refused = Refusal { error: "Couldn't change launch at login. Try again.".into(), problem: Some(2), settings: Box::new(kept.clone()) };
-        let json = serde_json::json!({ "error": "Couldn't change launch at login. Try again.", "problem": 2, "settings": kept });
+        let refused = Refusal { error: "Couldn't change launch at startup. Try again.".into(), problem: Some(2), settings: Box::new(kept.clone()) };
+        let json = serde_json::json!({ "error": "Couldn't change launch at startup. Try again.", "problem": 2, "settings": kept });
         assert_eq!(serde_json::to_value(refused).unwrap(), json);
     }
 

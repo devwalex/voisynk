@@ -6,8 +6,8 @@ import { Group, Row } from "../ui/Group";
 import { Status } from "../ui/Status";
 
 const PERMISSIONS: { code: string; label: string; detail: string; granted: (p: Permissions) => boolean }[] = [
-  { code: "accessibility", label: "Accessibility", detail: "To read the text you select", granted: (p) => p.accessibility },
-  { code: "screen-recording", label: "Screen Recording", detail: "To read text you pick on the screen", granted: (p) => p.screenRecording },
+  { code: "accessibility", label: "Accessibility", detail: "Allows Voisynk to read text you select in other apps.", granted: (p) => p.accessibility },
+  { code: "screen-recording", label: "Screen Recording", detail: "Allows Voisynk to read text displayed anywhere on your screen.", granted: (p) => p.screenRecording },
 ];
 
 /** The two permissions as rows: "Allowed", or Open Settings (System Settings at its pane). Checked again whenever the

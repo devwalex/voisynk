@@ -172,15 +172,16 @@ body.panel { background: var(--bg); overflow: hidden; }
 /* The picker overlay */
 body.picker { background: transparent; }
 .picker-surface { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.25); cursor: crosshair; }
-/* Below the menu bar: the picker covers the whole screen, and on a Mac with a notch the menu bar's middle is the notch.
-   Dark and solid in light and dark mode alike: it sits over whatever is on the screen, and must read over any of it. */
-.picker-hint { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); background: #1e1e20; color: #fff; padding: 7px 14px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); white-space: nowrap; pointer-events: none; }
+/* In the middle of the display, clear of the menu bar and a notch. The picker covers the whole screen.
+   Dark and nearly solid in light and dark mode alike: it sits over whatever is on the screen, and must read over any of it. */
+.picker-hint { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(30, 30, 32, 0.94); color: #fff; padding: 14px 22px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 14px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45); white-space: nowrap; pointer-events: none; }
 .picker-hint p { display: flex; align-items: center; gap: 7px; margin: 0; }
-.picker-hint-main { font-size: 13px; }
+.picker-hint-main { font-size: 17px; font-weight: 500; }
 .picker-hint-key { margin-left: 6px; }
 .picker-hint kbd { font: inherit; font-size: 11px; background: rgba(255, 255, 255, 0.18); border-radius: 4px; padding: 0 5px; }
-.picker-hint .picker-hint-note { font-size: 11.5px; color: rgba(255, 255, 255, 0.72); margin-top: 4px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.14); }
+.picker-hint .picker-hint-note { font-size: 12.5px; color: rgba(255, 255, 255, 0.75); margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.14); }
 .picker-hint-note .icon { width: 11px; height: 11px; }
+.picker-hint-main .icon { width: 18px; height: 18px; }
 .picker-box { position: fixed; border: 2px solid #007aff; border-radius: 4px; background: rgba(0, 122, 255, 0.08); pointer-events: none; }
 
 /* Settings */

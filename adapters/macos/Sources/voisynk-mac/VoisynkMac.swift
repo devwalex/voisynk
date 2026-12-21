@@ -15,6 +15,9 @@
 //   voisynk-mac permissions                        whether Accessibility and Screen Recording are granted
 //   voisynk-mac highlight                          one reading's in-place highlighting, lines of JSON both ways until
 //                                                  its input closes (Session.swift)
+//   voisynk-mac wake-browsers                      asks each Chromium browser that comes to the front for its focused
+//                                                  element, so it builds the Accessibility tree before the first
+//                                                  reading; one line of JSON each; runs until its input closes
 //   voisynk-mac run-disclaimed <program> [args…]   becomes <program>, without Voisynk's permissions (the app starts
 //                                                  the engine's Python and uv this way)
 // Exit codes: 0 success; 2 a permission is missing ({"error", "code"}); 1 any other failure ({"error"}).
@@ -63,6 +66,8 @@ struct VoisynkMac {
                     accessibility: AXIsProcessTrusted(), screenRecording: CGPreflightScreenCaptureAccess())))
             case "highlight":
                 try runHighlight()
+            case "wake-browsers":
+                try runWakeBrowsers()
             case "run-disclaimed":
                 do {
                     try runDisclaimed(Array(args.dropFirst()))
@@ -75,7 +80,7 @@ struct VoisynkMac {
                 throw Failure(
                     "Usage: voisynk-mac selection | capture-text --rect x,y,width,height [--fast]"
                     + " | recognize --rect x,y,width,height [--fast] | check-recognition [--mode <name>] | warm-recognition"
-                    + " | permissions | highlight"
+                    + " | permissions | highlight | wake-browsers"
                     + " | run-disclaimed /path/to/program [arguments…]")
             }
         } catch let failure as Failure {
@@ -223,6 +228,29 @@ func recognise(
 let accurateBudget: TimeInterval = 5
 let fastBudget: TimeInterval = 8
 
+/// The picture of `area` without Voisynk's own windows (the app's Settings, setup and panel, and this helper's picker)
+/// or the pointer: what's under them is pictured instead, so a pick reads the page even with Settings in front of it.
+/// A reading's highlight is drawn by another helper process and isn't left out: it's ended before the picker opens.
+func captureWithoutVoisynk(_ area: CGRect) async throws -> CGImage {
+    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    guard let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: area.midX, y: area.midY)) }) else {
+        throw Failure("The picked area isn't on a display")
+    }
+    let scale = CGDisplayCopyDisplayMode(display.displayID).map { Double($0.pixelWidth) / Double($0.width) } ?? 1
+    guard let geometry = captureGeometry(box: area, display: display.frame, scale: scale) else {
+        throw Failure("The picked area isn't on a display")
+    }
+    let voisynk: Set<pid_t> = [getpid(), getppid()]
+    let ours = content.windows.filter { window in window.owningApplication.map { voisynk.contains($0.processID) } ?? false }
+    let configuration = SCStreamConfiguration()
+    configuration.sourceRect = geometry.sourceRect
+    configuration.width = geometry.width
+    configuration.height = geometry.height
+    configuration.showsCursor = false
+    let filter = SCContentFilter(display: display, excludingWindows: ours)
+    return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+}
+
 func captureText(in rect: Bounds, fast: Bool) async throws -> CaptureResult {
     guard CGPreflightScreenCaptureAccess() else {
         _ = CGRequestScreenCaptureAccess()  // shows macOS's prompt the first time
@@ -234,7 +262,7 @@ func captureText(in rect: Bounds, fast: Bool) async throws -> CaptureResult {
         // step it was waiting on.
         say(CaptureProgress.taking(width: rect.width, height: rect.height))
         let pictureStarted = Date()
-        let image = try await SCScreenshotManager.captureImage(in: area)
+        let image = try await captureWithoutVoisynk(area)
         say(CaptureProgress.took(
             seconds: Date().timeIntervalSince(pictureStarted), pixelsWide: image.width, pixelsHigh: image.height))
         // Asked for (the accurate pass wasn't ready after the pick's wait for the warm-up), so it isn't a fallback.

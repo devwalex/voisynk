@@ -1,6 +1,6 @@
 import { Icon } from "../ui/Icon";
 
-/** The picker's hint, below the menu bar: what to do, and (softer) that the highlight needs the page to stay still. */
+/** The picker's hint, in the middle of the display: what to do, and (softer) that the highlight needs the page to stay still. */
 export function PickerHint() {
   return (
     <div className="picker-hint">

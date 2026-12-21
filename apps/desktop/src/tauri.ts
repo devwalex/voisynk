@@ -101,9 +101,11 @@ export interface Span {
 
 /** What the highlight in the app says. */
 export type HighlightState =
-  /** `selection`: how taking the app's selection away went ("removed with ←", "kept (why)"). */
-  | { state: "placed"; way: string; words: number; unmatched: number; selection: string }
-  | { state: "notPlaced"; reason: string }
+  /** `selection`: how taking the app's selection away went ("removed with ←", "kept (why)"). `after`: placed after
+   * the start, this many seconds in. */
+  | { state: "placed"; way: string; words: number; unmatched: number; selection: string; after?: number }
+  /** `retrying`: not placed at the start, and the helper keeps trying for 30 s (a late "placed" may follow). */
+  | { state: "notPlaced"; reason: string; retrying?: boolean }
   | { state: "onScreen" }
   | { state: "offScreen" }
   | { state: "lost"; reason: string }
@@ -133,6 +135,8 @@ export interface ReadPayload {
   source: string;
   /** The highlight-in-the-app session this reading's words go to, if it has one. */
   highlight: number | null;
+  /** When the shortcut was pressed or the box drawn, in ms since the epoch (for the timings in the log). */
+  asked: number | null;
 }
 
 /** What the report window shows (report_preview): the report as it will be sent, without the note; that the problem is

@@ -28,8 +28,8 @@ export function GeneralTab({ settings, save }: TabProps) {
       />
       <h2 className="group-title">Startup</h2>
       <Group>
-        <Row label="Launch at login">
-          <Switch label="Launch at login" checked={settings.launchAtLogin} onChange={(launchAtLogin) => save({ launchAtLogin })} />
+        <Row label="Launch at Startup" detail="Automatically opens Voisynk when you start your Mac.">
+          <Switch label="Launch at Startup" checked={settings.launchAtLogin} onChange={(launchAtLogin) => save({ launchAtLogin })} />
         </Row>
       </Group>
     </>

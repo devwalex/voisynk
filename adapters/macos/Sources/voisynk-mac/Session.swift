@@ -11,8 +11,16 @@ import VoisynkMacCore
 /// How often the session asks again where the word is.
 let followInterval: TimeInterval = 0.1
 
+/// How long, and how often, a session whose words weren't placed at its start tries again (Chrome may build its tree
+/// only some time after the first ask: it placed the text 26 s after being asked on a clean Mac).
+let retryFor: TimeInterval = 30
+let retryEvery: TimeInterval = 0.5
+
 /// How long the app may stop answering, or the matched word go without a rectangle, before the text counts as lost.
 let lossLimit: TimeInterval = 2
+
+/// How often the session asks the app what's at the word to tell its page from another tab's: at most twice a second.
+let pageCheckEvery: TimeInterval = 0.5
 
 /// Set by the reading thread when the input closes: the main thread then stops following, and ends.
 let inputClosed = OSAllocatedUnfairLock(initialState: false)
@@ -35,11 +43,25 @@ final class Session: Following {
     private var style: HighlightStyle
     private var located: Located?
     private var change: Switch?
+    /// The reading's text, kept to try again when its words weren't placed at the start.
+    private var text = ""
+    /// When the session started looking for the words: a late placing says how long after.
+    private var startedAt = Date()
+    /// Set while the words weren't placed at the start: when to try again, until when.
+    private var retry: RetryPlan?
     private var word: Span?
     private var sentence: Span?
     /// What the app was last told: nil until the first word is placed.
     private var onScreen: Bool?
     private var lost = false
+    /// The reading's page (a browser tab's web area), set when the words are located; nil outside a web page, where
+    /// the tab check doesn't run and `onPage` stays true.
+    private var page: AXUIElement?
+    /// `page` and its ancestors, found once when it is set.
+    private var pageChain: [AXUIElement] = []
+    /// The last answer to whether the word is on `page` (another tab's page is not).
+    private var onPage = true
+    private var pageCheckedAt = Date.distantPast
     private var watch = LossWatch(limit: lossLimit)
     private var followQueued = false
     /// Made on the first drawing, and again when the screens change.
@@ -53,24 +75,68 @@ final class Session: Following {
         self.style = style
     }
 
-    /// Find the words and say whether they're placed.
+    /// Find the words and say whether they're placed. When they aren't, `follow` keeps trying for `retryFor`.
     func start(text: String) {
+        self.text = text
+        startedAt = Date()
         guard pid != getppid() else { return say(.notPlaced(reason: "the text is in Voisynk itself")) }
-        let (attempt, change) = locate(application, text: text)
+        // A Chromium browser keeps an accepted switch on, so the tries again run with it (it's set back at the end).
+        let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        let chromium = bundle.map(chromiumBrowsers.contains) ?? false
+        let (attempt, change) = locate(application, text: text, keepsSwitchOn: chromium)
         self.change = change
         switch attempt {
         case let .found(located):
-            self.located = located
-            // The first word's left edge, where a click puts the caret before it.
-            let first = located.ranges.lazy.compactMap { $0.flatMap(located.rectangle) }.first(where: isReal)
-            let selection = deselect(application, pid: pid, element: located.element,
-                                     start: first.map { CGPoint(x: $0.x + 1, y: $0.y + $0.height / 2) },
-                                     reaches: { reachesApp($0, element: located.element) })
+            place(located, after: nil)
+        case let .failed(reason):
+            retry = RetryPlan(start: Date(), for: retryFor, every: retryEvery)
+            say(.notPlacedYet(reason: reason))
+        }
+    }
+
+    /// The words are found: keep them and their page, take the app's selection away, say they're placed (`after`
+    /// seconds in, when placed late), and watch for ⌥-clicks. `located` is kept only after "placed" is said: taking the
+    /// selection away can turn the run loop, whose timer then follows, and a late placing's first "onScreen" must not
+    /// come before its "placed".
+    private func place(_ located: Located, after: Double?) {
+        let page = pageOf(located.element)
+        self.page = page
+        pageChain = page.map { ancestry($0).chain } ?? []
+        // The first word's left edge, where a click puts the caret before it.
+        let first = located.ranges.lazy.compactMap { $0.flatMap(located.rectangle) }.first(where: isReal)
+        let selection = deselect(application, pid: pid, element: located.element,
+                                 start: first.map { CGPoint(x: $0.x + 1, y: $0.y + $0.height / 2) },
+                                 reaches: { reachesApp($0, element: located.element) })
+        if let after {
+            say(.placedLate(way: located.way, words: located.words.count, unmatched: located.unmatched,
+                            selection: selection, after: after))
+        } else {
             say(.placed(way: located.way, words: located.words.count, unmatched: located.unmatched,
                         selection: selection))
-            clicks = ClickWatch.start { [weak self] point in self?.click(at: point) ?? false }
-        case let .failed(reason):
+        }
+        self.located = located
+        clicks = ClickWatch.start { [weak self] point in self?.click(at: point) ?? false }
+    }
+
+    /// Try once more to place the words (every `retryEvery`, until `retryFor`, as `RetryPlan` says): no new switches,
+    /// just the focused element (a Chromium browser's switch, kept on at the start, stays on). Voisynk in front (its
+    /// panel showing) only waits: it hands the front back.
+    private func retryPlacing() {
+        guard var plan = retry else { return }
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let step = plan.next(now: Date(), appInFront: front == pid, voisynkInFront: front == getppid())
+        retry = plan
+        switch step {
+        case .wait:
+            return
+        case let .stop(reason):
+            retry = nil
             say(.notPlaced(reason: reason))
+        case .tryNow:
+            guard let element = focusedElement(of: application),
+                  case let .found(found) = findWords(element, text: text) else { return }
+            retry = nil
+            place(found, after: Date().timeIntervalSince(startedAt))
         }
     }
 
@@ -105,7 +171,8 @@ final class Session: Following {
     /// Ask where the word and sentence are now, say when the word comes on or goes off screen, and draw them, cut to
     /// the app's window.
     func follow() {
-        guard let located, !lost, !inputClosed.withLock({ $0 }) else { return }
+        guard !lost, !inputClosed.withLock({ $0 }) else { return }
+        guard let located else { return retryPlacing() }
         guard kill(pid, 0) == 0 || errno == EPERM else { return lose("the app quit") }
         switch liveness(located.element) {
         case .gone:
@@ -125,12 +192,26 @@ final class Session: Following {
         let window = windowBounds(of: located.element)
         // A word without a rectangle (unmatched, or no word) keeps the last state.
         if let first = wordRects.first {
+            // On another tab the page is still alive and still gives rectangles: ask the app what's at the word, and
+            // count it off screen when that isn't this reading's page. No answer keeps the last one. Only on a web
+            // page (`page` is nil elsewhere): some native apps answer with a sibling view of the text.
+            if let page, Date().timeIntervalSince(pageCheckedAt) >= pageCheckEvery {
+                pageCheckedAt = Date()
+                if let hit = element(at: CGPoint(x: first.x + first.width / 2, y: first.y + first.height / 2),
+                                     in: application) {
+                    // A chain cut short, or a failed ask, is no answer. It ends at the page, when it's on it.
+                    let hits = ancestry(hit, stopAt: page)
+                    if hits.complete {
+                        onPage = isOnPage(page, pageChain: pageChain, hitChain: hits.chain, same: { CFEqual($0, $1) })
+                    }
+                }
+            }
             let others = onScreenWindows().filter { $0.pid != getpid() }  // not this session's own layer
             let number = windowNumber(of: located.element)
             let above = window.flatMap {
-                windowsAbove(others, appPID: pid, appWindow: $0, appWindowNumber: number, ownPID: getppid())
+                windowsAbove(others, appPID: pid, appWindow: $0, appWindowNumber: number)
             }
-            let visible = isOnScreen(first, window: window, screens: screenBounds(), above: window == nil ? [] : above)
+            let visible = onPage && isOnScreen(first, window: window, screens: screenBounds(), above: window == nil ? [] : above)
             if visible != onScreen {
                 onScreen = visible
                 say(visible ? .onScreen : .offScreen)

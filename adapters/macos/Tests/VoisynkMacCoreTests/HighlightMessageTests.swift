@@ -75,4 +75,13 @@ final class HighlightMessageTests: XCTestCase {
                        #"{"state":"clicked","word":{"end":17,"start":12}}"#)
         XCTAssertEqual(outputLine(.clickMissed(reason: "no word there")), #"{"reason":"no word there","state":"clickMissed"}"#)
     }
+
+    func testALatePlacingSaysAfterHowLong() {
+        XCTAssertEqual(outputLine(.placedLate(way: "static text", words: 5, unmatched: 0, selection: "kept", after: 4.25)),
+                       #"{"after":4.25,"selection":"kept","state":"placed","unmatched":0,"way":"static text","words":5}"#)
+    }
+
+    func testNotPlacedYetSaysItKeepsTrying() {
+        XCTAssertEqual(outputLine(.notPlacedYet(reason: "x")), #"{"reason":"x","retrying":true,"state":"notPlaced"}"#)
+    }
 }
