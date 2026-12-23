@@ -119,6 +119,7 @@ if (built.status !== 0) stop("The build failed (above).");
 const app = join(bundle, "macos/Voisynk.app");
 const archive = join(bundle, "macos/Voisynk.app.tar.gz");
 const dmg = join(bundle, `dmg/Voisynk_${version}_aarch64.dmg`);
+const uninstall = join(desktop, "src-tauri/resources/uninstall.sh");
 
 // 3. The feed.
 const latest = feed({
@@ -150,7 +151,7 @@ if (local) {
   process.exit(0);
 }
 
-// 5. Publish: the tag, a draft release with the three files, then the release itself. Until the last step, every
+// 5. Publish: the tag, a draft release with the four files, then the release itself. Until the last step, every
 // copy still sees the previous release; a run that stops before it leaves the tag and the draft for the next run.
 try {
   if (git("tag", "--list", tag) === "") git("tag", tag, "HEAD");
@@ -160,6 +161,7 @@ try {
     ["Voisynk.dmg", dmg, "application/x-apple-diskimage"],
     ["Voisynk.app.tar.gz", archive, "application/gzip"],
     ["latest.json", feedFile, "application/json"],
+    ["uninstall.sh", uninstall, "text/x-shellscript"],
   ]) {
     const old = release.assets?.find((asset) => asset.name === name);
     if (old) await github(token, "DELETE", `/releases/assets/${old.id}`); // half-uploaded by an earlier run

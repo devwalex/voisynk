@@ -14,7 +14,8 @@
       "../../../adapters/speech/kokoro/pyproject.toml": "engines/kokoro/pyproject.toml",
       "../../../adapters/speech/kokoro/uv.lock": "engines/kokoro/uv.lock",
       "../../../adapters/speech/kokoro/.python-version": "engines/kokoro/.python-version",
-      "target/notices/THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+      "target/notices/THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt",
+      "resources/uninstall.sh": "uninstall.sh"
     },
     "macOS": {
       "minimumSystemVersion": "15.2",
