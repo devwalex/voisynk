@@ -111,6 +111,6 @@ Each release:
 
 To try an update without publishing anything, `npm run release -w apps/desktop -- --local http://127.0.0.1:8765` builds a test app that checks that address instead of GitHub, and prints how to serve its update there.
 
-Notarization, once there's an Apple Developer account: set `APPLE_SIGNING_IDENTITY` to the Developer ID certificate, and `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_PATH` to an App Store Connect API key. The app and the disk image are then notarized as they're built; without them, the build says it isn't notarized and carries on.
+Notarization: set `APPLE_SIGNING_IDENTITY` to the Developer ID certificate ("Developer ID Application: …", from `security find-identity -v -p codesigning`), and `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_PATH` to an App Store Connect API key (its .p8 file stays outside the repo). The app and the disk image are then signed and notarized as they're built, and the build stops unless Gatekeeper accepts the disk image as Notarized Developer ID; without the key, the build says it isn't notarized and carries on. The first signing asks for the Mac's login password: Always Allow lets `codesign` use the Developer ID key from then on.
 
 `experiments/day3-timing/generate-all.sh` still generates audio ahead of time into `experiments/day3-timing/out/` (gitignored); the page no longer needs it.

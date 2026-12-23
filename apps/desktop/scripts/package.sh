@@ -3,7 +3,9 @@
 # build` with the bundle settings (tauri.bundle.json: the helper and uv inside the app, the engine's code as
 # resources, the update archive), then the disk image (make-dmg.sh). `npm run release` runs it to publish a version.
 #
-# Needs APPLE_SIGNING_IDENTITY: "Voisynk Local" (the certificate the README makes), or "-" for an ad-hoc build.
+# Needs APPLE_SIGNING_IDENTITY: the Developer ID certificate ("Developer ID Application: …") for a release,
+# "Voisynk Local" (the certificate the README makes) for a test build, or "-" for an ad-hoc build. It signs the app
+# and the disk image.
 # macOS ties Accessibility and Screen Recording to the signature, and an ad-hoc one changes with every build.
 # Needs cargo-about (cargo install cargo-about --locked --features cli) for the notices inside the app.
 # The update archive is signed with the update key, ~/.tauri/voisynk-updater.key, its password in the keychain as
@@ -11,7 +13,8 @@
 # Without a key, the app is built without an update archive.
 # VOISYNK_UPDATE_FEED: a test build, which checks that feed (plain http allowed) instead of GitHub's.
 # APPLE_API_ISSUER, APPLE_API_KEY and APPLE_API_KEY_PATH (an App Store Connect API key): Tauri notarizes the app,
-# and the disk image is notarized here; without them, nothing is notarized.
+# and the disk image is notarized here, then checked as Gatekeeper checks a download; without them, nothing is
+# notarized.
 set -euo pipefail
 
 UV_VERSION=0.11.23
@@ -118,10 +121,26 @@ bundle="$desktop/src-tauri/target/$TARGET/release/bundle"
 version="$(plutil -extract CFBundleShortVersionString raw "$bundle/macos/Voisynk.app/Contents/Info.plist")"
 dmg="$bundle/dmg/Voisynk_${version}_aarch64.dmg"
 VOISYNK_UV="$binaries/uv-$TARGET" "$desktop/scripts/make-dmg.sh" "$bundle/macos/Voisynk.app" "$dmg"
+if [ "$APPLE_SIGNING_IDENTITY" != "-" ]; then
+  # The image is signed too, before it's notarized: Gatekeeper rejects an unsigned image ("no usable signature")
+  # even when it's notarized and the app inside is.
+  echo "── Signing the disk image"
+  timestamp=() # Apple's secure timestamp, which notarization needs, for a Developer ID only
+  if [[ "$APPLE_SIGNING_IDENTITY" == "Developer ID Application"* ]]; then timestamp=(--timestamp); fi
+  codesign --force --sign "$APPLE_SIGNING_IDENTITY" ${timestamp[@]+"${timestamp[@]}"} "$dmg"
+fi
 if [ -n "${APPLE_API_ISSUER:-}" ] && [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_KEY_PATH:-}" ]; then
   echo "── Notarizing the disk image"
   xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
   xcrun stapler staple "$dmg"
+  # The check a downloaded image gets when it's opened: it must say accepted, as Notarized Developer ID.
+  if ! check="$(spctl --assess --type open --context context:primary-signature -vv "$dmg" 2>&1)" \
+    || ! grep -q "source=Notarized Developer ID" <<<"$check"; then
+    echo "The disk image doesn't pass Gatekeeper's check:" >&2
+    echo "$check" >&2
+    exit 1
+  fi
+  echo "Gatekeeper accepts the disk image (Notarized Developer ID)."
 else
   echo "Not notarized: no Apple credentials (APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_KEY_PATH)." >&2
 fi
