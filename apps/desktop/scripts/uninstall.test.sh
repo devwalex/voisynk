@@ -46,12 +46,14 @@ cat > "$T/bin/pgrep" <<STUB
 #!/bin/bash
 echo "pgrep \$*" >> "$T/calls.log"
 if [ -f "$T/running-once" ] && [[ "\$*" == *voisynk-desktop* ]]; then rm -f "$T/running-once"; exit 0; fi
+if [ -f "$T/engine-running-once" ] && [[ "\$*" == *engines* ]]; then rm -f "$T/engine-running-once"; exit 0; fi
 exit 1
 STUB
 cat > "$T/bin/osascript" <<STUB
 #!/bin/bash
 echo "osascript \$*" >> "$T/calls.log"
 for last; do :; done
+case "\$last" in "$T"/*) ;; *) echo "stub: refusing \$last" >&2; exit 1 ;; esac
 [ ! -f "$T/osascript-fails" ] || exit 1
 mkdir -p "$H/.Trash"
 mv "\$last" "$H/.Trash/"
@@ -59,7 +61,7 @@ STUB
 
 # Fresh fake home and app.
 setup() {
-  rm -rf "$H" "$T/Applications" "$T/calls.log" "$T/running-once" "$T/osascript-fails"
+  rm -rf "$H" "$T/Applications" "$T/calls.log" "$T/running-once" "$T/engine-running-once" "$T/osascript-fails"
   mkdir -p "$H"
   : > "$T/calls.log"
   for p in "${listed[@]}"; do
@@ -157,9 +159,9 @@ wait "$pid" 2>/dev/null || true
 
 # 7. --after with no value, or with another option as its value: refused quickly, nothing removed.
 setup
-run --after > "$T/after.out" 2>&1 &
+run "$APP" --after > "$T/after.out" 2>&1 &
 bgpid=$!
-sleep 3
+for _ in $(seq 1 30); do kill -0 "$bgpid" 2>/dev/null || break; sleep 0.1; done
 if kill -0 "$bgpid" 2>/dev/null; then
   kill "$bgpid" 2>/dev/null || true
   fail "--after alone exits at once"
@@ -226,6 +228,16 @@ if grep -qE '^pkill -f /Voisynk\.app/Contents/MacOS/voisynk-desktop' "$T/calls.l
   pass "a running Voisynk is stopped first"
 else
   fail "a running Voisynk is stopped first"; cat "$T/calls.log" >&2
+fi
+
+# 11b. The engine outliving the app: stopped by its pattern, whatever way the home folder is written.
+setup
+touch "$T/engine-running-once"
+out="$(run "$APP" 2>&1)"
+if grep -qF 'pkill -f /Library/Application Support/Voisynk/engines/[^/]*/env/bin/python' "$T/calls.log" && all_listed_gone; then
+  pass "an engine left running is stopped"
+else
+  fail "an engine left running is stopped"; cat "$T/calls.log" >&2
 fi
 
 # 12. The Trash move fails: the app stays, and the closing line says what to do instead of claiming success.

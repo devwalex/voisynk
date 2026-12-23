@@ -25,10 +25,10 @@ main() {
   done
 
   # Never as root (the home folder would be root's), and only with a real home folder of this user's.
-  [ "$(id -u)" -ne 0 ] || { echo "Run this without sudo." >&2; exit 2; }
+  [ "$(/usr/bin/id -u)" -ne 0 ] || { echo "Run this without sudo." >&2; exit 2; }
   local home
   home="$(cd "${HOME:-/nonexistent}" 2>/dev/null && pwd -P)"
-  if [ -z "$home" ] || [ "$home" = "/" ] || [ "$(stat -f %u "$home" 2>/dev/null)" != "$(id -u)" ]; then
+  if [ -z "$home" ] || [ "$home" = "/" ] || [ "$(/usr/bin/stat -f %u "$home" 2>/dev/null)" != "$(/usr/bin/id -u)" ]; then
     echo "Can't find your home folder." >&2
     exit 2
   fi
@@ -70,7 +70,8 @@ main() {
   # Voisynk quitting by itself (the app's button): waited for, up to 10 s. Still running after that, or run by hand
   # (the pasted command): stopped here, and then its engine.
   local _ exe="/Voisynk.app/Contents/MacOS/voisynk-desktop"
-  local engine="$L/Application Support/Voisynk/engines/[^/]*/env/bin/python"
+  # no home prefix: the engine's command line has the home folder as written, not as resolved
+  local engine="/Library/Application Support/Voisynk/engines/[^/]*/env/bin/python"
   if [ -n "$after" ]; then
     for _ in $(seq 1 100); do kill -0 "$after" 2>/dev/null || break; sleep 0.1; done
   fi
