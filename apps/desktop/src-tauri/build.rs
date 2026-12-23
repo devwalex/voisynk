@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "update_state",
     "check_for_updates",
     "install_update",
+    "uninstall",
     "set_playing",
     "finish_setup",
     "try_it_answer",

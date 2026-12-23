@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "Settings: the settings, pausing the shortcuts while one is recorded, the engine's status and controls, the permissions, updates, and its title (the tab).",
+  "description": "Settings: the settings, pausing the shortcuts while one is recorded, the engine's status and controls, the permissions, updates, uninstalling, and its title (the tab).",
   "windows": [
     "settings"
   ],
@@ -22,6 +22,7 @@
     "allow-open-permission-settings",
     "allow-update-state",
     "allow-check-for-updates",
-    "allow-install-update"
+    "allow-install-update",
+    "allow-uninstall"
   ]
 }

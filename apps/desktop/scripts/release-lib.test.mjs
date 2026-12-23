@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { feed, notesFor, problems, signatureProblems } from "./release-lib.mjs";
 
@@ -120,5 +121,16 @@ describe("signatureProblems", () => {
 
   it("refuses what isn't a signature", () => {
     expect(signatureProblems("not base64 at all", PUBKEY, "0.1.0")).toHaveLength(2);
+  });
+});
+
+describe("the uninstall script", () => {
+  it("rides in the app and is uploaded with each release", () => {
+    const here = import.meta.dirname;
+    const release = readFileSync(`${here}/release.mjs`, "utf8");
+    expect(release).toContain('join(app, "Contents/Resources/uninstall.sh")');
+    expect(release).toMatch(/\["uninstall\.sh", uninstall, "text\/x-shellscript"\]/);
+    const bundle = JSON.parse(readFileSync(`${here}/../src-tauri/tauri.bundle.json`, "utf8"));
+    expect(bundle.bundle.resources["resources/uninstall.sh"]).toBe("uninstall.sh");
   });
 });

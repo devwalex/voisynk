@@ -81,12 +81,13 @@ Some apps don't let other apps see where their words are. Voisynk then shows the
 With the voice and speed buttons on the reading bar. How the highlight looks is in Settings → Highlight.
 
 **How do I uninstall Voisynk?**
-Quit it from its menu bar icon, then drag Voisynk from Applications to the Trash. To remove the voice and everything else it saved, also delete these folders (in Finder: Go → Go to Folder…):
+Open Voisynk's Settings, go to General, and click **Uninstall…** at the bottom. It removes Voisynk, its voice, its settings and its two permissions, then moves the app to the Trash.
 
-- `~/Library/Application Support/Voisynk`
-- `~/Library/Application Support/dev.voisynk.desktop`
-- `~/Library/Caches/Voisynk`
-- `~/Library/Logs/Voisynk`
+Already deleted the app? Paste this into Terminal to remove everything it left behind:
+
+    curl -fsSL https://github.com/devwalex/voisynk/releases/latest/download/uninstall.sh | bash
+
+It runs the same uninstall as the button ([what it removes](apps/desktop/src-tauri/resources/uninstall.sh)).
 
 **Something else?**
 [Tell us about it](https://github.com/devwalex/voisynk/issues), or use "Report this problem" in Voisynk when it shows an error.
