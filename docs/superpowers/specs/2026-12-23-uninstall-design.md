@@ -27,10 +27,10 @@ The development build's own folders ("Voisynk Dev") are not part of this list.
 
 `apps/desktop/src-tauri/resources/uninstall.sh` is the only place the list lives. It takes the app's path as its one argument (default `/Applications/Voisynk.app`) and:
 
-1. **Waits for Voisynk to quit**, when given a process id (`--after <pid>`, up to 10 s), so the app can't write a file again after it's deleted.
+1. **Waits for Voisynk to quit**, when given a process id (`--after <pid>`, up to 10 s), so the app can't write a file again after it's deleted. Run by the pasted command while Voisynk is still open, it stops it first (and its engine).
 2. **Removes the two permissions** with `tccutil reset Accessibility dev.voisynk.desktop` and `tccutil reset ScreenCapture dev.voisynk.desktop`, while the app is still where macOS knows it (once the app is gone, `tccutil` answers "No such bundle identifier"). No password is needed. A failure here doesn't stop the rest.
 3. **Deletes every folder and file in the table**, and `defaults delete dev.voisynk.desktop` so macOS forgets cached preferences.
-4. **Moves the app to the Trash** (`~/.Trash`, with a unique name if one is already there), so a mistaken uninstall can still get the app back. It skips this when the app isn't there.
+4. **Moves the app to the Trash** with macOS's own trash call (NSFileManager, through `osascript -l JavaScript`: no permission prompt, and a unique name if one is already there), so a mistaken uninstall can still get the app back. It skips this when the app isn't there.
 5. Prints one plain line at the end: "Voisynk is uninstalled." If the permissions couldn't be removed, it adds: "To remove Voisynk from Privacy & Security, select it under Accessibility and Screen Recording and click −."
 
 It never uses `sudo` and touches nothing outside the user's home folder except the app it was given.
@@ -41,7 +41,7 @@ It never uses `sudo` and touches nothing outside the user's home folder except t
 - **Asking once:** the button turns the row into "Uninstall Voisynk? This can't be undone." with Cancel and Uninstall (a destructive red button). Cancel puts the row back.
 - **On Uninstall:** Voisynk turns off Launch at Startup (the plugin's own `disable`), starts `uninstall.sh --after <its pid> <its own .app path>` detached (it keeps running after Voisynk quits), and quits as it does from the menu (the engine and helpers stop).
 - **A test build** (`tauri dev`) removes nothing: it logs the list it would remove ("Uninstall (test build): would remove …") and quits, so a check on the developer's Mac never deletes the real install.
-- The script's output goes to the log until Voisynk quits; after that it has nowhere to go and is dropped.
+- The script runs from a temp copy (the original moves to the Trash with the app), detached, its output dropped: Voisynk has quit by then.
 
 ### 2. For people who already deleted the app: one command
 
