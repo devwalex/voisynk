@@ -8,7 +8,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/../src-tauri/resources/uninstall.sh"
-T="$(mktemp -d)"
+T="$(cd "$(mktemp -d)" && pwd -P)" # the real path: the script resolves the home folder with pwd -P
 trap 'rm -rf "$T"' EXIT
 failures=0
 
@@ -41,19 +41,25 @@ echo "\$(basename "\$0") \$*" >> "$T/calls.log"
 STUB
   chmod +x "$T/bin/$name"
 done
-# Nothing is running by default.
-printf '#!/bin/bash\necho "pgrep $*" >> "%s/calls.log"\nexit 1\n' "$T" > "$T/bin/pgrep"
+# Nothing is running by default; with $T/running-once, the app counts as running for one question only.
+cat > "$T/bin/pgrep" <<STUB
+#!/bin/bash
+echo "pgrep \$*" >> "$T/calls.log"
+if [ -f "$T/running-once" ] && [[ "\$*" == *voisynk-desktop* ]]; then rm -f "$T/running-once"; exit 0; fi
+exit 1
+STUB
 cat > "$T/bin/osascript" <<STUB
 #!/bin/bash
 echo "osascript \$*" >> "$T/calls.log"
 for last; do :; done
+[ ! -f "$T/osascript-fails" ] || exit 1
 mkdir -p "$H/.Trash"
 mv "\$last" "$H/.Trash/"
 STUB
 
 # Fresh fake home and app.
 setup() {
-  rm -rf "$H" "$T/Applications" "$T/calls.log"
+  rm -rf "$H" "$T/Applications" "$T/calls.log" "$T/running-once" "$T/osascript-fails"
   mkdir -p "$H"
   : > "$T/calls.log"
   for p in "${listed[@]}"; do
@@ -66,7 +72,8 @@ setup() {
   echo keep > "$L/Application Support/Other/keep.txt"
   echo keep > "$L/Caches/Other/keep.txt"
   mkdir -p "$APP/Contents"
-  echo x > "$APP/Contents/Info.plist"
+  plutil -create xml1 "$APP/Contents/Info.plist"
+  plutil -insert CFBundleIdentifier -string "$ID" "$APP/Contents/Info.plist"
 }
 
 run() { HOME="$H" PATH="$T/bin:$PATH" /bin/bash "$script" "$@"; }
@@ -136,7 +143,7 @@ fi
 
 # 6. --after waits for the process.
 setup
-sleep 1 &
+sleep 2 &
 pid=$!
 start=$SECONDS
 out="$(run --after "$pid" "$APP" 2>&1)"
@@ -147,6 +154,95 @@ else
   fail "--after waits for the process, then uninstalls (took ${elapsed}s)"; echo "$out" >&2
 fi
 wait "$pid" 2>/dev/null || true
+
+# 7. --after with no value, or with another option as its value: refused quickly, nothing removed.
+setup
+run --after > "$T/after.out" 2>&1 &
+bgpid=$!
+sleep 3
+if kill -0 "$bgpid" 2>/dev/null; then
+  kill "$bgpid" 2>/dev/null || true
+  fail "--after alone exits at once"
+else
+  rc=0; wait "$bgpid" || rc=$?
+  if [ "$rc" -ne 0 ]; then pass "--after alone exits at once, with an error"; else fail "--after alone exits at once, with an error"; fi
+fi
+rc=0
+run --after --dry-run "$APP" >/dev/null 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] && all_listed_there && [ -d "$APP" ]; then
+  pass "--after --dry-run is refused and nothing is removed"
+else
+  fail "--after --dry-run is refused and nothing is removed"
+fi
+
+# 8. An empty home, or the root folder: refused before anything runs.
+for badhome in "" "/"; do
+  setup
+  rc=0
+  HOME="$badhome" PATH="$T/bin:$PATH" /bin/bash "$script" "$APP" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ] && [ ! -s "$T/calls.log" ] && [ -d "$APP" ] && all_listed_there; then
+    pass "HOME='$badhome' is refused, with no command run"
+  else
+    fail "HOME='$badhome' is refused, with no command run"
+  fi
+done
+
+# 9. A link named Voisynk.app, and an app with another bundle id: refused, nothing removed, nothing run.
+setup
+mkdir -p "$T/real/Elsewhere.app/Contents"
+ln -s "$T/real/Elsewhere.app" "$T/Applications/Voisynk-link.app"
+rc=0
+run "$T/Applications/Voisynk-link.app" >/dev/null 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] && [ ! -s "$T/calls.log" ] && all_listed_there && [ -d "$T/real/Elsewhere.app" ]; then
+  pass "a link named like Voisynk is refused"
+else
+  fail "a link named like Voisynk is refused"
+fi
+setup
+plutil -replace CFBundleIdentifier -string com.example.other "$APP/Contents/Info.plist"
+rc=0
+run "$APP" >/dev/null 2>&1 || rc=$?
+if [ "$rc" -ne 0 ] && [ ! -s "$T/calls.log" ] && all_listed_there && [ -d "$APP" ]; then
+  pass "an app with another bundle identifier is refused"
+else
+  fail "an app with another bundle identifier is refused"
+fi
+
+# 10. The app already deleted (the pasted command's case): the rest still goes.
+setup
+rm -rf "$APP"
+out="$(run "$APP" 2>&1)"
+if all_listed_gone && [ "$(echo "$out" | tail -1)" = "Voisynk is uninstalled." ]; then
+  pass "with the app already gone, the rest is still removed"
+else
+  fail "with the app already gone, the rest is still removed"; echo "$out" >&2
+fi
+
+# 11. The app running: stopped by its pattern before anything is deleted.
+setup
+touch "$T/running-once"
+out="$(run "$APP" 2>&1)"
+if grep -qE '^pkill -f /Voisynk\.app/Contents/MacOS/voisynk-desktop' "$T/calls.log" && all_listed_gone; then
+  pass "a running Voisynk is stopped first"
+else
+  fail "a running Voisynk is stopped first"; cat "$T/calls.log" >&2
+fi
+
+# 12. The Trash move fails: the app stays, and the closing line says what to do instead of claiming success.
+setup
+touch "$T/osascript-fails"
+out="$(run "$APP" 2>&1)"
+if [ -d "$APP" ] && echo "$out" | grep -qxF "Almost done: drag Voisynk to the Trash." && ! echo "$out" | grep -qF "Voisynk is uninstalled."; then
+  pass "an app left behind gets the drag-to-Trash line"
+else
+  fail "an app left behind gets the drag-to-Trash line"; echo "$out" >&2
+fi
+
+# 13. A wrong app name runs no command at all.
+setup
+mkdir -p "$T/Applications/Other.app"
+run "$T/Applications/Other.app" >/dev/null 2>&1 || true
+if [ ! -s "$T/calls.log" ]; then pass "a refused app runs no command"; else fail "a refused app runs no command"; fi
 
 if [ "$failures" -ne 0 ]; then
   echo "uninstall.sh: $failures check(s) failed" >&2

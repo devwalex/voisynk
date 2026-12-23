@@ -9,69 +9,103 @@
 set -u
 
 ID=dev.voisynk.desktop
-app=/Applications/Voisynk.app
-after=""
-dry=0
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --after) after="${2:-}"; shift 2 ;;
-    --dry-run) dry=1; shift ;;
-    *) app="$1"; shift ;;
+
+main() {
+  local app=/Applications/Voisynk.app after="" dry=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --after)
+        if [ $# -lt 2 ]; then echo "--after needs a process number" >&2; exit 2; fi
+        after="$2"
+        case "$after" in ''|*[!0-9]*) echo "--after needs a process number" >&2; exit 2 ;; esac
+        shift 2 ;;
+      --dry-run) dry=1; shift ;;
+      *) app="$1"; shift ;;
+    esac
+  done
+
+  # Never as root (the home folder would be root's), and only with a real home folder of this user's.
+  [ "$(id -u)" -ne 0 ] || { echo "Run this without sudo." >&2; exit 2; }
+  local home
+  home="$(cd "${HOME:-/nonexistent}" 2>/dev/null && pwd -P)"
+  if [ -z "$home" ] || [ "$home" = "/" ] || [ "$(stat -f %u "$home" 2>/dev/null)" != "$(id -u)" ]; then
+    echo "Can't find your home folder." >&2
+    exit 2
+  fi
+  local L="$home/Library"
+
+  case "$(basename "$app")" in
+    Voisynk*.app) ;;
+    *) echo "Not Voisynk: $app" >&2; exit 2 ;;
   esac
-done
+  # Really Voisynk, not just named so: not a link, and with Voisynk's bundle identifier.
+  if [ -e "$app" ] || [ -L "${app%/}" ]; then
+    if [ -L "${app%/}" ] || [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist" 2>/dev/null)" != "$ID" ]; then
+      echo "Not Voisynk: $app" >&2
+      exit 2
+    fi
+  fi
 
-case "$(basename "$app")" in
-  Voisynk*.app) ;;
-  *) echo "Not Voisynk: $app" >&2; exit 2 ;;
-esac
+  local paths=(
+    "$L/Application Support/Voisynk"
+    "$L/Application Support/$ID"
+    "$L/Caches/Voisynk"
+    "$L/Caches/$ID"
+    "$L/Logs/Voisynk"
+    "$L/WebKit/$ID"
+    "$L/HTTPStorages/$ID"
+    "$L/Preferences/$ID.plist"
+    "$L/Saved Application State/$ID.savedState"
+    "$L/LaunchAgents/Voisynk.plist"
+  )
+  local p
 
-L="$HOME/Library"
-paths=(
-  "$L/Application Support/Voisynk"
-  "$L/Application Support/$ID"
-  "$L/Caches/Voisynk"
-  "$L/Caches/$ID"
-  "$L/Logs/Voisynk"
-  "$L/WebKit/$ID"
-  "$L/HTTPStorages/$ID"
-  "$L/Preferences/$ID.plist"
-  "$L/Saved Application State/$ID.savedState"
-  "$L/LaunchAgents/Voisynk.plist"
-)
+  if [ "$dry" = 1 ]; then
+    for p in "${paths[@]}"; do [ -e "$p" ] && echo "would remove: $p"; done
+    echo "would remove: the Accessibility and Screen Recording permissions"
+    [ -d "$app" ] && echo "would move to the Trash: $app"
+    exit 0
+  fi
 
-if [ "$dry" = 1 ]; then
-  for p in "${paths[@]}"; do [ -e "$p" ] && echo "would remove: $p"; done
-  echo "would remove: the Accessibility and Screen Recording permissions"
-  [ -d "$app" ] && echo "would move to the Trash: $app"
+  # Voisynk quitting by itself (the app's button): waited for, up to 10 s. Still running after that, or run by hand
+  # (the pasted command): stopped here, and then its engine.
+  local _ exe="/Voisynk.app/Contents/MacOS/voisynk-desktop"
+  local engine="$L/Application Support/Voisynk/engines/[^/]*/env/bin/python"
+  if [ -n "$after" ]; then
+    for _ in $(seq 1 100); do kill -0 "$after" 2>/dev/null || break; sleep 0.1; done
+  fi
+  if pgrep -f "$exe" >/dev/null 2>&1; then
+    pkill -f "$exe" 2>/dev/null
+    for _ in $(seq 1 100); do pgrep -f "$exe" >/dev/null 2>&1 || break; sleep 0.1; done
+  fi
+  if pgrep -f "$engine" >/dev/null 2>&1; then # the engine, if it outlived the app
+    pkill -f "$engine" 2>/dev/null
+    for _ in $(seq 1 20); do pgrep -f "$engine" >/dev/null 2>&1 || break; sleep 0.1; done
+  fi
+
+  # The permissions first, while the app is still where macOS knows it ("No such bundle identifier" once it's gone).
+  local permissions=1
+  tccutil reset Accessibility "$ID" >/dev/null 2>&1 || permissions=0
+  tccutil reset ScreenCapture "$ID" >/dev/null 2>&1 || permissions=0
+
+  for p in "${paths[@]}"; do rm -rf "$p"; done
+  defaults delete "$ID" >/dev/null 2>&1 # macOS's cached copy of the preferences file
+
+  # To the Trash, not deleted: a mistaken uninstall can still get the app back. NSFileManager's trash renames on a clash
+  # and needs no permission (Terminal can't even list ~/.Trash without Full Disk Access).
+  if [ -d "$app" ]; then
+    osascript -l JavaScript \
+      -e 'function run(argv) { ObjC.import("Foundation"); return $.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(argv[0]), null, null) }' \
+      "$app" >/dev/null 2>&1
+  fi
+
+  if [ -d "$app" ]; then
+    echo "Almost done: drag Voisynk to the Trash."
+  else
+    echo "Voisynk is uninstalled."
+  fi
+  [ "$permissions" = 1 ] || echo "To remove Voisynk from Privacy & Security, select it under Accessibility and Screen Recording and click −."
   exit 0
-fi
+}
 
-# Voisynk quitting by itself (the app's button), or still running (the pasted command): stopped first, with its engine.
-if [ -n "$after" ]; then
-  for _ in $(seq 1 100); do kill -0 "$after" 2>/dev/null || break; sleep 0.1; done
-elif pgrep -f "/Voisynk.app/Contents/MacOS/voisynk-desktop" >/dev/null 2>&1; then
-  pkill -f "/Voisynk.app/Contents/MacOS/voisynk-desktop" 2>/dev/null
-  for _ in $(seq 1 100); do pgrep -f "/Voisynk.app/Contents/MacOS/voisynk-desktop" >/dev/null 2>&1 || break; sleep 0.1; done
-fi
-pkill -f "$L/Application Support/Voisynk/" 2>/dev/null # the engine, if it outlived the app
-
-# The permissions first, while the app is still where macOS knows it ("No such bundle identifier" once it's gone).
-permissions=1
-tccutil reset Accessibility "$ID" >/dev/null 2>&1 || permissions=0
-tccutil reset ScreenCapture "$ID" >/dev/null 2>&1 || permissions=0
-
-for p in "${paths[@]}"; do rm -rf "$p"; done
-defaults delete "$ID" >/dev/null 2>&1 # macOS's cached copy of the preferences file
-
-# To the Trash, not deleted: a mistaken uninstall can still get the app back. NSFileManager's trash renames on a clash
-# and needs no permission (Terminal can't even list ~/.Trash without Full Disk Access).
-if [ -d "$app" ]; then
-  osascript -l JavaScript \
-    -e 'function run(argv) { ObjC.import("Foundation"); return $.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($.NSURL.fileURLWithPath(argv[0]), null, null) }' \
-    "$app" >/dev/null 2>&1
-fi
-
-echo "Voisynk is uninstalled."
-[ -d "$app" ] && echo "To finish, drag Voisynk from Applications to the Trash."
-[ "$permissions" = 1 ] || echo "To remove Voisynk from Privacy & Security, select it under Accessibility and Screen Recording and click −."
-exit 0
+main "$@"
