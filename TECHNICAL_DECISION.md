@@ -1637,3 +1637,36 @@ A second run on a Mac other than the developer's: a friend's M1 on macOS 27, wit
 - Fix, part one: a long-running helper, `voisynk-mac wake-browsers`, runs from Voisynk's launch until it quits. When a Chromium browser comes to the front, it asks it once per running copy for its focused element and window, which makes the browser build its tree. It reads no text and sets no switch.
 - Fix, part two: a reading that isn't placed reads in the panel at once, and keeps trying in the background every 0.5 s for up to 30 s. In a Chromium browser, a switch it accepted is kept on during the tries and set back when they end. When the words are found, the highlight moves to the page and the log says "placed late, after N s". This helps any slow app, not only Chrome.
 - The cost: Chrome with its tree on uses some more memory. It is on anyway once Voisynk has read from that Chrome.
+
+# 51. Uninstall in one step (2026-12-23)
+
+After the notarized fresh-Mac test, the user said the README's uninstall steps were too many: quit, drag to the Trash, then four folders by hand. The old list also missed six things Voisynk leaves behind. The user chose both ways to uninstall: a button in the app and a command. The full spec is `docs/superpowers/specs/2026-12-23-uninstall-design.md`.
+
+**1. One script does it all.**
+- `apps/desktop/src-tauri/resources/uninstall.sh` holds the list of what Voisynk leaves: its Application Support folders (the engine, its Python, the voice, problem reports, and the app's own data), the Caches, the Logs, the WebKit and HTTPStorages folders, the preferences file, the saved window state and the Launch at Startup file. It also runs `defaults delete`, since macOS keeps a cached copy of the preferences.
+- The app carries the script, and each release uploads the same file as a release asset. The button and the command run the same code, so they can't drift apart.
+
+**2. The two permissions go first.** `tccutil reset` for Accessibility and Screen Recording needs the app to be where macOS knows it, so it runs before anything is deleted. Without it, Voisynk stays in Privacy & Security's lists after the uninstall.
+
+**3. The Trash, and how.**
+- The app is moved to the Trash with `NSFileManager`, through `osascript -l JavaScript`. It asks for no permission, and it renames the item on a name clash, as Finder does.
+- Terminal can't list `~/.Trash`, so the script doesn't try to look inside it.
+- If the move fails, the script says "Almost done: drag Voisynk to the Trash." and not that it is done. When it works, it says "Voisynk is uninstalled."
+
+**4. A fetched script, from the release asset.**
+- The user chose the short command: `curl … | bash`, from `releases/latest/download/uninstall.sh`. It is the same file the app ships, and it carries the same trust as the download itself. The README links the script so anyone can read what it removes.
+- It is for a Mac where the app is already gone. The button is the main way.
+
+**5. The button, and the order of things.**
+- Settings → General has "Uninstall…" at the bottom. It asks once.
+- The script runs from a temp copy, detached, after the app quits, so it outlives the app it removes. Run with `--after`, it waits for the app to quit, then deletes its own temp copy when it ends.
+- Launch at Startup is turned off only once the script can start. A failure before that leaves the app as it was.
+- Only one uninstall runs at a time.
+
+**6. The test build only dry-runs.** A build run from `tauri dev` doesn't remove anything. It logs what it would remove, to `~/Library/Logs/Voisynk Dev/engine.log`, and quits. The script's test never reaches the real app either.
+
+**7. Safety guards the reviews added.**
+- It refuses to run as root, and refuses a home folder that isn't the current user's or is `/`.
+- It checks that the app is really Voisynk: the name, Voisynk's bundle identifier, and not a symlink. A moved or renamed app, and one running from a translocated path, is refused by the app and not guessed at.
+- It stops a running Voisynk and its engine only, matching the engine's own path and not any Python.
+- It deletes only the listed paths, never a pattern.
