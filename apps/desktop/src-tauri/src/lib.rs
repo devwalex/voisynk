@@ -1409,8 +1409,24 @@ fn install_update(app: AppHandle, state: State<AppState>) {
 
 /// The `.app` the executable runs from (`X.app/Contents/MacOS/exe`), or None when it isn't in one (a test build).
 fn app_bundle(exe: &Path) -> Option<PathBuf> {
-    let bundle = exe.parent()?.parent()?.parent()?;
-    (bundle.extension()? == "app").then(|| bundle.to_path_buf())
+    let macos = exe.parent()?;
+    let contents = macos.parent()?;
+    let bundle = contents.parent()?;
+    let named = |path: &Path, name: &str| path.file_name().is_some_and(|n| n == name);
+    (named(macos, "MacOS") && named(contents, "Contents") && bundle.extension().is_some_and(|e| e == "app")).then(|| bundle.to_path_buf())
+}
+
+/// Why this app can't be uninstalled by the script, or Ok: it must be where it was installed, named Voisynk*.app (the
+/// script refuses anything else), not run from a translocated copy (a quarantined app opened from the disk image).
+fn check_uninstallable(bundle: &Path) -> Result<(), String> {
+    if bundle.to_string_lossy().contains("/AppTranslocation/") {
+        return Err(format!("{} is a translocated copy", bundle.display()));
+    }
+    let name = bundle.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if !(name.starts_with("Voisynk") && name.ends_with(".app")) {
+        return Err(format!("{} isn't named Voisynk*.app", bundle.display()));
+    }
+    Ok(())
 }
 
 /// What the uninstall script is given: wait for this process (the app) to quit, then remove the app at `app`.
@@ -1418,7 +1434,7 @@ fn uninstall_args(pid: u32, app: &Path) -> Vec<String> {
     vec!["--after".to_string(), pid.to_string(), app.to_string_lossy().into_owned()]
 }
 
-/// A test build's Uninstall: the script's dry run, which changes nothing and says what it would remove.
+/// A test build's Uninstall: the script's dry run, which changes nothing, and what it said. Err: why it couldn't say.
 fn uninstall_dry_run() -> Result<String, String> {
     let script = repo_dir().join("apps/desktop/src-tauri/resources/uninstall.sh");
     let output = std::process::Command::new("/bin/bash")
@@ -1427,20 +1443,28 @@ fn uninstall_dry_run() -> Result<String, String> {
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|err| format!("Couldn't run {}: {err}", script.display()))?;
-    Ok(format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr)))
+    let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    if output.status.success() { Ok(said) } else { Err(format!("{} exited with {}:\n{said}", script.display(), output.status)) }
 }
 
-/// Starts the uninstall script, copied out of the app (which moves to the Trash while it runs), to outlive this app.
-fn start_uninstall_script(app: &AppHandle) -> Result<(), String> {
+/// Everything the packaged uninstall needs and can check before anything changes: the script's copy out of the app (the
+/// app moves to the Trash while it runs), and the app's bundle.
+fn prepare_uninstall(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     let script = app.path().resource_dir().map_err(|err| format!("No resources folder: {err}"))?.join("uninstall.sh");
-    let exe = std::env::current_exe().map_err(|err| format!("No executable path: {err}"))?;
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).map_err(|err| format!("No executable path: {err}"))?;
     let bundle = app_bundle(&exe).ok_or_else(|| format!("{} isn't inside an app", exe.display()))?;
+    check_uninstallable(&bundle)?;
     let copy = std::env::temp_dir().join("voisynk-uninstall.sh");
     std::fs::copy(&script, &copy).map_err(|err| format!("Couldn't copy {} to {}: {err}", script.display(), copy.display()))?;
+    Ok((copy, bundle))
+}
+
+/// Starts the script, to outlive this app.
+fn spawn_uninstall(copy: &Path, bundle: &Path) -> Result<(), String> {
     std::os::unix::process::CommandExt::process_group(
         std::process::Command::new("/bin/bash")
-            .arg(&copy)
-            .args(uninstall_args(std::process::id(), &bundle))
+            .arg(copy)
+            .args(uninstall_args(std::process::id(), bundle))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null()),
@@ -1451,21 +1475,34 @@ fn start_uninstall_script(app: &AppHandle) -> Result<(), String> {
     .map_err(|err| format!("Couldn't start {}: {err}", copy.display()))
 }
 
+/// An uninstall is under way (the app is quitting): a second ask does nothing.
+static UNINSTALLING: AtomicBool = AtomicBool::new(false);
+
 /// Settings' "Uninstall": turns Launch at Startup off, starts the uninstall script to outlive the app, then quits (the
 /// script waits for that, and removes the app and everything it saved). A test build only lists what it would remove.
 #[tauri::command]
 fn uninstall(app: AppHandle) -> Result<(), String> {
+    if UNINSTALLING.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
     if tauri::is_dev() {
-        let said = uninstall_dry_run().unwrap_or_else(|err| err);
-        log_detail(&app, &format!("Uninstall (test build): nothing removed; it would remove:\n{said}"));
+        match uninstall_dry_run() {
+            Ok(said) => log_detail(&app, &format!("Uninstall (test build): nothing removed; it would remove:\n{said}")),
+            Err(err) => log_detail(&app, &format!("Uninstall (test build): {err}")),
+        }
         app.exit(0);
         return Ok(());
     }
-    if let Err(err) = app.autolaunch().disable() {
-        log_detail(&app, &format!("Couldn't turn off launch at startup before uninstalling: {err}"));
-    }
-    if let Err(err) = start_uninstall_script(&app) {
+    let started = prepare_uninstall(&app).and_then(|(copy, bundle)| {
+        // Only now, with nothing left to fail but the start itself: a failed uninstall keeps Launch at Startup.
+        if let Err(err) = app.autolaunch().disable() {
+            log_detail(&app, &format!("Couldn't turn off launch at startup before uninstalling: {err}"));
+        }
+        spawn_uninstall(&copy, &bundle)
+    });
+    if let Err(err) = started {
         log_detail(&app, &format!("Couldn't uninstall: {err}"));
+        UNINSTALLING.store(false, Ordering::SeqCst);
         return Err("Couldn't uninstall Voisynk. Try again.".to_string());
     }
     log_detail(&app, "Uninstalling: Voisynk quits, then the uninstall script removes it");
@@ -2049,6 +2086,27 @@ mod tests {
     fn the_app_bundle_is_found_from_the_executable() {
         assert_eq!(app_bundle(Path::new("/Applications/Voisynk.app/Contents/MacOS/voisynk-desktop")), Some(PathBuf::from("/Applications/Voisynk.app")));
         assert_eq!(app_bundle(Path::new("/Users/x/repo/target/debug/voisynk-desktop")), None);
+    }
+
+    #[test]
+    fn only_a_voisynk_app_in_its_place_is_uninstalled() {
+        assert_eq!(app_bundle(Path::new("/x/Voisynk.app/a/b/exe")), None);
+        assert_eq!(app_bundle(Path::new("/x/Voisynk.app/Contents/Other/exe")), None);
+        assert_eq!(app_bundle(Path::new("/x/Voisynk/Contents/MacOS/exe")), None);
+        assert!(check_uninstallable(Path::new("/Applications/Voisynk.app")).is_ok());
+        assert!(check_uninstallable(Path::new("/private/var/folders/x/AppTranslocation/ABC/d/Voisynk.app")).is_err());
+        assert!(check_uninstallable(Path::new("/Applications/Renamed.app")).is_err());
+        assert!(check_uninstallable(Path::new("/Applications/Voisynk")).is_err());
+    }
+
+    #[test]
+    fn a_test_build_only_dry_runs_and_never_reaches_the_packaged_path() {
+        let source = include_str!("lib.rs");
+        let dry = &source[source.find("fn uninstall_dry_run(").expect("uninstall_dry_run")..];
+        assert!(dry[..dry.find("\n}\n").unwrap()].contains("--dry-run"));
+        let command = &source[source.find("fn uninstall(app").expect("uninstall")..];
+        let body = &command[..command.find("\n}\n").unwrap()];
+        assert!(body.find("tauri::is_dev()").expect("is_dev") < body.find("prepare_uninstall(").expect("the packaged path"), "{body}");
     }
 
     #[test]

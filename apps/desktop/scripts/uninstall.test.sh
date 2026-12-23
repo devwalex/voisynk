@@ -78,7 +78,8 @@ setup() {
   plutil -insert CFBundleIdentifier -string "$ID" "$APP/Contents/Info.plist"
 }
 
-run() { HOME="$H" PATH="$T/bin:$PATH" /bin/bash "$script" "$@"; }
+# Runs a fresh copy, so a run with --after (which deletes its own file) can never remove the real script.
+run() { cp "$script" "$T/run.sh"; HOME="$H" PATH="$T/bin:$PATH" /bin/bash "$T/run.sh" "$@"; }
 
 all_listed_gone() { for p in "${listed[@]}"; do [ ! -e "$p" ] || return 1; done; }
 all_listed_there() { for p in "${listed[@]}"; do [ -e "$p" ] || return 1; done; }
@@ -255,6 +256,19 @@ setup
 mkdir -p "$T/Applications/Other.app"
 run "$T/Applications/Other.app" >/dev/null 2>&1 || true
 if [ ! -s "$T/calls.log" ]; then pass "a refused app runs no command"; else fail "a refused app runs no command"; fi
+
+# 14. Started with --after (the app's temp copy), the script file is gone afterwards; run without it, the file stays.
+setup
+cp "$script" "$T/copy-after.sh"
+cp "$script" "$T/copy-plain.sh"
+HOME="$H" PATH="$T/bin:$PATH" /bin/bash "$T/copy-after.sh" --after 999999 "$APP" >/dev/null 2>&1 || true
+setup
+HOME="$H" PATH="$T/bin:$PATH" /bin/bash "$T/copy-plain.sh" "$APP" >/dev/null 2>&1 || true
+if [ ! -e "$T/copy-after.sh" ] && [ -f "$T/copy-plain.sh" ]; then
+  pass "a copy run with --after removes itself, and one run by hand stays"
+else
+  fail "a copy run with --after removes itself, and one run by hand stays"
+fi
 
 if [ "$failures" -ne 0 ]; then
   echo "uninstall.sh: $failures check(s) failed" >&2

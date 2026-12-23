@@ -106,6 +106,8 @@ main() {
     echo "Voisynk is uninstalled."
   fi
   [ "$permissions" = 1 ] || echo "To remove Voisynk from Privacy & Security, select it under Accessibility and Screen Recording and click −."
+  # The app's temp copy of this script (started with --after) removes itself; a file run by hand stays ($0 is "bash" when piped).
+  if [ -n "$after" ]; then rm -f "$0"; fi
   exit 0
 }
 
