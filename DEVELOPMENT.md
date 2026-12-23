@@ -69,6 +69,8 @@ This builds `Voisynk.app` and `Voisynk_0.1.0_aarch64.dmg` (Apple Silicon) in `ap
 
 The disk image's window shows how to install: Voisynk on the left, an arrow, Applications on the right (`scripts/make-dmg.sh`, with dmgbuild pinned in `apps/desktop/dmg/`; the picture is `assets/brand/dmg/`). To re-make only the disk image from an app already built: `apps/desktop/scripts/make-dmg.sh <path/to/Voisynk.app> <out.dmg>`. The first build fetches Python and dmgbuild, so it needs the network; building the disk image needs macOS 14 or newer. `apps/desktop/scripts/make-dmg.test.sh` checks it on a stand-in app.
 
+`bash apps/desktop/scripts/uninstall.test.sh` checks the uninstall script (with stand-ins: it never touches this Mac's files, permissions or Trash).
+
 Building needs [cargo-about](https://github.com/EmbarkStudios/cargo-about) (`cargo install cargo-about --locked --features cli`), which lists the licences of the Rust crates in the app's `THIRD_PARTY_NOTICES.txt`.
 
 The app is signed with a certificate of your own, so that macOS keeps its Accessibility and Screen Recording permissions from one build to the next. Make it once, in Keychain Access:

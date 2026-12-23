@@ -119,7 +119,7 @@ if (built.status !== 0) stop("The build failed (above).");
 const app = join(bundle, "macos/Voisynk.app");
 const archive = join(bundle, "macos/Voisynk.app.tar.gz");
 const dmg = join(bundle, `dmg/Voisynk_${version}_aarch64.dmg`);
-const uninstall = join(desktop, "src-tauri/resources/uninstall.sh");
+const uninstall = join(app, "Contents/Resources/uninstall.sh"); // the copy inside the built app: what users get is what is uploaded
 
 // 3. The feed.
 const latest = feed({
@@ -135,6 +135,7 @@ writeFileSync(feedFile, `${JSON.stringify(latest, null, 2)}\n`);
 // 4. Check the build before anything leaves this Mac: every copy will check the signature the same way.
 const signed = signatureProblems(latest.platforms["darwin-aarch64"].signature, conf.plugins.updater.pubkey, version);
 if (signed.length) stop(signed);
+if (!existsSync(uninstall)) stop(`The built app has no uninstall script (${uninstall}).`);
 const verified = spawnSync("codesign", ["--verify", "--strict", "--deep", app], { stdio: "inherit" });
 if (verified.status !== 0) stop("The app's code signature doesn't verify (above).");
 const appVersion = execFileSync("plutil", ["-extract", "CFBundleShortVersionString", "raw", join(app, "Contents/Info.plist")], { encoding: "utf8" }).trim();

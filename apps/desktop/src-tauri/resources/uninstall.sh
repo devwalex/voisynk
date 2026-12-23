@@ -1,5 +1,5 @@
 #!/bin/bash
-# Uninstalls Voisynk from this Mac: the app, everything it saved, Launch at Startup and its two permissions.
+# Uninstalls Voisynk from this Mac: the app, everything it saved, Launch at Startup and its permissions.
 # The only list of what Voisynk leaves behind. The app runs it from Settings → General ("Uninstall Voisynk…"), and
 # each release uploads it, so the README's one command (curl … | bash) runs this same file.
 #   uninstall.sh [--after PID] [--dry-run] [APP]   (APP: /Applications/Voisynk.app when not given)
@@ -69,25 +69,25 @@ main() {
 
   # Voisynk quitting by itself (the app's button): waited for, up to 10 s. Still running after that, or run by hand
   # (the pasted command): stopped here, and then its engine.
-  local _ exe="/Voisynk.app/Contents/MacOS/voisynk-desktop"
+  local uid _ exe="/Voisynk.app/Contents/MacOS/voisynk-desktop"
   # no home prefix: the engine's command line has the home folder as written, not as resolved
   local engine="/Library/Application Support/Voisynk/engines/[^/]*/env/bin/python"
+  uid="$(/usr/bin/id -u)"
   if [ -n "$after" ]; then
     for _ in $(seq 1 100); do kill -0 "$after" 2>/dev/null || break; sleep 0.1; done
   fi
-  if pgrep -f "$exe" >/dev/null 2>&1; then
-    pkill -f "$exe" 2>/dev/null
-    for _ in $(seq 1 100); do pgrep -f "$exe" >/dev/null 2>&1 || break; sleep 0.1; done
+  if pgrep -U "$uid" -f "$exe" >/dev/null 2>&1; then
+    pkill -U "$uid" -f "$exe" 2>/dev/null
+    for _ in $(seq 1 100); do pgrep -U "$uid" -f "$exe" >/dev/null 2>&1 || break; sleep 0.1; done
   fi
-  if pgrep -f "$engine" >/dev/null 2>&1; then # the engine, if it outlived the app
-    pkill -f "$engine" 2>/dev/null
-    for _ in $(seq 1 20); do pgrep -f "$engine" >/dev/null 2>&1 || break; sleep 0.1; done
+  if pgrep -U "$uid" -f "$engine" >/dev/null 2>&1; then # the engine, if it outlived the app
+    pkill -U "$uid" -f "$engine" 2>/dev/null
+    for _ in $(seq 1 20); do pgrep -U "$uid" -f "$engine" >/dev/null 2>&1 || break; sleep 0.1; done
   fi
 
   # The permissions first, while the app is still where macOS knows it ("No such bundle identifier" once it's gone).
   local permissions=1
-  tccutil reset Accessibility "$ID" >/dev/null 2>&1 || permissions=0
-  tccutil reset ScreenCapture "$ID" >/dev/null 2>&1 || permissions=0
+  tccutil reset All "$ID" >/dev/null 2>&1 || permissions=0
 
   for p in "${paths[@]}"; do rm -rf "$p"; done
   defaults delete "$ID" >/dev/null 2>&1 # macOS's cached copy of the preferences file

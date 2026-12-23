@@ -105,15 +105,18 @@ all_listed_gone || ok=0
 [ -f "$L/Caches/Other/keep.txt" ] || ok=0
 [ -d "$H/.Trash/Voisynk.app" ] || ok=0
 [ ! -e "$APP" ] || ok=0
-grep -qxF "tccutil reset Accessibility $ID" "$T/calls.log" || ok=0
-grep -qxF "tccutil reset ScreenCapture $ID" "$T/calls.log" || ok=0
+grep -qxF "tccutil reset All $ID" "$T/calls.log" || ok=0
+[ "$(grep -c '^tccutil' "$T/calls.log")" = 1 ] || ok=0
 grep -qxF "defaults delete $ID" "$T/calls.log" || ok=0
-t1="$(grep -n '^tccutil reset Accessibility' "$T/calls.log" | head -1 | cut -d: -f1)"
-t2="$(grep -n '^tccutil reset ScreenCapture' "$T/calls.log" | head -1 | cut -d: -f1)"
+t1="$(grep -n '^tccutil reset All' "$T/calls.log" | head -1 | cut -d: -f1)"
 o="$(grep -n '^osascript' "$T/calls.log" | head -1 | cut -d: -f1)"
-if [ -z "$t1" ] || [ -z "$t2" ] || [ -z "$o" ] || [ "$t1" -ge "$o" ] || [ "$t2" -ge "$o" ]; then ok=0; fi
+if [ -z "$t1" ] || [ -z "$o" ] || [ "$t1" -ge "$o" ]; then ok=0; fi
+# only this user's processes are asked about
+uid="$(id -u)"
+grep -q '^pgrep' "$T/calls.log" || ok=0
+if grep -E '^(pgrep|pkill)' "$T/calls.log" | grep -qv "^p[a-z]* -U $uid -f "; then ok=0; fi
 [ "$(echo "$out" | tail -1)" = "Voisynk is uninstalled." ] || ok=0
-if [ "$ok" = 1 ]; then pass "a real run removes every listed path, keeps the rest, resets permissions first, trashes the app"; else fail "a real run removes every listed path, keeps the rest, resets permissions first, trashes the app"; echo "$out" >&2; cat "$T/calls.log" >&2; fi
+if [ "$ok" = 1 ]; then pass "a real run removes every listed path, keeps the rest, resets permissions first (with one call), asks only about this user's processes, trashes the app"; else fail "a real run removes every listed path, keeps the rest, resets permissions first (with one call), asks only about this user's processes, trashes the app"; echo "$out" >&2; cat "$T/calls.log" >&2; fi
 
 # 3. Second run: nothing left, still fine.
 if out="$(run "$APP" 2>&1)" && [ "$(echo "$out" | tail -1)" = "Voisynk is uninstalled." ]; then
@@ -225,7 +228,7 @@ fi
 setup
 touch "$T/running-once"
 out="$(run "$APP" 2>&1)"
-if grep -qE '^pkill -f /Voisynk\.app/Contents/MacOS/voisynk-desktop' "$T/calls.log" && all_listed_gone; then
+if grep -qE "^pkill -U $(id -u) -f /Voisynk\.app/Contents/MacOS/voisynk-desktop" "$T/calls.log" && all_listed_gone; then
   pass "a running Voisynk is stopped first"
 else
   fail "a running Voisynk is stopped first"; cat "$T/calls.log" >&2
@@ -235,7 +238,7 @@ fi
 setup
 touch "$T/engine-running-once"
 out="$(run "$APP" 2>&1)"
-if grep -qF 'pkill -f /Library/Application Support/Voisynk/engines/[^/]*/env/bin/python' "$T/calls.log" && all_listed_gone; then
+if grep -qF "pkill -U $(id -u) -f /Library/Application Support/Voisynk/engines/[^/]*/env/bin/python" "$T/calls.log" && all_listed_gone; then
   pass "an engine left running is stopped"
 else
   fail "an engine left running is stopped"; cat "$T/calls.log" >&2

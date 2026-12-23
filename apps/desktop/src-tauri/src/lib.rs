@@ -1416,15 +1416,32 @@ fn app_bundle(exe: &Path) -> Option<PathBuf> {
     (named(macos, "MacOS") && named(contents, "Contents") && bundle.extension().is_some_and(|e| e == "app")).then(|| bundle.to_path_buf())
 }
 
-/// Why this app can't be uninstalled by the script, or Ok: it must be where it was installed, named Voisynk*.app (the
-/// script refuses anything else), not run from a translocated copy (a quarantined app opened from the disk image).
-fn check_uninstallable(bundle: &Path) -> Result<(), String> {
+/// Why an uninstall can't go ahead: the plain sentence the user sees, and the technical reason for the log.
+#[derive(Debug, PartialEq)]
+struct UninstallRefusal {
+    user: &'static str,
+    detail: String,
+}
+
+const UNINSTALL_FAILED: &str = "Couldn't uninstall Voisynk. Try again.";
+const UNINSTALL_MOVE_FIRST: &str = "Move Voisynk to Applications, open it from there, then try again.";
+
+impl UninstallRefusal {
+    fn failed(detail: String) -> Self {
+        Self { user: UNINSTALL_FAILED, detail }
+    }
+}
+
+/// Why this app can't be uninstalled by the script, or Ok: it must be named Voisynk*.app (the script refuses anything
+/// else), and not be a translocated copy (a quarantined app opened from the disk image or Downloads without moving it),
+/// which the user can fix by moving the app to Applications.
+fn check_uninstallable(bundle: &Path) -> Result<(), UninstallRefusal> {
     if bundle.to_string_lossy().contains("/AppTranslocation/") {
-        return Err(format!("{} is a translocated copy", bundle.display()));
+        return Err(UninstallRefusal { user: UNINSTALL_MOVE_FIRST, detail: format!("{} is a translocated copy", bundle.display()) });
     }
     let name = bundle.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if !(name.starts_with("Voisynk") && name.ends_with(".app")) {
-        return Err(format!("{} isn't named Voisynk*.app", bundle.display()));
+        return Err(UninstallRefusal::failed(format!("{} isn't named Voisynk*.app", bundle.display())));
     }
     Ok(())
 }
@@ -1449,13 +1466,20 @@ fn uninstall_dry_run() -> Result<String, String> {
 
 /// Everything the packaged uninstall needs and can check before anything changes: the script's copy out of the app (the
 /// app moves to the Trash while it runs), and the app's bundle.
-fn prepare_uninstall(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
-    let script = app.path().resource_dir().map_err(|err| format!("No resources folder: {err}"))?.join("uninstall.sh");
-    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).map_err(|err| format!("No executable path: {err}"))?;
-    let bundle = app_bundle(&exe).ok_or_else(|| format!("{} isn't inside an app", exe.display()))?;
+fn prepare_uninstall(app: &AppHandle) -> Result<(PathBuf, PathBuf), UninstallRefusal> {
+    let script = app
+        .path()
+        .resource_dir()
+        .map_err(|err| UninstallRefusal::failed(format!("No resources folder: {err}")))?
+        .join("uninstall.sh");
+    let exe = std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .map_err(|err| UninstallRefusal::failed(format!("No executable path: {err}")))?;
+    let bundle = app_bundle(&exe).ok_or_else(|| UninstallRefusal::failed(format!("{} isn't inside an app", exe.display())))?;
     check_uninstallable(&bundle)?;
     let copy = std::env::temp_dir().join("voisynk-uninstall.sh");
-    std::fs::copy(&script, &copy).map_err(|err| format!("Couldn't copy {} to {}: {err}", script.display(), copy.display()))?;
+    std::fs::copy(&script, &copy)
+        .map_err(|err| UninstallRefusal::failed(format!("Couldn't copy {} to {}: {err}", script.display(), copy.display())))?;
     Ok((copy, bundle))
 }
 
@@ -1478,8 +1502,9 @@ fn spawn_uninstall(copy: &Path, bundle: &Path) -> Result<(), String> {
 /// An uninstall is under way (the app is quitting): a second ask does nothing.
 static UNINSTALLING: AtomicBool = AtomicBool::new(false);
 
-/// Settings' "Uninstall": turns Launch at Startup off, starts the uninstall script to outlive the app, then quits (the
-/// script waits for that, and removes the app and everything it saved). A test build only lists what it would remove.
+/// Settings' "Uninstall": starts the uninstall script to outlive the app, turns Launch at Startup off (a backstop: the
+/// script removes the LaunchAgent itself), then quits (the script waits for that, and removes the app and everything it
+/// saved). An Err is one of the plain sentences the user sees. A test build only lists what it would remove.
 #[tauri::command]
 fn uninstall(app: AppHandle) -> Result<(), String> {
     if UNINSTALLING.swap(true, Ordering::SeqCst) {
@@ -1494,16 +1519,19 @@ fn uninstall(app: AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let started = prepare_uninstall(&app).and_then(|(copy, bundle)| {
-        // Only now, with nothing left to fail but the start itself: a failed uninstall keeps Launch at Startup.
-        if let Err(err) = app.autolaunch().disable() {
-            log_detail(&app, &format!("Couldn't turn off launch at startup before uninstalling: {err}"));
-        }
-        spawn_uninstall(&copy, &bundle)
+        // Started first: a failed uninstall keeps Launch at Startup.
+        spawn_uninstall(&copy, &bundle).map_err(|err| {
+            let _ = std::fs::remove_file(&copy);
+            UninstallRefusal::failed(err)
+        })
     });
-    if let Err(err) = started {
-        log_detail(&app, &format!("Couldn't uninstall: {err}"));
+    if let Err(refusal) = started {
+        log_detail(&app, &format!("Couldn't uninstall: {}", refusal.detail));
         UNINSTALLING.store(false, Ordering::SeqCst);
-        return Err("Couldn't uninstall Voisynk. Try again.".to_string());
+        return Err(refusal.user.to_string());
+    }
+    if let Err(err) = app.autolaunch().disable() {
+        log_detail(&app, &format!("Couldn't turn off launch at startup before uninstalling: {err}"));
     }
     log_detail(&app, "Uninstalling: Voisynk quits, then the uninstall script removes it");
     app.exit(0);
@@ -2094,9 +2122,11 @@ mod tests {
         assert_eq!(app_bundle(Path::new("/x/Voisynk.app/Contents/Other/exe")), None);
         assert_eq!(app_bundle(Path::new("/x/Voisynk/Contents/MacOS/exe")), None);
         assert!(check_uninstallable(Path::new("/Applications/Voisynk.app")).is_ok());
-        assert!(check_uninstallable(Path::new("/private/var/folders/x/AppTranslocation/ABC/d/Voisynk.app")).is_err());
-        assert!(check_uninstallable(Path::new("/Applications/Renamed.app")).is_err());
-        assert!(check_uninstallable(Path::new("/Applications/Voisynk")).is_err());
+        let moved = check_uninstallable(Path::new("/private/var/folders/x/AppTranslocation/ABC/d/Voisynk.app")).unwrap_err();
+        assert_eq!(moved.user, "Move Voisynk to Applications, open it from there, then try again.");
+        for other in ["/Applications/Renamed.app", "/Applications/Voisynk"] {
+            assert_eq!(check_uninstallable(Path::new(other)).unwrap_err().user, "Couldn't uninstall Voisynk. Try again.");
+        }
     }
 
     #[test]
@@ -2107,6 +2137,12 @@ mod tests {
         let command = &source[source.find("fn uninstall(app").expect("uninstall")..];
         let body = &command[..command.find("\n}\n").unwrap()];
         assert!(body.find("tauri::is_dev()").expect("is_dev") < body.find("prepare_uninstall(").expect("the packaged path"), "{body}");
+        // The script starts first (it waits for this app and removes the LaunchAgent itself), Launch at Startup is a
+        // backstop after it, and quitting is last.
+        let spawned = body.find("spawn_uninstall(").expect("spawn");
+        let disabled = body.find("autolaunch().disable()").expect("disable");
+        let quit = body.rfind("app.exit(0)").expect("exit");
+        assert!(spawned < disabled && disabled < quit, "{body}");
     }
 
     #[test]

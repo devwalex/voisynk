@@ -1646,7 +1646,7 @@ After the notarized fresh-Mac test, the user said the README's uninstall steps w
 - `apps/desktop/src-tauri/resources/uninstall.sh` holds the list of what Voisynk leaves: its Application Support folders (the engine, its Python, the voice, problem reports, and the app's own data), the Caches, the Logs, the WebKit and HTTPStorages folders, the preferences file, the saved window state and the Launch at Startup file. It also runs `defaults delete`, since macOS keeps a cached copy of the preferences.
 - The app carries the script, and each release uploads the same file as a release asset. The button and the command run the same code, so they can't drift apart.
 
-**2. The two permissions go first.** `tccutil reset` for Accessibility and Screen Recording needs the app to be where macOS knows it, so it runs before anything is deleted. Without it, Voisynk stays in Privacy & Security's lists after the uninstall.
+**2. The permissions go first.** One `tccutil reset All` for Voisynk (it clears every permission it has, so the list can't drift; today Accessibility and Screen Recording) needs the app to be where macOS knows it, so it runs before anything is deleted. Without it, Voisynk stays in Privacy & Security's lists after the uninstall.
 
 **3. The Trash, and how.**
 - The app is moved to the Trash with `NSFileManager`, through `osascript -l JavaScript`. It asks for no permission, and it renames the item on a name clash, as Finder does.
@@ -1660,13 +1660,14 @@ After the notarized fresh-Mac test, the user said the README's uninstall steps w
 **5. The button, and the order of things.**
 - Settings → General has "Uninstall…" at the bottom. It asks once.
 - The script runs from a temp copy, detached, after the app quits, so it outlives the app it removes. Run with `--after`, it waits for the app to quit, then deletes its own temp copy when it ends.
-- Launch at Startup is turned off only once the script can start. A failure before that leaves the app as it was.
+- The script is started first, then Launch at Startup is turned off (a backstop: the script deletes the LaunchAgent itself), then the app quits. A failure before the script starts leaves the app as it was, with Launch at Startup on.
+- Every `pgrep` and `pkill` in the script is limited to this user's processes (`-U <uid>`).
 - Only one uninstall runs at a time.
 
-**6. The test build only dry-runs.** A build run from `tauri dev` doesn't remove anything. It logs what it would remove, to `~/Library/Logs/Voisynk Dev/engine.log`, and quits. The script's test never reaches the real app either.
+**6. The test build only dry-runs.** A build run from `tauri dev` doesn't remove anything. It logs "Uninstall (test build): nothing removed; it would remove:" and the list, to `~/Library/Logs/Voisynk Dev/engine.log`, and quits. The script's test never reaches the real app either.
 
 **7. Safety guards the reviews added.**
 - It refuses to run as root, and refuses a home folder that isn't the current user's or is `/`.
-- It checks that the app is really Voisynk: the name, Voisynk's bundle identifier, and not a symlink. A moved or renamed app, and one running from a translocated path, is refused by the app and not guessed at.
+- It checks that the app is really Voisynk: the name, Voisynk's bundle identifier, and not a symlink. An app moved while it runs, where its executable path can't be resolved, is refused, and so is one not named Voisynk*.app (the user sees "Couldn't uninstall Voisynk. Try again."). A copy installed somewhere other than Applications is accepted. A translocated copy (opened from the disk image or Downloads without moving) gets "Move Voisynk to Applications, open it from there, then try again.", with the technical reason in the log.
 - It stops a running Voisynk and its engine only, matching the engine's own path and not any Python.
 - It deletes only the listed paths, never a pattern.

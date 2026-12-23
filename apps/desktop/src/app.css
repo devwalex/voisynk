@@ -7,7 +7,7 @@
   --text: #1d1d1f;
   --text-soft: #6e6e73;
   --accent: #007aff;
-  --danger: #ff3b30;
+  --danger: #d70015; /* white text on it: 5.4:1 */
   --ok: #1e7b34;
   --warn: #c93400;
   --problem: #d70015;
@@ -24,7 +24,7 @@
     --text: #f5f5f7;
     --text-soft: #98989d;
     --accent: #0a84ff;
-    --danger: #ff453a;
+    --danger: #d70015;
     --ok: #32d74b;
     --warn: #ffb340;
     --problem: #ff6961;

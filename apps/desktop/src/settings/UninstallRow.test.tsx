@@ -8,7 +8,7 @@ import { UninstallView, confirmUninstall, type UninstallState } from "./Uninstal
 
 const uninstall = vi.mocked(commands.uninstall);
 const noop = { onAsk: () => {}, onCancel: () => {}, onConfirm: () => {} };
-const view = (state: UninstallState) => renderToStaticMarkup(<UninstallView state={state} {...noop} />);
+const view = (state: UninstallState, message?: string) => renderToStaticMarkup(<UninstallView state={state} message={message} {...noop} />);
 
 beforeEach(() => {
   uninstall.mockReset();
@@ -41,6 +41,12 @@ describe("the uninstall row", () => {
     expect(html).toContain("Couldn&#x27;t uninstall Voisynk. Try again.");
     expect(html).toContain("Uninstall…");
   });
+
+  it("after a failure shows the sentence it was given", () => {
+    const html = view("failed", "Move Voisynk to Applications, open it from there, then try again.");
+    expect(html).toContain("Move Voisynk to Applications, open it from there, then try again.");
+    expect(html).not.toContain("Couldn&#x27;t uninstall");
+  });
 });
 
 describe("confirming", () => {
@@ -52,10 +58,19 @@ describe("confirming", () => {
     expect(seen).toEqual(["waiting"]);
   });
 
-  it("goes to the failed state when it rejects, never showing the raw error", async () => {
-    uninstall.mockRejectedValue("rm: /Users/x: Permission denied");
-    const seen: UninstallState[] = [];
-    await confirmUninstall((s) => seen.push(s));
-    expect(seen).toEqual(["waiting", "failed"]);
+  it("shows the sentence the command rejects with", async () => {
+    uninstall.mockRejectedValue("Move Voisynk to Applications, open it from there, then try again.");
+    const seen: [UninstallState, string | undefined][] = [];
+    await confirmUninstall((s, m) => seen.push([s, m]));
+    expect(seen).toEqual([["waiting", undefined], ["failed", "Move Voisynk to Applications, open it from there, then try again."]]);
+  });
+
+  it("shows the fixed sentence when the rejection isn't a sentence", async () => {
+    for (const rejection of [new Error("rm: Permission denied"), "", "  ", undefined, 7]) {
+      uninstall.mockRejectedValue(rejection);
+      const seen: [UninstallState, string | undefined][] = [];
+      await confirmUninstall((s, m) => seen.push([s, m]));
+      expect(seen).toEqual([["waiting", undefined], ["failed", "Couldn't uninstall Voisynk. Try again."]]);
+    }
   });
 });

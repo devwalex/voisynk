@@ -128,7 +128,7 @@ describe("the uninstall script", () => {
   it("rides in the app and is uploaded with each release", () => {
     const here = import.meta.dirname;
     const release = readFileSync(`${here}/release.mjs`, "utf8");
-    expect(release).toContain("src-tauri/resources/uninstall.sh");
+    expect(release).toContain('join(app, "Contents/Resources/uninstall.sh")');
     expect(release).toMatch(/\["uninstall\.sh", uninstall, "text\/x-shellscript"\]/);
     const bundle = JSON.parse(readFileSync(`${here}/../src-tauri/tauri.bundle.json`, "utf8"));
     expect(bundle.bundle.resources["resources/uninstall.sh"]).toBe("uninstall.sh");
