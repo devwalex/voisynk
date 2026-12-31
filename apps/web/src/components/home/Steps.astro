@@ -3,11 +3,11 @@
 // 744–800). The drawings are pictures (aria-hidden); each step's own words describe them, and their titles are
 // <div class="st">, not headings. home.ts moves them only while they're on screen (.in-view). Styled in home.css.
 import { facts } from "../../data/facts";
+import { spoken } from "../../lib/shortcut";
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 // the voice download, drawn part way: 72% of it, as the bar's resting width in home.css
-const total = facts.voiceSize.replace(/^about /, "");
-const got = `${Math.round(parseFloat(total) * 0.72)} of ${total}`;
+const got = `${Math.round(facts.voiceMB * 0.72)} of ${facts.voiceMB} MB`;
 ---
 <section class="wrap reveal" id="start">
   <h2>Ready in a few minutes.</h2>
@@ -56,7 +56,7 @@ const got = `${Math.round(parseFloat(total) * 0.72)} of ${total}`;
           <div class="pad">
             <p class="count">Step 5 of 5</p>
             <div class="st">Try it</div>
-            <p class="soft">Select this sentence and press Option ⌥ Space.</p>
+            <p class="soft">Select this sentence and press {spoken(facts.shortcuts.read, false)}.</p>
             <div class="group"><div class="voice"><span>Downloading the voice</span><span class="bar"><i></i></span><span class="num">{got}</span></div></div>
           </div>
           <div class="foot"><span class="abutton">Back</span><span class="abutton primary">Finish</span></div>

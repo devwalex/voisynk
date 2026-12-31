@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { facts } from "../src/data/facts";
 import { hero, heroSpoken } from "../src/data/hero";
+import { fieldLabel, menuLabel, spoken } from "../src/lib/shortcut";
 
 const tauri = JSON.parse(readFileSync(new URL("../../desktop/src-tauri/tauri.conf.json", import.meta.url), "utf8"));
 
@@ -22,6 +23,25 @@ describe("facts", () => {
   it("names the six voices and five speeds", () => {
     expect(facts.voices).toEqual(["Heart", "Bella", "Nicole", "Michael", "Emma", "George"]);
     expect(facts.speeds).toEqual(["0.75×", "1×", "1.25×", "1.5×", "2×"]);
+  });
+
+  it("gives the voice download as a number that matches its words", () => {
+    expect(facts.voiceSize).toContain(`${facts.voiceMB} MB`);
+  });
+
+  it("has the app's default shortcuts", () => {
+    const app = readFileSync(new URL("../../desktop/src/settings/accelerator.ts", import.meta.url), "utf8");
+    const defaults = app.match(/DEFAULT_SHORTCUTS[^=]*=\s*\{\s*readSelection:\s*"([^"]+)",\s*pickFromScreen:\s*"([^"]+)"/);
+    expect(defaults?.slice(1)).toEqual([facts.shortcuts.read, facts.shortcuts.pick]);
+  });
+});
+
+describe("shortcuts written out", () => {
+  it("writes them as the menu, a Settings field and a sentence show them", () => {
+    expect(menuLabel("Alt+Shift+Space")).toBe("⌥⇧Space");
+    expect(fieldLabel("Alt+Space")).toBe("⌥ Space");
+    expect(spoken("Alt+Shift+Space")).toBe("Option ⌥ + Shift ⇧ + Space");
+    expect(spoken("Alt+Space", false)).toBe("Option ⌥ Space");
   });
 });
 

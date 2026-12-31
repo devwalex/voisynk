@@ -298,7 +298,13 @@ const onScreen = (target: Element, on: (yes: boolean) => void, threshold = 0) =>
     const n = Math.round(f * ws.length);
     ws.forEach((w, i) => { w.classList.toggle("lit", i < n); w.classList.toggle("now", i === n - 1 && n < ws.length); });
   }
-  addEventListener("scroll", update, { passive: true }); addEventListener("resize", update); update();
+  // it follows the scroll only while it's on screen; once more as it goes, so it rests fully lit or unlit
+  update();
+  onScreen(p, (yes) => {
+    update();
+    if (yes) { addEventListener("scroll", update, { passive: true }); addEventListener("resize", update); }
+    else { removeEventListener("scroll", update); removeEventListener("resize", update); }
+  });
 })();
 
 /* ---------- sections rise in as they arrive ---------- */
@@ -356,6 +362,8 @@ showTarget(); addEventListener("hashchange", showTarget);
 setupAccordions(document.getElementById("faq") ?? document);
 
 /* ---------- the demo film loads from YouTube only when asked ---------- */
+// its Play button's ring pulses only while the film is on screen
+if (!reduce) onScreen(el("film-box"), (yes) => el("film-box").classList.toggle("in-view", yes));
 el("film-play").addEventListener("click", () => {
   const box = el("film-box"), f = document.createElement("iframe");
   f.src = `https://www.youtube-nocookie.com/embed/${box.dataset.film}?autoplay=1`;

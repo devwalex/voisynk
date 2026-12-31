@@ -5,6 +5,7 @@
 import { facts } from "../../data/facts";
 import { numberWord } from "../../lib/words";
 import Keys from "../Keys.astro";
+import { fieldLabel, menuLabel, spoken } from "../../lib/shortcut";
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 // the accent each voice speaks with, as Settings → Voice lists them
@@ -22,6 +23,7 @@ const styles = [
 ];
 const first = facts.speeds[0], last = facts.speeds[facts.speeds.length - 1];
 const one = facts.speeds.indexOf("1×");
+const { read, pick } = facts.shortcuts;
 ---
 <section class="wrap reveal" id="features">
   <h2>Made for the way you read.</h2>
@@ -56,17 +58,17 @@ const one = facts.speeds.indexOf("1×");
     </article>
     <article class="feat">
       <div class="fart" aria-hidden="true"><div class="clip">
-        <div class="cmenu"><div>Read selection <span>⌥Space</span></div><div>Pick from screen <span>⌥⇧Space</span></div><div class="hl">Read clipboard</div></div>
+        <div class="cmenu"><div>Read selection <span>{menuLabel(read)}</span></div><div>Pick from screen <span>{menuLabel(pick)}</span></div><div class="hl">Read clipboard</div></div>
         <Keys keys={["command", "c"]} />
       </div></div>
       <h3>Read what you copied</h3><p>Copy anything, then choose Read clipboard from Voisynk in the menu bar.</p>
     </article>
     <article class="feat">
       <div class="fart" aria-hidden="true"><div class="keys">
-        <div class="krow"><span>Read selection</span><span class="kfield">⌥ Space</span></div>
+        <div class="krow"><span>Read selection</span><span class="kfield">{fieldLabel(read)}</span></div>
         <div class="krow"><span>Pick from screen</span><span class="kfield rec" id="krec"><b>⌃ ⌥ R</b><em>Type a shortcut</em></span></div>
       </div></div>
-      <h3>Your own shortcuts</h3><p>Keep Option ⌥ Space, or set the keys you like in Settings.</p>
+      <h3>Your own shortcuts</h3><p>Keep {spoken(read, false)}, or set the keys you like in Settings.</p>
     </article>
   </div>
 </section>
