@@ -1,0 +1,16 @@
+---
+// A sub-page's title block. The title's words are wrapped for the highlight, which pages.ts
+// walks once. From head() in mockups/build_pages.py.
+interface Props {
+  title: string;
+  lead: string;
+  meta?: string;
+}
+const { title, lead, meta } = Astro.props;
+const words = title.split(" ");
+---
+<section class="page-head"><div class="wrap">
+  <h1 class="reads">{words.map((w, i) => (<><span class="rw">{w}</span>{i < words.length - 1 && " "}</>))}</h1>
+  <p class="lead">{lead}</p>
+  {meta && <div class="meta"><span class="chip">{meta}</span></div>}
+</div></section>

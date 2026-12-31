@@ -38,3 +38,32 @@ async function lost() {
   }
 }
 if (document.querySelector(".lost")) lost();
+
+/* the page's title reads itself once, with Voisynk's highlight */
+async function reads() {
+  for (const h of document.querySelectorAll<HTMLElement>(".reads")) {
+    const spans = [...h.querySelectorAll<HTMLElement>(".rw")];
+    if (reduce || !spans.length) continue;
+    await document.fonts.ready; await wait(500);
+    for (const w of spans) {
+      spans.forEach((x) => x.classList.remove("on")); w.classList.add("on");
+      await wait(dur(w.textContent || "word"));
+    }
+    spans.forEach((x) => x.classList.remove("on"));
+  }
+}
+reads();
+
+/* contents: sections read, the one being read, and the ones still to come */
+(() => {
+  const links = [...document.querySelectorAll<HTMLAnchorElement>(".toc a[href^='#']")];
+  if (!links.length) return;
+  const secs = links.map((a) => document.querySelector(a.getAttribute("href")!)!);
+  function update() {
+    const line = innerHeight * 0.3; let cur = 0;
+    secs.forEach((s, i) => { if (s.getBoundingClientRect().top < line) cur = i; });
+    if (innerHeight + scrollY >= document.body.scrollHeight - 4) cur = secs.length - 1;
+    links.forEach((a, i) => { a.classList.toggle("read", i < cur); a.classList.toggle("now", i === cur); a.toggleAttribute("aria-current", i === cur); });
+  }
+  addEventListener("scroll", update, { passive: true }); update();
+})();
