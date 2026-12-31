@@ -1,0 +1,790 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-31T23:29:07+00:00",
+  "title": "Design System: Voisynk",
+  "extensions": {
+    "colorMeta": {
+      "page": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#f6f7fb",
+        "oklch": "oklch(97.7% 0.005 275)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#252526",
+          "#414244",
+          "#606164",
+          "#818285",
+          "#a4a5a7",
+          "#c8c9cb",
+          "#eeeef0"
+        ]
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "Card White",
+        "canonical": "#ffffff",
+        "oklch": "oklch(100.0% 0.000 90)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#e3e7ef",
+        "oklch": "oklch(92.7% 0.012 265)",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#242528",
+          "#404247",
+          "#5e6167",
+          "#7f8289",
+          "#a2a5aa",
+          "#c7c9cd",
+          "#edeef1"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#0b1220",
+        "oklch": "oklch(18.3% 0.031 263)",
+        "tonalRamp": [
+          "#090b10",
+          "#21252d",
+          "#3c424e",
+          "#596172",
+          "#7a8394",
+          "#9ea5b3",
+          "#c4c9d4",
+          "#ebeff6"
+        ]
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Ink 2",
+        "canonical": "#3a4458",
+        "oklch": "oklch(38.6% 0.037 264)",
+        "tonalRamp": [
+          "#090b10",
+          "#20252f",
+          "#3b4250",
+          "#586175",
+          "#788397",
+          "#9da5b6",
+          "#c3c9d6",
+          "#eaeff7"
+        ]
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "Ink 3",
+        "canonical": "#5c6578",
+        "oklch": "oklch(50.6% 0.032 265)",
+        "tonalRamp": [
+          "#090b10",
+          "#21252d",
+          "#3c424f",
+          "#596172",
+          "#7a8294",
+          "#9ea5b4",
+          "#c4c9d5",
+          "#ebeef6"
+        ]
+      },
+      "unlit": {
+        "role": "neutral",
+        "displayName": "Unlit",
+        "canonical": "#c3c9d4",
+        "oklch": "oklch(83.5% 0.017 263)",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#232529",
+          "#3f4249",
+          "#5d616a",
+          "#7d838c",
+          "#a1a5ad",
+          "#c6c9cf",
+          "#eceef2"
+        ]
+      },
+      "brand": {
+        "role": "primary",
+        "displayName": "Voisynk Blue",
+        "canonical": "#0054df",
+        "oklch": "oklch(50.1% 0.222 261)",
+        "tonalRamp": [
+          "#000729",
+          "#001e5c",
+          "#053994",
+          "#1155d1",
+          "#367af8",
+          "#6ba3ff",
+          "#9fcaff",
+          "#d3f0ff"
+        ]
+      },
+      "bright": {
+        "role": "primary",
+        "displayName": "Bright Blue",
+        "canonical": "#0b82fb",
+        "oklch": "oklch(61.7% 0.203 255)",
+        "tonalRamp": [
+          "#000926",
+          "#002257",
+          "#003e8c",
+          "#005cc5",
+          "#2380ed",
+          "#64a7fe",
+          "#9bccff",
+          "#d1f1ff"
+        ]
+      },
+      "mark": {
+        "role": "secondary",
+        "displayName": "Reading Yellow",
+        "canonical": "#ffe066",
+        "oklch": "oklch(91.0% 0.144 95)",
+        "tonalRamp": [
+          "#120a00",
+          "#312300",
+          "#534000",
+          "#795e00",
+          "#9b8000",
+          "#b9a455",
+          "#d8c991",
+          "#f8efcb"
+        ]
+      },
+      "hero-l2": {
+        "role": "primary",
+        "displayName": "Headline Blue",
+        "canonical": "#0054df",
+        "oklch": "oklch(50.1% 0.222 261)",
+        "tonalRamp": [
+          "#000729",
+          "#001e5c",
+          "#053994",
+          "#1155d1",
+          "#367af8",
+          "#6ba3ff",
+          "#9fcaff",
+          "#d3f0ff"
+        ]
+      },
+      "feat-out": {
+        "role": "neutral",
+        "displayName": "Feature Tray",
+        "canonical": "#eef1f7",
+        "oklch": "oklch(95.8% 0.009 265)",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#242527",
+          "#404245",
+          "#5f6166",
+          "#808287",
+          "#a3a5a9",
+          "#c8c9cc",
+          "#edeef0"
+        ]
+      },
+      "note-bg": {
+        "role": "neutral",
+        "displayName": "Note Blue",
+        "canonical": "#eef5ff",
+        "oklch": "oklch(96.8% 0.015 257)",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232529",
+          "#3e4248",
+          "#5c6269",
+          "#7d838b",
+          "#a1a5ac",
+          "#c6c9ce",
+          "#eceff2"
+        ]
+      },
+      "note-line": {
+        "role": "neutral",
+        "displayName": "Note Line",
+        "canonical": "#d5e5ff",
+        "oklch": "oklch(91.8% 0.039 260)",
+        "tonalRamp": [
+          "#080b11",
+          "#1f252f",
+          "#394251",
+          "#566276",
+          "#768398",
+          "#9ba6b7",
+          "#c1cad7",
+          "#e9eff8"
+        ]
+      },
+      "page-dark": {
+        "role": "neutral",
+        "displayName": "Paper (dark)",
+        "canonical": "#060a14",
+        "oklch": "oklch(14.6% 0.023 265)",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#22252b",
+          "#3e424b",
+          "#5b616e",
+          "#7c828f",
+          "#a0a5b0",
+          "#c5c9d1",
+          "#eceef4"
+        ]
+      },
+      "card-dark": {
+        "role": "neutral",
+        "displayName": "Card White (dark)",
+        "canonical": "#0d1322",
+        "oklch": "oklch(18.9% 0.032 267)",
+        "tonalRamp": [
+          "#090b10",
+          "#21252d",
+          "#3c424f",
+          "#5a6172",
+          "#7a8294",
+          "#9ea5b4",
+          "#c4c9d5",
+          "#ebeef6"
+        ]
+      },
+      "line-dark": {
+        "role": "neutral",
+        "displayName": "Hairline (dark)",
+        "canonical": "#1b2336",
+        "oklch": "oklch(25.8% 0.038 266)",
+        "tonalRamp": [
+          "#090b11",
+          "#21252f",
+          "#3b4251",
+          "#586175",
+          "#798298",
+          "#9da5b7",
+          "#c3c9d7",
+          "#eaeef7"
+        ]
+      },
+      "ink-dark": {
+        "role": "neutral",
+        "displayName": "Ink (dark)",
+        "canonical": "#f2f5fb",
+        "oklch": "oklch(97.0% 0.009 265)",
+        "tonalRamp": [
+          "#0a0b0c",
+          "#242527",
+          "#404245",
+          "#5f6166",
+          "#808287",
+          "#a3a5a9",
+          "#c8c9cc",
+          "#edeef0"
+        ]
+      },
+      "ink-2-dark": {
+        "role": "neutral",
+        "displayName": "Ink 2 (dark)",
+        "canonical": "#b4bdcd",
+        "oklch": "oklch(79.6% 0.025 262)",
+        "tonalRamp": [
+          "#090b0f",
+          "#22252c",
+          "#3d424c",
+          "#5a626e",
+          "#7b8390",
+          "#9fa5b0",
+          "#c5c9d2",
+          "#ebeff4"
+        ]
+      },
+      "ink-3-dark": {
+        "role": "neutral",
+        "displayName": "Ink 3 (dark)",
+        "canonical": "#858fa3",
+        "oklch": "oklch(64.9% 0.032 264)",
+        "tonalRamp": [
+          "#090b10",
+          "#21252d",
+          "#3c424f",
+          "#596172",
+          "#7a8394",
+          "#9ea5b4",
+          "#c4c9d4",
+          "#ebeff6"
+        ]
+      },
+      "unlit-dark": {
+        "role": "neutral",
+        "displayName": "Unlit (dark)",
+        "canonical": "#2b3447",
+        "oklch": "oklch(32.5% 0.036 265)",
+        "tonalRamp": [
+          "#090b10",
+          "#20252e",
+          "#3b4250",
+          "#586174",
+          "#798297",
+          "#9da5b6",
+          "#c3c9d6",
+          "#eaeff7"
+        ]
+      },
+      "link-dark": {
+        "role": "primary",
+        "displayName": "Link (dark)",
+        "canonical": "#0b82fb",
+        "oklch": "oklch(61.7% 0.203 255)",
+        "tonalRamp": [
+          "#000926",
+          "#002257",
+          "#003e8c",
+          "#005cc5",
+          "#2380ed",
+          "#64a7fe",
+          "#9bccff",
+          "#d1f1ff"
+        ]
+      },
+      "hero-l2-dark": {
+        "role": "primary",
+        "displayName": "Headline Blue (dark)",
+        "canonical": "#9fc8ff",
+        "oklch": "oklch(82.3% 0.089 256)",
+        "tonalRamp": [
+          "#040b17",
+          "#15263b",
+          "#2a4364",
+          "#42638f",
+          "#6284b3",
+          "#8ba7cd",
+          "#b6cbe8",
+          "#e2f0ff"
+        ]
+      },
+      "feat-out-dark": {
+        "role": "neutral",
+        "displayName": "Feature Tray (dark)",
+        "canonical": "#0a0f1c",
+        "oklch": "oklch(17.1% 0.028 267)",
+        "tonalRamp": [
+          "#090b0f",
+          "#22252d",
+          "#3d424d",
+          "#5b6170",
+          "#7b8292",
+          "#9fa5b2",
+          "#c5c9d3",
+          "#eceef5"
+        ]
+      },
+      "note-bg-dark": {
+        "role": "neutral",
+        "displayName": "Note Blue (dark)",
+        "canonical": "#0b1730",
+        "oklch": "oklch(20.9% 0.053 263)",
+        "tonalRamp": [
+          "#070b13",
+          "#1e2533",
+          "#384256",
+          "#53617d",
+          "#7483a0",
+          "#99a5bd",
+          "#c0cadc",
+          "#e8effb"
+        ]
+      },
+      "note-line-dark": {
+        "role": "neutral",
+        "displayName": "Note Line (dark)",
+        "canonical": "#16305e",
+        "oklch": "oklch(31.6% 0.088 261)",
+        "tonalRamp": [
+          "#050b17",
+          "#18253b",
+          "#2e4263",
+          "#47618f",
+          "#6783b2",
+          "#8fa6cd",
+          "#b8cae8",
+          "#e4efff"
+        ]
+      },
+      "night": {
+        "role": "neutral",
+        "displayName": "Night",
+        "canonical": "#040814",
+        "oklch": "oklch(13.6% 0.028 265)",
+        "tonalRamp": [
+          "#090b0f",
+          "#21252c",
+          "#3d424d",
+          "#5a6170",
+          "#7b8292",
+          "#9fa5b2",
+          "#c4c9d3",
+          "#ebeef5"
+        ]
+      },
+      "night-tile": {
+        "role": "neutral",
+        "displayName": "Night Tile",
+        "canonical": "#050a19",
+        "oklch": "oklch(14.8% 0.034 266)",
+        "tonalRamp": [
+          "#090b10",
+          "#21252e",
+          "#3c424f",
+          "#596173",
+          "#7a8295",
+          "#9ea5b5",
+          "#c4c9d5",
+          "#ebeef6"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "White",
+        "canonical": "#ffffff",
+        "oklch": "oklch(100.0% 0.000 90)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "ok-green": {
+        "role": "neutral",
+        "displayName": "Done Green",
+        "canonical": "#16a34a",
+        "oklch": "oklch(62.7% 0.170 149)",
+        "tonalRamp": [
+          "#001101",
+          "#003008",
+          "#005218",
+          "#007729",
+          "#279b4b",
+          "#6aba7b",
+          "#a0daaa",
+          "#d5fada"
+        ]
+      },
+      "ok-green-night": {
+        "role": "neutral",
+        "displayName": "Done Green (night)",
+        "canonical": "#4ade80",
+        "oklch": "oklch(80.0% 0.182 152)",
+        "tonalRamp": [
+          "#001101",
+          "#003109",
+          "#005419",
+          "#00792a",
+          "#009d4c",
+          "#5fbc7b",
+          "#9adbaa",
+          "#d1fbdb"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The hero headline only; reads itself and follows the real voice."
+      },
+      "page-title": {
+        "displayName": "Page title",
+        "purpose": "Sub-page titles that read themselves once; the 404 line."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Home section h2s and the closing call."
+      },
+      "big-read": {
+        "displayName": "Big read",
+        "purpose": "The scroll-lit paragraph under the hero."
+      },
+      "prose-headline": {
+        "displayName": "Prose headline",
+        "purpose": "Sub-page section h2s."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Card, tile and step headings."
+      },
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "The sentence under a heading."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "All reading text; prose capped at 46em."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Nav links, buttons, FAQ questions."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Chips, table heads, the side menu heading."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "The uninstall command, paths and inline code only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "button-lift",
+        "value": "0 12px 30px -12px rgba(0,0,0,.4)",
+        "purpose": "The primary pill button."
+      },
+      {
+        "name": "card-hover",
+        "value": "0 30px 60px -36px rgba(0,0,0,.45)",
+        "purpose": "A feature card on hover."
+      },
+      {
+        "name": "quick-card-hover",
+        "value": "0 24px 50px -32px rgba(0,0,0,.45)",
+        "purpose": "A Help quick card on hover."
+      },
+      {
+        "name": "toggle-bar",
+        "value": "0 6px 20px -10px rgba(11,18,32,.2)",
+        "purpose": "The scene toggles pill."
+      },
+      {
+        "name": "picture",
+        "value": "0 40px 80px -40px rgba(0,0,0,.55), 0 0 0 1px var(--line)",
+        "purpose": "The film."
+      },
+      {
+        "name": "settings-window",
+        "value": "0 30px 60px -40px rgba(0,0,0,.5)",
+        "purpose": "Help's Settings window."
+      },
+      {
+        "name": "mac-window",
+        "value": "0 34px 80px -22px rgba(0,0,0,.65), 0 0 0 .5px rgba(0,0,0,.35), inset 0 0 0 .5px rgba(255,255,255,.12)",
+        "purpose": "Drawn macOS windows only."
+      },
+      {
+        "name": "keycap",
+        "value": "0 2px 0 #b6b6bf, 0 3px 8px rgba(0,0,0,.22)",
+        "purpose": "The printed edge of a Mac key; keycaps only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(.16,1,.3,1)",
+        "purpose": "The site easing: hovers, presses, the reveal, the accordion, bars, the mark growing."
+      },
+      {
+        "name": "ease-drag",
+        "value": "cubic-bezier(.45,0,.2,1)",
+        "purpose": "The install step drag in the drawn disk-image window."
+      },
+      {
+        "name": "word-light",
+        "value": ".12s linear (fade), .18s cubic-bezier(.16,1,.3,1) (scaleX .6 to 1)",
+        "purpose": "The mark arriving on a word."
+      },
+      {
+        "name": "press",
+        "value": "scale(.97), .1s",
+        "purpose": "Any button press."
+      },
+      {
+        "name": "hover-lift",
+        "value": "translateY(-2px), .35s cubic-bezier(.16,1,.3,1)",
+        "purpose": "Buttons; cards lift -3 to -4px over .45 to .5s."
+      },
+      {
+        "name": "accordion",
+        "value": "grid-template-rows 0fr to 1fr, .4s cubic-bezier(.16,1,.3,1)",
+        "purpose": "FAQ and Help answers."
+      },
+      {
+        "name": "reveal",
+        "value": "opacity 0 and translateY(24px) to rest, .8s cubic-bezier(.16,1,.3,1), once, at 12% visible, only under .js",
+        "purpose": "Sections arriving."
+      },
+      {
+        "name": "bar-slide",
+        "value": "translateY(-100%) to none, .45s cubic-bezier(.16,1,.3,1)",
+        "purpose": "The home top bar once the hero is gone."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "@media (prefers-reduced-motion: reduce): all transitions and animations off, .reveal shown; scripts read the reduce flag (src/scripts/util.ts) and show finished states",
+        "purpose": "Reduce Motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone-small",
+        "value": "370px"
+      },
+      {
+        "name": "phone",
+        "value": "480px"
+      },
+      {
+        "name": "tablet",
+        "value": "900px"
+      },
+      {
+        "name": "feature-grid",
+        "value": "1100px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The download pill; Ink in light, white in dark and on Night.",
+      "html": "<a class=\"ds-btn-primary\" href=\"#\">Download for Mac</a>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;gap:10px;height:54px;padding:0 26px;border-radius:999px;background:var(--btn-bg,#0b1220);color:var(--btn-ink,#fff);font:600 17px/1 Inter,sans-serif;text-decoration:none;box-shadow:0 12px 30px -12px rgba(0,0,0,.4);transition:transform .35s cubic-bezier(.16,1,.3,1)}.ds-btn-primary:hover{transform:translateY(-2px)}.ds-btn-primary:active{transform:scale(.97);transition-duration:.1s}.ds-btn-primary:focus-visible{outline:2px solid var(--bright,#0b82fb);outline-offset:3px}"
+    },
+    {
+      "name": "Hear it (ghost button)",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "The ghost pill with a bright-blue Play disc that pulses while reading.",
+      "html": "<button class=\"ds-btn-ghost\" type=\"button\"><span class=\"ds-play\"><svg viewBox=\"0 0 24 24\" width=\"11\" height=\"11\" fill=\"#fff\"><path d=\"M7 4.5v15l13-7.5z\"/></svg></span>Hear it</button>",
+      "css": ".ds-btn-ghost{display:inline-flex;align-items:center;gap:10px;height:54px;padding:0 26px;border-radius:999px;background:var(--ghost-bg,rgba(11,18,32,.05));border:1px solid var(--ghost-line,rgba(11,18,32,.14));color:var(--ghost-ink,#0b1220);font:600 17px/1 Inter,sans-serif;cursor:pointer;transition:transform .35s cubic-bezier(.16,1,.3,1)}.ds-btn-ghost:hover{transform:translateY(-2px)}.ds-btn-ghost:focus-visible{outline:2px solid var(--bright,#0b82fb);outline-offset:3px}.ds-play{width:26px;height:26px;margin-left:-10px;border-radius:50%;background:var(--bright,#0b82fb);display:grid;place-items:center}"
+    },
+    {
+      "name": "Reading mark",
+      "kind": "custom",
+      "refersTo": "mark",
+      "description": "A word under Voisynk's highlight; Ink on Reading Yellow.",
+      "html": "<p class=\"ds-read\">Hear any text <span class=\"ds-w on\">read</span> aloud</p>",
+      "css": ".ds-read{font:700 40px/1.05 Inter,sans-serif;letter-spacing:-0.04em;color:var(--ink,#0b1220)}.ds-w{position:relative;display:inline-block;z-index:0}.ds-w::before{content:\"\";position:absolute;z-index:-1;inset:.06em -.05em .02em;border-radius:.08em;background:var(--mark,#ffe066);opacity:0;transform:scaleX(.6);transition:opacity .12s linear,transform .18s cubic-bezier(.16,1,.3,1)}.ds-w.on{color:#0b1220}.ds-w.on::before{opacity:1;transform:none}"
+    },
+    {
+      "name": "Nav",
+      "kind": "nav",
+      "refersTo": "nav-link",
+      "description": "Frosted bar with pill links, the current page pressed, and the Ink download pill.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#\" aria-current=\"page\">Help</a><a href=\"#\">What's new</a><a class=\"ds-cta\" href=\"#\">Download</a></nav>",
+      "css": ".ds-nav{display:flex;gap:2px;align-items:center;padding:14px;background:color-mix(in srgb,var(--bg,#f6f7fb) 80%,transparent);backdrop-filter:blur(18px) saturate(160%);border-bottom:1px solid var(--line,#e3e7ef)}.ds-nav a{text-decoration:none;color:var(--ink-3,#5c6578);font:500 15px/1 Inter,sans-serif;padding:8px 12px;border-radius:999px;transition:color .2s,background .2s}.ds-nav a:hover,.ds-nav a[aria-current=page]{color:var(--ink,#0b1220);background:var(--seg-bg,rgba(11,18,32,.06))}.ds-nav a.ds-cta{margin-left:6px;background:var(--ink,#0b1220);color:var(--bg,#f6f7fb);font-weight:600;padding:9px 17px}.ds-nav a:focus-visible{outline:2px solid var(--bright,#0b82fb);outline-offset:3px}"
+    },
+    {
+      "name": "Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "Pill chip under a sub-page title.",
+      "html": "<span class=\"ds-chip\"><i></i>Version 0.1.0</span>",
+      "css": ".ds-chip{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:999px;background:var(--card,#fff);border:1px solid var(--line,#e3e7ef);font:550 13.5px/1 Inter,sans-serif;color:var(--ink-2,#3a4458)}.ds-chip i{width:7px;height:7px;border-radius:50%;background:#16a34a}"
+    },
+    {
+      "name": "Feature card",
+      "kind": "card",
+      "refersTo": "feature-card",
+      "description": "Tray holding a live stage, then a title and text; lifts on hover.",
+      "html": "<div class=\"ds-feat\"><div class=\"ds-fart\">drawn app part</div><h3>Pick a voice</h3><p>Six natural voices.</p></div>",
+      "css": ".ds-feat{width:300px;padding:8px 8px 26px;border-radius:28px;background:var(--feat-out,#eef1f7);border:1px solid var(--line,#e3e7ef);font-family:Inter,sans-serif;color:var(--ink-2,#3a4458);transition:transform .5s cubic-bezier(.16,1,.3,1),box-shadow .5s,border-color .3s}.ds-feat:hover{transform:translateY(-4px);border-color:rgba(11,130,251,.35);box-shadow:0 30px 60px -36px rgba(0,0,0,.45)}.ds-fart{height:150px;border-radius:21px;background:var(--card,#fff);border:1px solid var(--line,#e3e7ef);display:grid;place-items:center;color:var(--ink-3,#5c6578);font-size:13px}.ds-feat h3{margin:22px 18px 6px;font-size:18.5px;font-weight:650;letter-spacing:-0.015em;color:var(--ink,#0b1220)}.ds-feat p{margin:0 18px;font-size:15px}"
+    },
+    {
+      "name": "Copy field",
+      "kind": "input",
+      "refersTo": "copy-field",
+      "description": "A monospace line with a Copy button that says Copied.",
+      "html": "<div class=\"ds-path\"><span>curl -fsSL …/uninstall.sh | bash</span><button class=\"ds-copy\" type=\"button\">Copy</button></div>",
+      "css": ".ds-path{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 10px 10px 14px;border-radius:10px;background:var(--card,#fff);border:1px solid var(--line,#e3e7ef);font:500 14px/1.4 ui-monospace,\"SF Mono\",Menlo,monospace;color:var(--ink,#0b1220)}.ds-copy{all:unset;cursor:pointer;font:600 12.5px/1 Inter,sans-serif;color:var(--ink-3,#5c6578);padding:7px 10px;border-radius:7px;transition:background .2s,color .2s}.ds-copy:hover{background:var(--seg-bg,rgba(11,18,32,.06));color:var(--ink,#0b1220)}.ds-copy:focus-visible{outline:2px solid var(--link,#0054df);outline-offset:2px}"
+    },
+    {
+      "name": "Accordion question",
+      "kind": "custom",
+      "refersTo": "faq",
+      "description": "A question button with a plus that turns into an Ink minus.",
+      "html": "<div class=\"ds-qa\"><button type=\"button\" aria-expanded=\"false\">Is it free?<span class=\"ds-pm\"></span></button></div>",
+      "css": ".ds-qa{border-top:1px solid var(--line,#e3e7ef);border-bottom:1px solid var(--line,#e3e7ef);max-width:520px}.ds-qa button{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:20px;padding:24px 4px;font:600 18px/1.3 Inter,sans-serif;letter-spacing:-0.01em;color:var(--ink,#0b1220);transition:color .2s}.ds-qa button:hover{color:var(--link,#0054df)}.ds-qa button:focus-visible{outline:2px solid var(--bright,#0b82fb);outline-offset:2px;border-radius:10px}.ds-pm{position:relative;flex:none;width:32px;height:32px;border-radius:50%;background:var(--card,#fff);border:1px solid var(--line,#e3e7ef);transition:transform .35s cubic-bezier(.16,1,.3,1)}.ds-pm::before,.ds-pm::after{content:\"\";position:absolute;left:50%;top:50%;width:12px;height:2px;margin:-1px 0 0 -6px;border-radius:2px;background:var(--ink,#0b1220)}.ds-pm::after{transform:rotate(90deg)}.ds-qa button:hover .ds-pm{border-color:var(--bright,#0b82fb)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Page That Reads Itself",
+    "overview": "Voisynk's site is a pale, glass-light world by day and a deep navy world by night, lit from below by soft blue light, with one thing in it that is yellow: Voisynk's reading highlight, moving word by word. Everything on the site is arranged so that the highlight can do on the page what the app does on a Mac: the hero headline reads itself, \"Hear it\" plays the headline in Voisynk's real voice with the words lit in step, the big paragraph lights as you scroll, sub-page titles read themselves once, the side menu marks the section being read, and the 404 line stops on its missing word.\n\nThe product is shown, never drawn at. The MacBook, menu bar, Dock, Notes window, Finder disk-image window, first-open alert, Settings window and reading bar are built in HTML and CSS at macOS 26's own proportions, with the real exported app icons and SF Symbols (`public/mac/`, masked by the `.sf` rule in `src/styles/home.css`). They are pictures: hidden from screen readers, with one sentence of description each. Around them the page is quiet: one sans (Inter), generous section spacing, large soft-cornered cards, thin hairlines, and shadows that are long and faint.\n\nMotion only ever shows reading or answers a real interaction. Loops run only while on screen and pause when the page is hidden; Reduce Motion shows each finished state. The footer is always night, whatever the theme.\n\nRejected looks, confirmed in the direction contract (`.impeccable/surfaces/src-pages-index-astro.md`): the \"Synced lyrics\" look (karaoke lines on a flat blue background), generic SaaS gradients, and drawn approximations of Mac icons.",
+    "keyCharacteristics": [
+      "Light by default, dark from the system or the switch, footer always night.",
+      "One yellow, the reading mark, and it appears where reading happens.",
+      "Real macOS scenes as aria-hidden pictures, with real icons and SF Symbols.",
+      "Inter for everything, bold and tightly tracked at display sizes.",
+      "Pills for actions, 20 to 28px corners for cards, hairline borders.",
+      "Motion that reads or responds, and nothing else; finished states under Reduce Motion."
+    ],
+    "rules": [
+      {
+        "name": "The One Yellow Rule",
+        "body": "Reading Yellow (#ffe066, or a `color-mix` of it) is the only yellow on the site's own surfaces, and it marks reading: a word being read, the section being read, the gap the reading stops on. Never use it for emphasis, badges or decoration on a new surface.",
+        "section": "colors"
+      },
+      {
+        "name": "The Ink On Yellow Rule",
+        "body": "A word under the mark is always Ink (#0b1220), in both themes. The mark is light; it never carries white text.",
+        "section": "colors"
+      },
+      {
+        "name": "The Night Footer Rule",
+        "body": "The closing call and the footer are always Night (#040814) with white text, whatever the theme. Their colours are literals in base.css, not theme tokens, so a theme change never reaches them.",
+        "section": "colors"
+      },
+      {
+        "name": "The Display Ceiling Rule",
+        "body": "Display type is never larger than 6rem (the hero stops at 5.75rem) and never tracked tighter than -0.04em.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "No uppercase labels, no letter-spaced eyebrows, no gradient text. Headings say what the section is in plain words.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Until Touched Rule",
+        "body": "Page cards rest flat on a hairline and lift only on hover. The only resting shadows belong to buttons, the toggle bar, and pictures of real things (windows, the film, keycaps, the MacBook).",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** keep Reading Yellow (#ffe066) for reading: the word being read, the section being read, the gap the reading stops on, with Ink (#0b1220) text on it.",
+      "**Do** draw the Mac as macOS draws it: real exported icons and SF Symbols, macOS 26 proportions, `aria-hidden=\"true\"` on the drawing and one `.visually-hidden` sentence in its place.",
+      "**Do** keep every real control reachable by keyboard with the 2px bright-blue focus ring (`outline-offset: 2 to 3px`), and give back the outline wherever `all: unset` removes it.",
+      "**Do** run loops only while their element is on screen and the page is visible, and give every animation a finished state for Reduce Motion: the global switch in `src/styles/base.css` plus the `reduce` flag in `src/scripts/util.ts`.",
+      "**Do** gate anything hidden for an entrance behind the `.js` class, so the page reads in full without scripts.",
+      "**Do** take every fact (version, sizes, requirements, shortcuts, voices, speeds, links) from `src/data/facts.ts`.",
+      "**Do** write plain words on screen, and say \"Mac\" only for today's facts: the download button, the requirements and macOS's own screens. Elsewhere say \"your computer\" or name nothing.",
+      "**Do** keep one h1 per page and no skipped heading levels; the footer's column titles are h2s drawn small.",
+      "**Do** keep both dark-theme blocks in base.css (`[data-theme=\"dark\"]` and the `prefers-color-scheme` copy for `system`) identical when a token changes, and the same for the head tints in pages.css."
+    ],
+    "donts": [
+      "**Don't** add a second yellow, or use the mark for badges, bullets, emphasis or decoration on a new surface.",
+      "**Don't** use eyebrow labels, uppercase kickers, gradient text, or display type above 6rem or tighter than -0.04em.",
+      "**Don't** draw approximations of Mac icons, put Voisynk in the Dock, or show the karaoke-lines \"Synced lyrics\" look or a generic SaaS gradient.",
+      "**Don't** let the footer follow the theme; it is always Night.",
+      "**Don't** put technical words on screen (Python, paths other than the uninstall command, error codes).",
+      "**Don't** turn the scene toggles into an ARIA tab list, or let buttons inside a drawing take focus.",
+      "**Don't** load the hero voice before \"Hear it\" is pressed, or drive its highlight from a timer instead of the audio's clock.",
+      "**Don't** reorder the `-webkit-backdrop-filter` before `backdrop-filter` pair on the bars; with the build's CSS target the minifier keeps both only in that order.",
+      "**Don't** drop the `scroll-margin-top: 96px` on addressable sections and questions; arrivals by address must clear the bar."
+    ]
+  }
+}
