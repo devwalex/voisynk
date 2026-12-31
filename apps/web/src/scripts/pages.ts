@@ -2,6 +2,7 @@
 // runs only where its element exists. From mockups/pages.js.
 
 import { reduce, wait, $ } from "./util";
+import { setupAccordions } from "./accordion";
 
 /** How long the highlight stays on a word. */
 const dur = (t: string) => 140 + 40 * t.length + (/[.,;:?]$/.test(t) ? 220 : 0);
@@ -70,3 +71,43 @@ reads();
   }
   addEventListener("scroll", update, { passive: true }); addEventListener("resize", update, { passive: true }); update();
 })();
+
+/* questions open and close; a card opens its question */
+setupAccordions(document);
+
+/* the reading bar and its labels light each other */
+(() => {
+  const rb = $("rb"), lg = $("legend");
+  if (!rb || !lg) return;
+  const parts = [...rb.querySelectorAll<HTMLElement>("[data-n]"), ...lg.querySelectorAll<HTMLElement>("[data-n]")];
+  const lite = (n?: string) => parts.forEach((p) => p.classList.toggle("lit", p.dataset.n === n));
+  parts.forEach((p) => { p.addEventListener("mouseenter", () => lite(p.dataset.n)); p.addEventListener("mouseleave", () => lite()); });
+})();
+
+/* the settings window's sections: ARIA tabs, with arrow keys */
+document.querySelectorAll<HTMLElement>(".setwin .tabs2").forEach((tabs) => {
+  const win = tabs.closest(".setwin");
+  const bs = [...tabs.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+  const pick = (b: HTMLButtonElement, focus = false) => {
+    bs.forEach((x) => { const on = x === b; x.setAttribute("aria-selected", String(on)); x.tabIndex = on ? 0 : -1; });
+    win?.querySelectorAll<HTMLElement>(".pane").forEach((p) => p.classList.toggle("on", p.dataset.p === b.dataset.p));
+    if (focus) b.focus();
+  };
+  bs.forEach((b) => b.addEventListener("click", () => pick(b)));
+  tabs.addEventListener("keydown", (e) => {
+    const i = bs.findIndex((b) => b.getAttribute("aria-selected") === "true");
+    const to = e.key === "ArrowRight" ? (i + 1) % bs.length : e.key === "ArrowLeft" ? (i - 1 + bs.length) % bs.length : e.key === "Home" ? 0 : e.key === "End" ? bs.length - 1 : -1;
+    if (to < 0) return;
+    e.preventDefault(); pick(bs[to], true);
+  });
+});
+document.querySelectorAll<HTMLElement>(".setwin .sw").forEach((s) => s.addEventListener("click", () => s.classList.toggle("on")));
+
+/* copy a line: the button says "Copied" for a moment, and says so politely to a screen reader */
+document.querySelectorAll<HTMLButtonElement>(".copy").forEach((b) => b.addEventListener("click", async () => {
+  const say = b.parentElement?.querySelector(".visually-hidden");
+  try { await navigator.clipboard.writeText(b.dataset.copy ?? ""); } catch { /* the page can still show it */ }
+  b.textContent = "Copied"; b.classList.add("done"); if (say) say.textContent = "Copied";
+  await wait(1500);
+  b.textContent = "Copy"; b.classList.remove("done"); if (say) say.textContent = "";
+}));

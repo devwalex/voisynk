@@ -1,0 +1,26 @@
+---
+// Questions that open one at a time: Help's problems now, the home FAQ in Task 11. Answers are
+// trusted HTML written in this repo. Each button names its answer (aria-controls). The behaviour
+// is setupAccordions in scripts/accordion.ts. From qa() in mockups/build_pages.py and index.html.
+interface Props {
+  items: { id?: string; q: string; a: string }[];
+  variant: "help" | "home";
+}
+const { items, variant } = Astro.props;
+const answerId = (item: Props["items"][number], i: number) => `${variant}-${item.id ?? "q" + i}-a`;
+---
+{variant === "help" ? (
+  <div class="faq2">
+    {items.map((item, i) => (
+      <div id={item.id}>
+        <div class="qa"><h3><button type="button" aria-expanded="false" aria-controls={answerId(item, i)}>{item.q}<span class="pm" aria-hidden="true"></span></button></h3><div class="a" id={answerId(item, i)} role="region"><div><div class="in" set:html={item.a} /></div></div></div>
+      </div>
+    ))}
+  </div>
+) : (
+  <div class="faq">
+    {items.map((item, i) => (
+      <div class="qa"><h3><button type="button" aria-expanded="false" aria-controls={answerId(item, i)}>{item.q}<span class="pm" aria-hidden="true"></span></button></h3><div class="a" id={answerId(item, i)} role="region"><div set:html={item.a} /></div></div>
+    ))}
+  </div>
+)}
