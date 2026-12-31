@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://voisynk.app/sitemap-index.xml
