@@ -43,6 +43,7 @@ if (nav) addEventListener("scroll", () => nav.classList.toggle("scrolled", scrol
     W = c!.offsetWidth; H = c!.offsetHeight; c!.width = W * r; c!.height = H * r; x!.setTransform(r, 0, 0, r, 0, 0);
     dots = Array.from({ length: Math.round((W * H) / 12000) }, () => ({ x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.2 + 0.3, s: Math.random() * 0.15 + 0.03, t: Math.random() * 6.28 }));
   }
+  let frame = 0, seen = false;
   function draw() {
     x!.clearRect(0, 0, W, H);
     for (const d of dots) {
@@ -52,7 +53,13 @@ if (nav) addEventListener("scroll", () => nav.classList.toggle("scrolled", scrol
       x!.fillStyle = `rgba(190,220,255,${o.toFixed(3)})`;
       x!.beginPath(); x!.arc(d.x, d.y, d.r, 0, 6.28); x!.fill();
     }
-    if (!reduce) requestAnimationFrame(draw);
+    frame = !reduce && seen && !document.hidden ? requestAnimationFrame(draw) : 0;
   }
-  size(); draw(); addEventListener("resize", size);
+  // it moves only while the footer is on screen and the page is showing
+  const go = () => { if (!frame) draw(); };
+  new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen) go(); }).observe(c);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && seen) go(); });
+  let t: ReturnType<typeof setTimeout> | undefined;
+  addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => { size(); if (!frame) draw(); }, 150); });
+  size(); draw();
 })();
