@@ -1,7 +1,12 @@
 #!/bin/sh
 # Makes the hero's voice (spec §5.3): the headline and the line under it, read by Voisynk's own
 # engine (Kokoro, the Heart voice, 1×), plus each word's timing. Run it again whenever src/data/hero.ts changes.
-# Needs uv (the speech experiment's Python) and macOS's afconvert. The first run downloads the voice (~330 MB).
+# Needs:
+# - Node recent enough to run .ts files directly (type stripping, Node 22.18 or later; this repo uses 26).
+# - uv, which runs the speech experiment's own environment (experiments/day3-timing/speech, its pyproject and uv.lock).
+# - macOS's afconvert.
+# The first run downloads the voice (~330 MB). If it stops while installing spaCy's English model, run this once, then again:
+#   (cd experiments/day3-timing/speech && uv pip install "en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl")
 set -eu
 web="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$web/../.." && pwd)"

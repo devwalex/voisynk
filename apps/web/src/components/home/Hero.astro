@@ -19,6 +19,7 @@ const words = (text: string) => text.split(" ");
     <div class="buttons">
       <a class="btn btn-primary" href={facts.download}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11" /><path d="m7 10.5 5 5 5-5" /><path d="M5 20h14" /></svg>Download for Mac</a>
       <button class="btn btn-ghost" type="button" id="hear"><span class="play"><svg viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg></span><span id="hear-label">Hear it</span></button>
+      <span class="visually-hidden" id="hear-status" role="status" aria-live="polite"></span>
     </div>
     <p class="fine"><span>Free</span><span>{facts.macos}</span><span>{facts.chip}</span></p>
   </div>

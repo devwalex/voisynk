@@ -7,6 +7,7 @@ import { alignWords, wordAt } from "../lib/align";
 
 const button = document.getElementById("hear") as HTMLButtonElement;
 const label = document.getElementById("hear-label") as HTMLElement;
+const status = document.getElementById("hear-status") as HTMLElement; // tells screen readers only when the voice fails
 const words = [...document.querySelectorAll<HTMLElement>("#headline .w, .hero-copy .sub .w")];
 const timed = alignWords(words.map((w) => w.textContent ?? ""), voice.words);
 
@@ -43,9 +44,9 @@ function follow() {
 function failed() {
   stop();
   audio = null;
-  label.textContent = "Couldn't play the voice";
+  label.textContent = status.textContent = "Couldn't play the voice";
   clearTimeout(notice);
-  notice = window.setTimeout(() => { if (!playing) label.textContent = "Hear it"; }, 3000);
+  notice = window.setTimeout(() => { status.textContent = ""; if (!playing) label.textContent = "Hear it"; }, 3000);
 }
 
 function load() {
@@ -60,6 +61,7 @@ button.addEventListener("click", async () => {
   if (playing) return stop();
   document.dispatchEvent(new CustomEvent("hero:voice")); // stops the headline's own reading, if it's running
   clearTimeout(notice);
+  status.textContent = "";
   audio ??= load();
   const id = ++press;
   playing = true;
