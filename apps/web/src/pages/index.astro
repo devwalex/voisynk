@@ -1,4 +1,18 @@
 ---
 import Base from "../layouts/Base.astro";
+import TopBar from "../components/home/TopBar.astro";
+import Hero from "../components/home/Hero.astro";
+import Footer from "../components/Footer.astro";
+import "../styles/home.css";
 ---
-<Base title="Voisynk" description="Placeholder until Task 10." path="/"><main id="main"><h1>Voisynk</h1></main></Base>
+<Base
+  title="Voisynk: hear any text read aloud, word by word"
+  description="Voisynk reads any text aloud and highlights each word as it's spoken, right in the app you're reading. Free, and the voice runs on your computer."
+  path="/"
+>
+  <TopBar />
+  <Hero />
+  <main id="main"></main>
+  <Footer variant="home" />
+  <script>import "../scripts/site.ts"; import "../scripts/home.ts";</script>
+</Base>

@@ -1,0 +1,43 @@
+---
+// The hero: the dust, the hero's nav, the headline, and the drawn MacBook below it (mockups/index.html 518–651).
+// Every word of the headline and the sub-line is a .w span: the headline reads itself (home.ts), and "Hear it"
+// lights the words as Voisynk's voice says them. Styled in home.css.
+import { facts } from "../../data/facts";
+import { hero } from "../../data/hero";
+import MacBook from "./MacBook.astro";
+
+const words = (text: string) => text.split(" ");
+const links = [
+  { href: "#how", text: "How it works" },
+  { href: "#features", text: "Features" },
+  { href: "#privacy", text: "Privacy" },
+  { href: "#faq", text: "FAQ" },
+  { href: "/help/", text: "Help" },
+  { href: facts.repo, text: "GitHub" },
+];
+---
+<header class="hero">
+  <canvas id="dust" aria-hidden="true"></canvas>
+  <div class="wrap nav">
+    <a class="logo" href="/"><img src="/mac/voisynk.png" alt="" />Voisynk</a>
+    <nav aria-label="Main">
+      {links.map((l) => <a href={l.href}>{l.text}</a>)}
+      <button class="theme" type="button" id="theme-cycle" aria-label="Appearance: match the system"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" /></svg></button>
+      <a class="cta" href={facts.download}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11" /><path d="m7 10.5 5 5 5-5" /><path d="M5 20h14" /></svg>Download</a>
+    </nav>
+  </div>
+
+  <div class="wrap hero-copy">
+    <h1 id="headline">{[hero.line1, hero.line2].map((line, n) => (
+      <span class={n === 0 ? "l1" : "l2"}>{words(line).map((w, i) => <>{i > 0 && " "}<span class="w">{w}</span></>)}</span>
+    ))}</h1>
+    <p class="sub" id="hero-sub">{words(hero.sub).map((w, i) => <>{i > 0 && " "}<span class="w">{w}</span></>)}</p>
+    <div class="buttons">
+      <a class="btn btn-primary" href={facts.download}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11" /><path d="m7 10.5 5 5 5-5" /><path d="M5 20h14" /></svg>Download for Mac</a>
+      <button class="btn btn-ghost" type="button" id="hear"><span class="play"><svg viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M7 4.5v15l13-7.5z" /></svg></span><span id="hear-label">Hear it</span></button>
+    </div>
+    <p class="fine"><span>Free</span><span>{facts.macos}</span><span>{facts.chip}</span></p>
+  </div>
+
+  <MacBook />
+</header>
