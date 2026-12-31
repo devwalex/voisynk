@@ -231,7 +231,7 @@ a.chip { text-decoration: none; }
 
 
 @media (max-width: 900px) {
-  .doc { grid-template-columns: 1fr; }
+  .doc { grid-template-columns: minmax(0, 1fr); }
   .toc { position: static; }
   .toc ol { display: flex; flex-wrap: wrap; gap: 4px; }
   .cards3, .legend, .short ul { grid-template-columns: 1fr; }
@@ -240,4 +240,6 @@ a.chip { text-decoration: none; }
   .release .when { position: static; }
   .upd { grid-template-columns: 1fr; }
 }
-
+/* the drawn reading bar is wider than a phone's column: draw it smaller there */
+@media (max-width: 480px) { .rb { zoom: .76; } }
+@media (max-width: 370px) { .rb { zoom: .66; } }
