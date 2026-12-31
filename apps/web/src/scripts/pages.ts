@@ -56,14 +56,17 @@ reads();
 
 /* contents: sections read, the one being read, and the ones still to come */
 (() => {
-  const links = [...document.querySelectorAll<HTMLAnchorElement>(".toc a[href^='#']")];
-  if (!links.length) return;
-  const secs = links.map((a) => document.querySelector(a.getAttribute("href")!)!);
+  const pairs = [...document.querySelectorAll<HTMLAnchorElement>(".toc a[href^='#']")]
+    .map((a) => [a, document.querySelector(a.getAttribute("href") ?? "")] as const)
+    .filter((p): p is readonly [HTMLAnchorElement, Element] => !!p[1]);
+  if (!pairs.length) return;
+  const links = pairs.map((p) => p[0]);
+  const secs = pairs.map((p) => p[1]);
   function update() {
     const line = innerHeight * 0.3; let cur = 0;
     secs.forEach((s, i) => { if (s.getBoundingClientRect().top < line) cur = i; });
     if (innerHeight + scrollY >= document.body.scrollHeight - 4) cur = secs.length - 1;
-    links.forEach((a, i) => { a.classList.toggle("read", i < cur); a.classList.toggle("now", i === cur); a.toggleAttribute("aria-current", i === cur); });
+    links.forEach((a, i) => { a.classList.toggle("read", i < cur); a.classList.toggle("now", i === cur); if (i === cur) a.setAttribute("aria-current", "location"); else a.removeAttribute("aria-current"); });
   }
-  addEventListener("scroll", update, { passive: true }); update();
+  addEventListener("scroll", update, { passive: true }); addEventListener("resize", update, { passive: true }); update();
 })();

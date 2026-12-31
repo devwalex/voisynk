@@ -87,6 +87,8 @@
 
 /* Privacy */
 .short { margin: 0 0 8px; border-radius: 24px; padding: 28px 30px; background: #050a19; color: rgba(255,255,255,.78); position: relative; overflow: hidden; }
+/* a visible edge for the dark box on the dark page */
+.short { border: 1px solid #16213a; }
 .short::after { content: ""; position: absolute; width: 420px; height: 420px; right: -160px; top: -220px; background: radial-gradient(circle, rgba(11,130,251,.5), transparent 65%); pointer-events: none; }
 .short h2 { color: #fff !important; font-size: 24px !important; margin-bottom: 14px !important; }
 .short ul { list-style: none; padding: 0 !important; margin: 0 !important; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 26px; position: relative; z-index: 1; }
@@ -101,8 +103,8 @@
 .trips small { display: block; font-size: 13.5px; color: var(--ink-3); }
 .holds { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
 .holds span { padding: 5px 11px; border-radius: 999px; background: var(--seg-bg); font-size: 13.5px; font-weight: 550; color: var(--ink); }
+.prose .after-holds { margin-top: 16px; }
 .holds span.no { text-decoration: line-through; color: var(--ink-3); }
-.todo { display: inline-block; padding: 1px 7px; border-radius: 6px; background: #fff3c4; color: #7a5800; font-size: 12.5px; font-weight: 650; }
 
 
 @media (max-width: 900px) {
@@ -116,4 +118,3 @@
   .upd { grid-template-columns: 1fr; }
 }
 
-.short { border: 1px solid #16213a; }
