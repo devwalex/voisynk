@@ -112,11 +112,14 @@ a.chip { text-decoration: none; }
 .rcard { border-radius: 24px; background: var(--card); border: 1px solid var(--line); padding: 28px 30px; }
 .rcard h2 { margin: 0 0 6px; font-size: 26px; letter-spacing: -0.025em; color: var(--ink); }
 .rcard > p { margin: 0 0 18px; }
-.rcard ul { list-style: none; margin: 0; padding: 0; }
+.rcard ul, .rcard ol { list-style: none; margin: 0; padding: 0; }
 .rcard li { position: relative; padding: 14px 0 14px 34px; border-top: 1px solid var(--line); }
 .rcard li:first-child { border-top: 0; }
 .rcard li::before { content: ""; position: absolute; left: 4px; top: 21px; width: 12px; height: 12px; border-radius: 4px; background: color-mix(in srgb, var(--mark) 70%, transparent); }
-.rcard li b { color: var(--ink); font-weight: 600; }
+.rcard li strong, .rcard li b { color: var(--ink); font-weight: 600; }
+.rcard li a, .rcard p a { color: var(--link); text-decoration: none; font-weight: 550; }
+.rcard li a:hover, .rcard p a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.rcard code { font: 500 .86em/1.4 ui-monospace, "SF Mono", Menlo, monospace; padding: 2px 6px; border-radius: 6px; background: var(--seg-bg); color: var(--ink); white-space: nowrap; }
 .rcard .foot2 { display: flex; flex-wrap: wrap; gap: 10px 20px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14.5px; }
 .rcard .foot2 a { color: var(--link); text-decoration: none; font-weight: 600; }
 .upd { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; align-items: center; margin-top: 24px; padding: 28px 30px; border-radius: 24px; background: var(--feat-out); border: 1px solid var(--line); }
