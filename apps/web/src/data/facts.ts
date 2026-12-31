@@ -13,6 +13,8 @@ export const facts = {
   uninstallCommand: `curl -fsSL ${releases}/uninstall.sh | bash`,
   downloadSize: "about 32 MB",
   voiceSize: "about 600 MB",
+  // The speech model alone, as Settings → Voice shows it (apps/desktop/src/settings/models.ts); voiceSize is the whole first download, the model plus what it runs on.
+  modelSize: "330 MB",
   freeSpace: "about 1.5 GB",
   macos: "macOS 15.2 or later",
   chip: "Apple Silicon (M1 or later)",

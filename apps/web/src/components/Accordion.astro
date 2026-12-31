@@ -13,14 +13,14 @@ const answerId = (item: Props["items"][number], i: number) => `${variant}-${item
   <div class="faq2">
     {items.map((item, i) => (
       <div id={item.id}>
-        <div class="qa"><h3><button type="button" aria-expanded="false" aria-controls={answerId(item, i)}>{item.q}<span class="pm" aria-hidden="true"></span></button></h3><div class="a" id={answerId(item, i)} role="region"><div><div class="in" set:html={item.a} /></div></div></div>
+        <div class="qa"><h3><button type="button" aria-expanded="false" aria-controls={answerId(item, i)}>{item.q}<span class="pm" aria-hidden="true"></span></button></h3><div class="a" id={answerId(item, i)}><div><div class="in" set:html={item.a} /></div></div></div>
       </div>
     ))}
   </div>
 ) : (
   <div class="faq">
     {items.map((item, i) => (
-      <div class="qa"><h3><button type="button" aria-expanded="false" aria-controls={answerId(item, i)}>{item.q}<span class="pm" aria-hidden="true"></span></button></h3><div class="a" id={answerId(item, i)} role="region"><div set:html={item.a} /></div></div>
+      <div class="qa"><h3><button type="button" aria-expanded="false" aria-controls={answerId(item, i)}>{item.q}<span class="pm" aria-hidden="true"></span></button></h3><div class="a" id={answerId(item, i)}><div set:html={item.a} /></div></div>
     ))}
   </div>
 )}

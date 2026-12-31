@@ -2,6 +2,7 @@
 // The reading bar drawn with numbers, and the legend that names each part. Hovering one lights
 // the other (scripts/pages.ts). From the Help "bar" section of mockups/build_pages.py.
 import { facts } from "../data/facts";
+import { numberWord } from "../lib/words";
 const first = facts.speeds[0];
 const last = facts.speeds[facts.speeds.length - 1];
 const chev = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2.4", style: "width:11px;height:11px" } as const;
@@ -18,10 +19,10 @@ const line = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stro
   </div>
 </div>
 <ul class="legend" id="legend">
-  <li data-n="1"><span class="n">1</span><span><b>Previous sentence</b>. Or press <span class="k">←</span></span></li>
-  <li data-n="2"><span class="n">2</span><span><b>Play</b> and <b>Pause</b></span></li>
-  <li data-n="3"><span class="n">3</span><span><b>Next sentence</b>. Or press <span class="k">→</span></span></li>
-  <li data-n="4"><span class="n">4</span><span><b>Stop</b> reading</span></li>
-  <li data-n="5"><span class="n">5</span><span><b>Speed</b>, from {first} to {last}</span></li>
-  <li data-n="6"><span class="n">6</span><span><b>Voice</b>: one of {["zero","one","two","three","four","five","six"][facts.voices.length]}</span></li>
+  <li tabindex="0" data-n="1"><span class="n">1</span><span><b>Previous sentence</b>. Or press <span class="k">←</span></span></li>
+  <li tabindex="0" data-n="2"><span class="n">2</span><span><b>Play</b> and <b>Pause</b></span></li>
+  <li tabindex="0" data-n="3"><span class="n">3</span><span><b>Next sentence</b>. Or press <span class="k">→</span></span></li>
+  <li tabindex="0" data-n="4"><span class="n">4</span><span><b>Stop</b> reading</span></li>
+  <li tabindex="0" data-n="5"><span class="n">5</span><span><b>Speed</b>, from {first} to {last}</span></li>
+  <li tabindex="0" data-n="6"><span class="n">6</span><span><b>Voice</b>: one of {numberWord(facts.voices.length)}</span></li>
 </ul>
