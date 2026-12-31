@@ -1,8 +1,7 @@
 // Copy buttons. "Copied" only when the browser really copied; otherwise the text is selected so
 // ⌘C works. The live region next to the button says what happened.
-import { wait } from "./util";
-
 export function setupCopy(root: ParentNode = document) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   root.querySelectorAll<HTMLButtonElement>(".copy").forEach((b) => b.addEventListener("click", async () => {
     const field = b.parentElement;
     const say = field?.querySelector(".visually-hidden");
@@ -14,7 +13,7 @@ export function setupCopy(root: ParentNode = document) {
     }
     b.textContent = ok ? "Copied" : "Press ⌘C"; b.classList.toggle("done", ok);
     if (say) say.textContent = ok ? "Copied" : "Press Command C to copy";
-    await wait(ok ? 1500 : 2500);
-    b.textContent = "Copy"; b.classList.remove("done"); if (say) say.textContent = "";
+    clearTimeout(timer);
+    timer = setTimeout(() => { b.textContent = "Copy"; b.classList.remove("done"); if (say) say.textContent = ""; }, ok ? 1500 : 2500);
   }));
 }

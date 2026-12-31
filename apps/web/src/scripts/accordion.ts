@@ -27,10 +27,12 @@ export function setupAccordions(root: ParentNode = document) {
   );
   // arriving by an address (#q-shortcut), now or later, opens its question
   const fromHash = () => {
-    const id = decodeURIComponent(location.hash.slice(1));
+    let id: string;
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
     if (!id) return;
     const el = document.getElementById(id);
-    const q = el?.closest(".qa") ?? el?.querySelector(".qa");
+    // only a question's own address (its wrapper, or its answer) opens it; a section just scrolls
+    const q = el?.closest(".qa") ?? (el?.matches(".faq2 > div") ? el.querySelector(".qa") : null);
     if (!el || !q || !root.contains(q)) return;
     open(q);
     el.scrollIntoView({ behavior: reduce ? "instant" : "smooth", block: "start" });
