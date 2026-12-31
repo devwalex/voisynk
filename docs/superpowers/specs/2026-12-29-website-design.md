@@ -22,19 +22,18 @@ Every page shares the theme (light, dark, or the system's, default system), the 
 
 ## 2. What has changed since the mockups
 
-These win over the mockups:
+The committed mockups were already updated for the notarized release (the Apple Developer account was approved on 2026-12-23, and releases are signed and notarized since PR #40):
+- **No Open Anyway guide.** The Open Anyway material added on 2026-12-22 is gone.
+- **Home, "Ready in a few minutes".** It has four steps, in a 2×2 grid. Step 2, "Open it", shows macOS's own "“Voisynk” is an app downloaded from the Internet. Are you sure you want to open it?" dialog, with Open and Cancel.
+- **Help's install steps.** They say the same: click Open.
+- **Uninstalling.** It's in the Home FAQ ("How do I uninstall it?") and in Help: the button in Settings → General, and the one Terminal command, with Copy, for an app that's already deleted (PR #41).
+- **Launch at Startup.** Help's Settings window says "Launch at Startup".
 
-1. **No Open Anyway guide.** The Apple Developer account was approved on 2026-12-23 and releases are now signed and notarized (PR #40). The Open Anyway material added on 2026-12-22 is dropped:
-   - **Home:** "Ready in a few minutes" goes back to **three** steps in three columns. The "Open it, then click Open Anyway" step and the drawn System Settings window go. Step 1 becomes "Download it and drag it into Applications", with the line "The download is about 32 MB. The first time you open it, macOS asks if you're sure: click Open."
-   - **Home FAQ:** "Why does macOS say Voisynk can't be opened?" is removed.
-   - **Help:** the "Opening it the first time" section, its menu entry, its quick card and the "macOS says Voisynk can't be opened" question all go. The quick cards go back to Nothing happens, No highlight on the text and Uninstall Voisynk. Install step 2 says: "Open Voisynk. macOS asks once if you're sure you want to open an app from the internet: click Open. Voisynk then lives in the menu bar at the top of your screen, not in the Dock."
-   - `ss.css` is not carried into the build.
-2. **Uninstalling (PR #41).** Help's "Uninstalling" section is rewritten to match the README:
-   - **The button:** open Settings → General and click **Uninstall…** at the bottom. It removes Voisynk, its voice, its settings and its two permissions, then moves the app to the Trash.
-   - **The command:** for an app that's already deleted, paste `curl -fsSL https://github.com/devwalex/voisynk/releases/latest/download/uninstall.sh | bash` into Terminal, with a Copy button. It runs the same uninstall as the button.
-   - The old list of folders to delete by hand goes.
-   - Help's drawn Settings window gains the "Uninstall" group at the bottom of General: the row "Uninstall Voisynk", the line "Removes Voisynk, its voice and everything it saved." and an "Uninstall…" button.
-3. **Words match the app.** It's "Trash", not "Bin", as in the app and README. It's "Launch at Startup", as renamed in PR #39.
+The build follows the mockups in all of that. These changes win over them:
+
+1. **Only `.ss-alert` from `ss.css` is carried into the build,** as part of the "Open it" step's own styles. The System Settings window and `.oa` pieces go.
+2. **Help's drawn Settings window gains the "Uninstall" group** at the bottom of General, as the app has it: the row "Uninstall Voisynk", the line "Removes Voisynk, its voice and everything it saved." and an "Uninstall…" button.
+3. **Words match the app.** It's "Trash", not "Bin", as in the app and README (Help's uninstall line still says "Bin").
 4. **No mockup notes.** The "Mockup only" boxes go.
 5. **"Hear it" plays Voisynk's real voice** (§5.3), not simulated timing.
 
@@ -44,14 +43,14 @@ These rules hold for every page, and come from the user's standing instructions:
 
 - **Plain words.** No technical words on screen: no Python, no paths except the uninstall command, no error codes.
 - **Not Mac-only in spirit.** Say "Mac" only for today's facts: the download button, the requirements, and macOS's own screens. Otherwise say "your computer" or name nothing ("Voisynk reads any text aloud…").
-- **Facts in one place.** Version, download size, voice size, macOS and chip requirements, shortcuts, voices, speeds and the download address live in `src/data/facts.ts`, and every page reads them from there. A release changes one file.
+- **Facts in one place.** Version, download size, voice size, macOS and chip requirements, shortcuts, voices, speeds and the download address live in `src/data/facts.ts`, and every page reads them from there. The version is read from `apps/desktop/src-tauri/tauri.conf.json` at build time, so a release changes nothing in the site; other facts change in `facts.ts` alone.
 - **Honest.** Nothing claims what the app doesn't do. When a fact changes in the app, the site changes in the same pull request or the next one.
 
 ## 4. How it's built
 
-- **Astro, static output.** Use the current Astro 5 release and Astro's own TypeScript, with no UI framework. The interactive parts are small `<script>` blocks inside their components.
+- **Astro, static output.** Use the current Astro release (7.x), with no UI framework. `astro check` needs TypeScript 5 or 6, so `apps/web` pins TypeScript 6 for itself; the rest of the repo stays on 7. The interactive parts are small `<script>` blocks inside their components.
 - **Workspace.** `apps/web` joins the root `package.json` workspaces. Its scripts are `dev`, `build`, `preview`, `test` (Vitest) and `typecheck` (`astro check`), so the root `npm test` and `npm run typecheck` cover it.
-- **Styles.** One global stylesheet holds the tokens and base (from `site.css`), plus each component's own scoped `<style>`. The colour tokens are the mockups', with the contrast fixes from 2026-12-22:
+- **Styles.** Three global stylesheets mirror the mockups: `base.css` (tokens, base, keycaps, buttons, nav, footer: from `site.css`), `home.css` (the home page's own styles) and `pages.css` (Help, What's new, Privacy, 404). They're global, not per-component scoped `<style>`, because the scenes' scripts create elements at run time (highlight marks, hints, keycaps), and scoped styles don't reach those. The colour tokens are the mockups', with the contrast fixes from 2026-12-22:
   - `--ink-3` is `#5c6578` in light mode.
   - `--link` is `#0054df` in light mode and `#0b82fb` in dark mode.
   - Button and window shadows are neutral, not blue.
@@ -72,7 +71,7 @@ These are the parts the mockups repeat. Each one is built once.
 | `Toc` | Help, Privacy | the place marker: read, now (yellow) or unread |
 | `Accordion` | Home FAQ, Help problems | the button accordion with the grid-rows animation (the Safari fix), one component for both |
 | `MacBook` | Home hero | menu bar, Dock, Notes and Preview windows, reading bar, the three looping scenes |
-| `Steps` | Home | the three install windows |
+| `Steps` | Home | the four install windows |
 | `Features` | Home | the six live cards |
 | `Film` | Home | poster, then the YouTube player on click |
 | `Keys` | Home, Help | the drawn keycaps (Option ⌥, Shift ⇧, Space) |
@@ -84,7 +83,7 @@ These are the parts the mockups repeat. Each one is built once.
 2. **Motion.** Sections fade up once as they come into view. The hero scenes, Dock bounce, install steps and feature cards animate only while on screen. With Reduce Motion on, everything shows its finished state: no loops, no fades, and the hero shows scene 1 with the highlight resting on a word.
 3. **"Hear it".** The button plays the headline and sub-line in Voisynk's own voice, while the words highlight in step with it.
    - **Audio and timings.** Both are made once with `experiments/day3-timing/speech/generate.py`, using the Heart voice (`af_heart`) at 1×. That script writes a WAV and a JSON file of word timings.
-   - **Files.** The WAV is converted to AAC (`.m4a`, with macOS's `afconvert`) and kept small, under about 300 KB. The audio and timings are committed in `apps/web/src/assets/hero/`.
+   - **Files.** The WAV is converted to AAC (`.m4a`, with macOS's `afconvert`) and kept small, under about 300 KB. The audio is committed as `apps/web/public/hero/hero.m4a`, so it's fetched only when asked for. The timings are committed as `apps/web/src/data/hero-words.json`, which the page imports.
    - **Regenerating.** `apps/web/scripts/hero-voice.sh` makes them again whenever the hero's words change.
    - **Loading.** The audio loads only when the button is pressed.
    - **Stopping.** Pressing it again stops the audio. If the audio can't play, the button says "Couldn't play the voice" for a few seconds and nothing else changes.
