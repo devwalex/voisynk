@@ -39,6 +39,8 @@
 .nav .cta:hover { background: var(--btn-bg) !important; transform: translateY(-1px); }
 
 .hero-copy { position: relative; z-index: 2; text-align: center; padding-top: clamp(56px, 10vh, 104px); }
+/* the skip link's target: it takes focus (tabindex=-1, for Safari) but draws no ring around the whole block */
+.hero-copy:focus { outline: none; }
 h1 { margin: 0 auto; font-size: clamp(2.6rem, 7vw, 5.75rem); line-height: 1.02; letter-spacing: -0.04em; font-weight: 700; }
 h1 .l1, h1 .l2 { display: block; }
 h1 .l2 { color: var(--hero-l2); }

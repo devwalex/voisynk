@@ -28,7 +28,7 @@ const links = [
     </nav>
   </div>
 
-  <div class="wrap hero-copy" id="main">
+  <div class="wrap hero-copy" id="main" tabindex="-1">
     <h1 id="headline">{[hero.line1, hero.line2].map((line, n) => (
       <span class={n === 0 ? "l1" : "l2"}>{words(line).map((w, i) => <>{i > 0 && " "}<span class="w">{w}</span></>)}</span>
     ))}</h1>

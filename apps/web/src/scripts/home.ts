@@ -207,7 +207,7 @@ let current = 0, started = false;
 /** Why the loop is held still: the hero is off screen, the page is hidden, or keyboard focus is on the buttons. */
 const holds = new Set<"away" | "hidden" | "keys">();
 /** The scene drawn still, as reduced motion shows it. */
-function still(n: number) { resetAll(); el("notes").classList.toggle("hide", n === 1); el("preview").classList.toggle("hide", n !== 1); rbar.classList.add("show"); mark(n === 1 ? photo : notes, n === 2 ? 30 : 6); }
+function still(n: number) { resetAll(); cursor.classList.remove("show"); el("notes").classList.toggle("hide", n === 1); el("preview").classList.toggle("hide", n !== 1); rbar.classList.add("show"); mark(n === 1 ? photo : notes, n === 2 ? 30 : 6); }
 function go(n: number) {
   const id = ++run; current = n; started = true;
   tabs.forEach((t, i) => { t.setAttribute("aria-pressed", String(i === n)); t.querySelector<HTMLElement>(".prog")!.style.transform = "scaleX(0)"; });
@@ -223,19 +223,23 @@ function hold(why: "away" | "hidden" | "keys") {
   if (why !== "keys") dustMoves(false);
   if (reduce) return;
   run++; trayReading(false); // the scene stops where it is
+  // keyboard focus gets a clean frame: the current scene drawn still, not a half-open menu or a part-filled bar
+  if (why === "keys" && started) { tabs.forEach((t) => (t.querySelector<HTMLElement>(".prog")!.style.transform = "scaleX(0)")); still(current); }
 }
 function release(why: "away" | "hidden" | "keys") {
   if (!holds.delete(why)) return;
   if (!holds.has("away") && !holds.has("hidden")) dustMoves(true);
   if (!reduce && !holds.size && started) go(current); // the scene starts again
 }
-tabs.forEach((t, i) => t.addEventListener("click", () => go(i)));
+// A press plays its scene, by mouse or by keyboard (Enter or Space): it ends the keyboard hold without
+// restarting the old scene first. The hold then covers only tabbing across the buttons.
+tabs.forEach((t, i) => t.addEventListener("click", () => { holds.delete("keys"); go(i); }));
 document.fonts.ready.then(() => { if (!started) go(0); });
 // held while the hero is off screen or the page is hidden, and while keyboard focus is on the buttons
 new IntersectionObserver(([e]) => (e.isIntersecting ? release("away") : hold("away"))).observe(document.querySelector(".hero")!);
 document.addEventListener("visibilitychange", () => (document.hidden ? hold("hidden") : release("hidden")));
 const tabGroup = document.querySelector<HTMLElement>(".tabs")!;
-tabGroup.addEventListener("focusin", (e) => ((e.target as HTMLElement).matches(":focus-visible") ? hold("keys") : release("keys")));
+tabGroup.addEventListener("focusin", (e) => { if ((e.target as HTMLElement).matches(":focus-visible")) hold("keys"); });
 tabGroup.addEventListener("focusout", (e) => { if (!tabGroup.contains(e.relatedTarget as Node | null)) release("keys"); });
 
 /* ---------- headline reads itself ---------- */
