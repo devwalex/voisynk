@@ -1,5 +1,6 @@
 // CHANGELOG.md → the What's new page. A version's heading is "## 0.1.0", optionally followed by
-// " · <date>" (release-lib.mjs's notesFor accepts text after the version too).
+// any text, read as the date after one separator ("· ", "– ", "— " or "- "), as release-lib.mjs's
+// notesFor accepts any text after the version.
 
 export interface Release {
   version: string;
@@ -7,7 +8,8 @@ export interface Release {
   body: string; // the section's Markdown
 }
 
-const HEADING = /^## (\d+\.\d+\.\d+)(?:\s+·\s+(.+?))?\s*$/;
+const HEADING = /^## (\d+\.\d+\.\d+)(?:\s+(.*?))?\s*$/;
+const dateOf = (rest: string | undefined) => rest?.replace(/^[·–—-]\s*/, "").trim() || null;
 
 export function parseChangelog(markdown: string): Release[] {
   const releases: Release[] = [];
@@ -17,11 +19,11 @@ export function parseChangelog(markdown: string): Release[] {
     const body = current.lines.join("\n").trim();
     if (body) releases.push({ version: current.version, date: current.date, body });
   };
-  for (const line of markdown.split("\n")) {
+  for (const line of markdown.split(/\r?\n/)) {
     const m = HEADING.exec(line);
     if (m) {
       finish();
-      current = { version: m[1], date: m[2] ?? null, lines: [] };
+      current = { version: m[1], date: dateOf(m[2]), lines: [] };
     } else if (current) {
       if (line.startsWith("## ")) { finish(); current = null; } // a heading that isn't a version ends the section
       else current.lines.push(line);
