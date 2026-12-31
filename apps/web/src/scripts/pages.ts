@@ -1,15 +1,15 @@
 // The sub-pages' behaviour (Help, What's new, Privacy, Not found). Runs on import; each part
 // runs only where its element exists. From mockups/pages.js.
 
-const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+import { reduce, wait, $ } from "./util";
+
 /** How long the highlight stays on a word. */
 const dur = (t: string) => 140 + 40 * t.length + (/[.,;:?]$/.test(t) ? 220 : 0);
 
 /* Not found: the highlight reads the line and stops on the missing word */
 async function lost() {
-  const h = document.getElementById("lost-line");
-  const gap = document.getElementById("gap");
+  const h = $("lost-line");
+  const gap = $("gap");
   if (!h || !gap) return;
   const out: Element[] = [];
   [...h.childNodes].forEach((n) => {
@@ -38,5 +38,3 @@ async function lost() {
   }
 }
 if (document.querySelector(".lost")) lost();
-
-export {}; // a module, so its names stay its own

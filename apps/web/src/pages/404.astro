@@ -11,12 +11,12 @@ import { facts } from "../data/facts";
   <main id="main">
     <section class="lost"><div>
       <p class="code">404 · Page not found</p>
-      <h1 id="lost-line">We read every page, but this <span class="gap" id="gap" aria-label="missing word"></span> isn’t here.</h1>
+      <h1 id="lost-line">We read every page, but this <span class="gap" id="gap"><span class="visually-hidden">(a missing word)</span></span> isn’t here.</h1>
       <p>The link may be old, or the address may have a typo.</p>
       <div class="buttons"><a class="btn btn-dark" href="/">Go to the home page</a><a class="btn btn-line" href="/help/">Open Help</a></div>
       <div class="links"><a href="/#features">Features</a><a href="/changelog/">What’s new</a><a href="/privacy/">Privacy</a><a href={facts.download}>Download</a></div>
     </div></section>
   </main>
   <Footer variant="compact" />
+  <script>import "../scripts/site.ts"; import "../scripts/pages.ts";</script>
 </Base>
-<script>import "../scripts/site.ts"; import "../scripts/pages.ts";</script>

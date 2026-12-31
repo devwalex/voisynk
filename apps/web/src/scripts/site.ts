@@ -1,18 +1,20 @@
 // What every page shares: the appearance switch, the nav's line, the footer's dust. Runs on import.
 // From mockups/pages.js (the same as mockups/index.html's appearance code).
 
-const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+import { reduce, $ } from "./util";
+
 const all = <T extends Element = HTMLElement>(s: string) => [...document.querySelectorAll<T>(s)];
 
 /* appearance: system by default, light or dark by choice */
 type Theme = "system" | "light" | "dark";
 const order: Theme[] = ["system", "light", "dark"];
 const names: Record<Theme, string> = { system: "match the system", light: "light", dark: "dark" };
-const cycle = document.getElementById("theme-cycle");
+const cycle = $("theme-cycle");
 
 function setTheme(t: Theme) {
   document.documentElement.dataset.theme = t;
-  t === "system" ? localStorage.removeItem("theme") : localStorage.setItem("theme", t);
+  if (t === "system") localStorage.removeItem("theme");
+  else localStorage.setItem("theme", t);
   all(".seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.set === t)));
   cycle?.setAttribute("aria-label", "Appearance: " + names[t]);
 }
@@ -31,7 +33,7 @@ if (nav) addEventListener("scroll", () => nav.classList.toggle("scrolled", scrol
 
 /* dust in the footer */
 (() => {
-  const c = document.getElementById("dust2") as HTMLCanvasElement | null;
+  const c = $("dust2") as HTMLCanvasElement | null;
   const x = c?.getContext("2d");
   if (!c || !x) return;
   let W = 0, H = 0;
@@ -54,5 +56,3 @@ if (nav) addEventListener("scroll", () => nav.classList.toggle("scrolled", scrol
   }
   size(); draw(); addEventListener("resize", size);
 })();
-
-export {}; // a module, so its names stay its own
