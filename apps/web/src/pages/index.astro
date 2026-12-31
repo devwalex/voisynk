@@ -11,8 +11,11 @@ import "../styles/home.css";
   path="/"
 >
   <TopBar />
-  <Hero />
-  <main id="main"></main>
+  {/* The hero is the start of the main content; the skip link lands on its words (#main, in Hero.astro),
+      past the hero's own nav. The sections follow the hero inside <main>. */}
+  <main>
+    <Hero />
+  </main>
   <Footer variant="home" />
   <script>import "../scripts/site.ts"; import "../scripts/home.ts";</script>
 </Base>

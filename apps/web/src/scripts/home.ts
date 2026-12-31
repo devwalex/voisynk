@@ -10,6 +10,7 @@ const el = (id: string) => $(id) as HTMLElement;
 
 /* ---------- dust ---------- */
 function dust(c: HTMLCanvasElement, density: number, top: number) {
+  let frame = 0, on = true;
   const x = c.getContext("2d")!;
   let W = 0, H = 0;
   let dots: { x: number; y: number; r: number; s: number; t: number }[] = [];
@@ -18,6 +19,7 @@ function dust(c: HTMLCanvasElement, density: number, top: number) {
     dots = Array.from({ length: Math.round((W * H) / density) }, () => ({ x: Math.random() * W, y: Math.random() * H * top, r: Math.random() * 1.2 + 0.3, s: Math.random() * 0.15 + 0.03, t: Math.random() * 6.28 }));
   }
   function draw() {
+    frame = 0;
     const rgb = getComputedStyle(c).getPropertyValue("--dust").trim() || "190, 220, 255";
     x.clearRect(0, 0, W, H);
     for (const d of dots) {
@@ -25,11 +27,20 @@ function dust(c: HTMLCanvasElement, density: number, top: number) {
       const o = (0.25 + 0.55 * (Math.sin(d.t) * 0.5 + 0.5)) * (1 - d.y / (H * 1.05));
       x.fillStyle = `rgba(${rgb},${o.toFixed(3)})`; x.beginPath(); x.arc(d.x, d.y, d.r, 0, 6.28); x.fill();
     }
-    if (!reduce) requestAnimationFrame(draw);
+    if (!reduce && on) frame = requestAnimationFrame(draw);
   }
-  size(); draw(); addEventListener("resize", size);
+  size(); draw();
+  // a resize clears the canvas: paint it again if nothing else will (reduced motion, or paused)
+  let later = 0;
+  addEventListener("resize", () => { clearTimeout(later); later = window.setTimeout(() => { size(); if (!frame) draw(); }, 150); });
+  /** Moves the dust, or holds it still. */
+  return (yes: boolean) => {
+    on = yes;
+    if (yes && !frame) draw();
+    if (!yes && frame) { cancelAnimationFrame(frame); frame = 0; }
+  };
 }
-dust(el("dust") as HTMLCanvasElement, 9000, 0.8);
+const dustMoves = dust(el("dust") as HTMLCanvasElement, 9000, 0.8);
 
 /* ---------- scale the 1120×700 screen into the lid ---------- */
 const screen = el("screen"), vp = el("viewport");
@@ -85,11 +96,15 @@ const captions = [
   "Choose Pick from screen in the menu bar, or press Option ⌥ + Shift ⇧ + Space, then draw a box around any text, even in a picture.",
   "While Voisynk is reading, hold Option ⌥ and click any word in the text to jump there. In the panel, just click it.",
 ];
+// Each scene runs under an id; a newer scene (a tab, the loop, a pause) makes it stale. Every wait goes
+// through step(), which stops a stale scene there, so nothing of an old scene reaches the new one.
 let run = 0;
+const stale = Symbol("stale");
+async function step(id: number, ms: number) { await wait(ms); if (id !== run) throw stale; }
 function inScreen(el: Element) { const a = el.getBoundingClientRect(), b = screen.getBoundingClientRect(), s = k(); return { x: (a.left - b.left) / s, y: (a.top - b.top) / s, w: a.width / s, h: a.height / s }; }
-async function moveTo(x: number, y: number, ms = 850) { cursor.style.transitionDuration = ms + "ms"; cursor.style.left = x + "px"; cursor.style.top = y + "px"; await wait(ms + 40); }
+async function moveTo(id: number, x: number, y: number, ms = 850) { cursor.style.transitionDuration = ms + "ms"; cursor.style.left = x + "px"; cursor.style.top = y + "px"; await step(id, ms + 40); }
 function showHint(html: string) { hint.innerHTML = html; hint.classList.add("show"); }
-async function pressKeys() { hint.querySelectorAll(".key").forEach((e) => e.classList.add("down")); await wait(240); hint.querySelectorAll(".key").forEach((e) => e.classList.remove("down")); }
+async function pressKeys(id: number) { hint.querySelectorAll(".key").forEach((e) => e.classList.add("down")); await step(id, 240); hint.querySelectorAll(".key").forEach((e) => e.classList.remove("down")); }
 function selectWords(r: Host, from: number, to: number) {
   r.host.querySelectorAll(".sel-box").forEach((b) => b.remove());
   lineBoxes(r, r.words.slice(from, to)).forEach((l) => { const d = document.createElement("div"); d.className = "sel-box"; Object.assign(d.style, { left: l.l - 1 + "px", top: l.t + "px", width: l.w + 6 + "px", height: l.h + "px" }); r.host.append(d); });
@@ -97,29 +112,27 @@ function selectWords(r: Host, from: number, to: number) {
 const clearSel = (r: Host) => r.host.querySelectorAll(".sel-box").forEach((b) => b.remove());
 async function useMenu(item: "read" | "pick", id: number) {
   const t = inScreen(tray);
-  await moveTo(t.x + t.w / 2, t.y + t.h / 2); if (id !== run) return false;
+  await moveTo(id, t.x + t.w / 2, t.y + t.h / 2);
   tray.classList.add("press");
   Object.assign(menu.style, { left: t.x + t.w - 250 + 8 + "px" }); menu.classList.add("show");
-  await wait(350);
+  await step(id, 350);
   const it = menu.querySelector(`[data-item="${item}"]`)!, p = inScreen(it);
-  await moveTo(p.x + 70, p.y + p.h / 2, 500); if (id !== run) return false;
+  await moveTo(id, p.x + 70, p.y + p.h / 2, 500);
   it.classList.add("hl");
   showHint(item === "read" ? `<span>or press</span>${KEY.option}<span class="plus">+</span>${KEY.space}` : `<span>or press</span>${KEY.option}<span class="plus">+</span>${KEY.shift}<span class="plus">+</span>${KEY.space}`);
-  await wait(1100); if (id !== run) return false;
+  await step(id, 1100);
   it.classList.remove("hl"); menu.classList.remove("show"); tray.classList.remove("press");
-  await wait(150);
-  return true;
+  await step(id, 150);
 }
 async function read(r: Host, from: number, id: number, prog: (f: number) => void, jump?: () => number | null) {
+  if (id !== run) throw stale;
   rbar.classList.add("show"); trayReading(true);
   const total = r.words.slice(from).reduce((a, w) => a + dur(w.textContent), 0); let done = 0, used = false;
   for (let i = from; i < r.words.length; i++) {
-    if (id !== run) return false;
     const j = jump && !used ? jump() : null;
     if (j !== null && j !== undefined && j > i) { used = true; i = j; }
-    mark(r, i); const d = dur(r.words[i].textContent); await wait(d); done += d; prog(Math.min(0.97, 0.35 + (0.6 * done) / total));
+    mark(r, i); const d = dur(r.words[i].textContent); await step(id, d); done += d; prog(Math.min(0.97, 0.35 + (0.6 * done) / total));
   }
-  return true;
 }
 /* the menu-bar glyph: idle, or cycling reading-1/2/3 about every 180 ms */
 const trayBars = [...document.querySelectorAll<SVGRectElement>("#tray rect")]; let trayTimer = 0;
@@ -140,65 +153,90 @@ async function scene(n: number, id: number, prog: (f: number) => void) {
   el("dock-preview").classList.toggle("on", n === 1);
   if (n === 1 && !reduce) { const d = el("dock-preview"); d.classList.remove("bounce"); void d.offsetWidth; d.classList.add("bounce"); }
   cursor.classList.add("show");
-  await wait(600); if (id !== run) return;
+  await step(id, 600);
   if (n === 0) {
     const first = inScreen(notes.words[0]);
-    await moveTo(first.x - 2, first.y + 6, 700); if (id !== run) return;
+    await moveTo(id, first.x - 2, first.y + 6, 700);
     const N = notes.words.length;
     for (let i = 1; i <= N; i++) {
-      if (id !== run) return;
       selectWords(notes, 0, i);
       const w = inScreen(notes.words[i - 1]); cursor.style.transitionDuration = "40ms"; cursor.style.left = w.x + w.w + "px"; cursor.style.top = w.y + 6 + "px";
-      await wait(28);
+      await step(id, 28);
     }
-    prog(0.12); await wait(300);
-    if (!(await useMenu("read", id))) return;
+    prog(0.12); await step(id, 300);
+    await useMenu("read", id);
     prog(0.3); clearSel(notes); hint.classList.remove("show");
-    await moveTo(700, 600, 600);
-    if (!(await read(notes, 0, id, prog))) return;
+    await moveTo(id, 700, 600, 600);
+    await read(notes, 0, id, prog);
   } else if (n === 1) {
-    if (!(await useMenu("pick", id))) return;
+    await useMenu("pick", id);
     prog(0.15); hint.classList.remove("show");
     const p = inScreen(el("photo")), L = p.x - 14, T = p.y - 14, W = p.w + 28, H = p.h + 28;
-    await moveTo(L, T, 700); if (id !== run) return;
+    await moveTo(id, L, T, 700);
     crop.classList.add("show");
-    for (let f = 0; f <= 1.0001; f += 0.04) { if (id !== run) return; Object.assign(crop.style, { left: L + "px", top: T + "px", width: W * f + "px", height: H * f + "px" }); cursor.style.transitionDuration = "30ms"; cursor.style.left = L + W * f + "px"; cursor.style.top = T + H * f + "px"; await wait(26); }
-    prog(0.3); await wait(250); crop.classList.remove("show");
-    await moveTo(760, 620, 600);
-    if (!(await read(photo, 0, id, prog))) return;
+    for (let f = 0; f <= 1.0001; f += 0.04) { Object.assign(crop.style, { left: L + "px", top: T + "px", width: W * f + "px", height: H * f + "px" }); cursor.style.transitionDuration = "30ms"; cursor.style.left = L + W * f + "px"; cursor.style.top = T + H * f + "px"; await step(id, 26); }
+    prog(0.3); await step(id, 250); crop.classList.remove("show");
+    await moveTo(id, 760, 620, 600);
+    await read(photo, 0, id, prog);
   } else {
     // already reading from the top…
     const start = notes.words.findIndex((w) => w.textContent === "With"), w = inScreen(notes.words[start]);
     cursor.style.left = "700px"; cursor.style.top = "610px";
     let jumped = false;
     const reading = read(notes, 0, id, prog, () => (jumped ? start : null));
-    await wait(2600); if (id !== run) return;
+    reading.catch(() => {}); // a stale read is awaited below, or dropped with the scene
+    await step(id, 2600);
     // …then Option-click a word further on, and it reads from there
-    await moveTo(w.x + 12, w.y + 9, 900); if (id !== run) return;
+    await moveTo(id, w.x + 12, w.y + 9, 900);
     showHint(`<span>hold</span>${KEY.option}<span class="plus">+</span><span>click a word</span>`);
-    await wait(500); await pressKeys(); jumped = true;
-    cursor.classList.add("click"); await wait(180); cursor.classList.remove("click");
-    await wait(700); hint.classList.remove("show");
-    await moveTo(760, 610, 700);
-    if (!(await reading)) return;
+    await step(id, 500); await pressKeys(id); jumped = true;
+    cursor.classList.add("click"); await step(id, 180); cursor.classList.remove("click");
+    await step(id, 700); hint.classList.remove("show");
+    await moveTo(id, 760, 610, 700);
+    await reading;
   }
-  prog(1); await wait(1200);
-  if (id !== run) return;
+  prog(1); await step(id, 1200);
   unmark(n === 1 ? photo : notes); rbar.classList.remove("show"); trayReading(false);
-  await wait(500);
-  if (id === run) go((n + 1) % 3);
+  await step(id, 500);
+  go((n + 1) % 3);
 }
+
+/* the scene buttons: plain toggles, one pressed */
 const tabs = [...document.querySelectorAll<HTMLElement>(".tabs button")];
+let current = 0, started = false;
+/** Why the loop is held still: the hero is off screen, the page is hidden, or keyboard focus is on the buttons. */
+const holds = new Set<"away" | "hidden" | "keys">();
+/** The scene drawn still, as reduced motion shows it. */
+function still(n: number) { resetAll(); el("notes").classList.toggle("hide", n === 1); el("preview").classList.toggle("hide", n !== 1); rbar.classList.add("show"); mark(n === 1 ? photo : notes, n === 2 ? 30 : 6); }
 function go(n: number) {
-  const id = ++run;
-  tabs.forEach((t, i) => { t.setAttribute("aria-selected", String(i === n)); t.querySelector<HTMLElement>(".prog")!.style.transform = "scaleX(0)"; });
+  const id = ++run; current = n; started = true;
+  tabs.forEach((t, i) => { t.setAttribute("aria-pressed", String(i === n)); t.querySelector<HTMLElement>(".prog")!.style.transform = "scaleX(0)"; });
   el("caption").textContent = captions[n];
   const bar = tabs[n].querySelector<HTMLElement>(".prog")!;
-  if (reduce) { resetAll(); el("notes").classList.toggle("hide", n === 1); el("preview").classList.toggle("hide", n !== 1); rbar.classList.add("show"); mark(n === 1 ? photo : notes, n === 2 ? 30 : 6); return; }
-  scene(n, id, (f) => { if (id === run) bar.style.transform = `scaleX(${f})`; });
+  if (reduce || holds.has("keys")) { still(n); return; }
+  if (holds.size) return; // off screen: it plays when it's back
+  scene(n, id, (f) => { if (id === run) bar.style.transform = `scaleX(${f})`; }).catch((e) => { if (e !== stale) throw e; });
+}
+function hold(why: "away" | "hidden" | "keys") {
+  if (holds.has(why)) return;
+  holds.add(why);
+  if (why !== "keys") dustMoves(false);
+  if (reduce) return;
+  run++; trayReading(false); // the scene stops where it is
+}
+function release(why: "away" | "hidden" | "keys") {
+  if (!holds.delete(why)) return;
+  if (!holds.has("away") && !holds.has("hidden")) dustMoves(true);
+  if (!reduce && !holds.size && started) go(current); // the scene starts again
 }
 tabs.forEach((t, i) => t.addEventListener("click", () => go(i)));
-document.fonts.ready.then(() => go(0));
+document.fonts.ready.then(() => { if (!started) go(0); });
+// held while the hero is off screen or the page is hidden, and while keyboard focus is on the buttons
+new IntersectionObserver(([e]) => (e.isIntersecting ? release("away") : hold("away"))).observe(document.querySelector(".hero")!);
+document.addEventListener("visibilitychange", () => (document.hidden ? hold("hidden") : release("hidden")));
+const tabGroup = document.querySelector<HTMLElement>(".tabs")!;
+tabGroup.addEventListener("focusin", (e) => ((e.target as HTMLElement).matches(":focus-visible") ? hold("keys") : release("keys")));
+tabGroup.addEventListener("focusout", (e) => { if (!tabGroup.contains(e.relatedTarget as Node | null)) release("keys"); });
 
 /* ---------- headline reads itself ---------- */
 // Hero.astro renders the headline's words as .w spans; "Hear it" reads them again.

@@ -1,6 +1,7 @@
 ---
 // The drawn MacBook and its three scenes (mockups/index.html 544–650). The laptop is a picture: hidden from
-// screen readers, with one sentence in its place. The scene tabs below it are real buttons. home.ts scales the
+// screen readers, with one sentence in its place. The scene buttons below it are real buttons, one
+// pressed at a time (plain toggles, not a tab list: the scenes are a picture, not panels). home.ts scales the
 // 1120×700 screen into the lid and plays the scenes; styled in home.css.
 ---
 <div class="wrap stage" id="how">
@@ -104,10 +105,10 @@
     </div>
     <div class="base"></div>
   </div>
-  <div class="tabs" role="tablist" aria-label="Ways to read">
-    <button role="tab" aria-selected="true" data-scene="0">Read a selection<span class="prog"></span></button>
-    <button role="tab" aria-selected="false" data-scene="1">Pick text off the screen<span class="prog"></span></button>
-    <button role="tab" aria-selected="false" data-scene="2">Jump to any word<span class="prog"></span></button>
+  <div class="tabs" role="group" aria-label="Ways to read">
+    <button type="button" aria-pressed="true" data-scene="0">Read a selection<span class="prog"></span></button>
+    <button type="button" aria-pressed="false" data-scene="1">Pick text off the screen<span class="prog"></span></button>
+    <button type="button" aria-pressed="false" data-scene="2">Jump to any word<span class="prog"></span></button>
   </div>
   <p class="caption" id="caption"></p>
 </div>

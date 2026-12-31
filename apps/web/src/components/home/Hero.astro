@@ -1,7 +1,8 @@
 ---
 // The hero: the dust, the hero's nav, the headline, and the drawn MacBook below it (mockups/index.html 518–651).
 // Every word of the headline and the sub-line is a .w span: the headline reads itself (home.ts), and "Hear it"
-// lights the words as Voisynk's voice says them. Styled in home.css.
+// lights the words as Voisynk's voice says them. The page's <main> holds it, and the skip link (#main) lands on
+// its words, past its nav. Styled in home.css.
 import { facts } from "../../data/facts";
 import { hero } from "../../data/hero";
 import MacBook from "./MacBook.astro";
@@ -27,7 +28,7 @@ const links = [
     </nav>
   </div>
 
-  <div class="wrap hero-copy">
+  <div class="wrap hero-copy" id="main">
     <h1 id="headline">{[hero.line1, hero.line2].map((line, n) => (
       <span class={n === 0 ? "l1" : "l2"}>{words(line).map((w, i) => <>{i > 0 && " "}<span class="w">{w}</span></>)}</span>
     ))}</h1>
