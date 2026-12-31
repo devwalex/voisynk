@@ -1,9 +1,10 @@
-// The home page's behaviour, from mockups/index.html's script. Part 1: the hero's dust, the drawn MacBook
-// (its scaling, Voisynk's highlight, the three scenes, the menu-bar glyph, the scene tabs), the headline that
-// reads itself once, the Dock's magnification and the compact top bar. Runs on import, after site.ts (which runs
-// the appearance switch and the theme button's turn).
-
+// The home page's behaviour, from mockups/index.html's script. Runs on import, after site.ts (which runs the
+// appearance switch and the theme button's turn).
+// Part 1 (the hero): the dust, the drawn MacBook (its scaling, Voisynk's highlight, the three scenes, the menu-bar
+// glyph, the scene tabs), the headline that reads itself once, the Dock's magnification and the compact top bar.
+// Part 2 (below the hero): see its own heading further down.
 import { reduce, wait, $ } from "./util";
+import { setupAccordions } from "./accordion";
 
 /** An element the home page always has (Hero.astro, MacBook.astro, TopBar.astro). */
 const el = (id: string) => $(id) as HTMLElement;
@@ -267,3 +268,101 @@ el("hear").addEventListener("click", readHeadline);
 })();
 // a second, compact bar slides in once the hero is gone
 new IntersectionObserver(([e]) => el("topbar").classList.toggle("show", !e.isIntersecting), { rootMargin: "-80px 0px 0px 0px" }).observe(document.querySelector(".hero-copy")!);
+
+/* ======================================================================================================
+   Part 2: everything below the hero (BigRead, Film, Features, Steps, Faq): the paragraph that reads itself
+   as you scroll, the sections rising in, the live feature cards, the film and the FAQ.
+   ====================================================================================================== */
+
+/** Watches an element while it's on screen: on(true) as it arrives, on(false) as it goes. */
+const onScreen = (target: Element, on: (yes: boolean) => void, threshold = 0) =>
+  new IntersectionObserver(([e]) => on(e.isIntersecting), { threshold }).observe(target);
+
+/* ---------- the paragraph reads itself as you scroll ---------- */
+(() => {
+  const p = el("bigread"), ws: HTMLElement[] = [];
+  [...p.childNodes].forEach((n) => {
+    if (n.nodeType === 3) {
+      const f = document.createDocumentFragment();
+      (n.textContent ?? "").split(/(\s+)/).forEach((t) => {
+        if (!t) return;
+        if (/^\s+$/.test(t)) { f.append(t); return; }
+        const w = document.createElement("span"); w.className = "w"; w.textContent = t; f.append(w); ws.push(w);
+      });
+      n.replaceWith(f);
+    } else if (n instanceof HTMLElement) { n.classList.add("w"); ws.push(n); } // a keycap is one word
+  });
+  function update() {
+    const r = p.getBoundingClientRect(), vh = innerHeight;
+    const f = reduce ? 1 : Math.min(1, Math.max(0, (vh * 0.78 - r.top) / (r.height + vh * 0.3)));
+    const n = Math.round(f * ws.length);
+    ws.forEach((w, i) => { w.classList.toggle("lit", i < n); w.classList.toggle("now", i === n - 1 && n < ws.length); });
+  }
+  addEventListener("scroll", update, { passive: true }); addEventListener("resize", update); update();
+})();
+
+/* ---------- sections rise in as they arrive ---------- */
+// base.css hides .reveal only under .js (set in <head>), and shows it at once with reduced motion
+const ro = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("shown"); ro.unobserve(e.target); } }), { threshold: 0.12 });
+document.querySelectorAll(".reveal").forEach((s) => ro.observe(s));
+
+/* ---------- the feature cards ---------- */
+// they light where the pointer is
+document.querySelectorAll<HTMLElement>(".feat").forEach((c) => c.addEventListener("pointermove", (e) => {
+  const r = c.getBoundingClientRect(); c.style.setProperty("--mx", e.clientX - r.left + "px"); c.style.setProperty("--my", e.clientY - r.top + "px");
+}));
+// highlight style and colour, live
+const hwEl = el("hw"), segs = [...el("hlsegs").querySelectorAll<HTMLElement>("button")], dots = [...el("hldots").querySelectorAll<HTMLElement>("button")];
+segs.forEach((b) => b.addEventListener("click", () => { segs.forEach((x) => x.classList.toggle("on", x === b)); hwEl.className = "hw " + (b.dataset.s === "fill" ? "" : b.dataset.s); }));
+dots.forEach((b) => b.addEventListener("click", () => { dots.forEach((x) => x.classList.toggle("on", x === b)); hwEl.style.setProperty("--c", b.style.getPropertyValue("--c")); }));
+// voices: the chosen one carries the waveform
+const voices = el("voices"), wave = voices.querySelector(".wave")!;
+voices.querySelectorAll("li").forEach((li) => li.addEventListener("click", () => { voices.querySelectorAll("li").forEach((x) => x.classList.toggle("on", x === li)); li.append(wave); }));
+// speed: the thumb slides; it also drifts through the speeds on its own, and the shortcut field records a new
+// shortcut over and over; both only while the cards are on screen and the page is seen
+(() => {
+  const bs = [...el("speeds").querySelectorAll<HTMLElement>("button")], th = el("thumb"), krec = el("krec"), feats = document.querySelector(".feats")!;
+  let cur = Number(el("speeds").dataset.start ?? 1), user = false, seen = false, timers: number[] = [];
+  const set = (i: number) => { cur = i; bs.forEach((b, j) => b.classList.toggle("on", j === i)); th.style.transform = `translateX(${i * 54}px)`; };
+  bs.forEach((b, i) => b.addEventListener("click", () => { user = true; set(i); }));
+  set(cur);
+  if (reduce) return;
+  const move = (yes: boolean) => {
+    feats.classList.toggle("in-view", yes);
+    timers.forEach(clearInterval); timers = [];
+    if (!yes) return;
+    timers.push(window.setInterval(() => { if (!user) set((cur + 1) % bs.length); }, 1800));
+    timers.push(window.setInterval(() => krec.classList.toggle("typing"), 1600));
+  };
+  onScreen(feats, (yes) => { seen = yes; move(yes && !document.hidden); });
+  document.addEventListener("visibilitychange", () => move(seen && !document.hidden));
+})();
+
+// the little windows are pictures (aria-hidden): a click on their buttons works, but doesn't take focus
+document.querySelectorAll(".fart button").forEach((b) => b.addEventListener("mousedown", (e) => e.preventDefault()));
+
+/* ---------- the FAQ ---------- */
+// A question's address (/#q-free) shows its section at once, without the rise, so the accordion scrolls to where
+// the question will stay. Registered before setupAccordions, so it runs first on hashchange too.
+const showTarget = () => {
+  let id: string;
+  try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+  const s = id ? document.getElementById(id)?.closest<HTMLElement>(".faq")?.closest<HTMLElement>(".reveal") : null;
+  if (!s || s.classList.contains("shown")) return;
+  s.style.transition = "none"; s.classList.add("shown"); ro.unobserve(s);
+  void s.offsetHeight; s.style.transition = "";
+};
+showTarget(); addEventListener("hashchange", showTarget);
+setupAccordions(document.getElementById("faq") ?? document);
+
+/* ---------- the demo film loads from YouTube only when asked ---------- */
+el("film-play").addEventListener("click", () => {
+  const box = el("film-box"), f = document.createElement("iframe");
+  f.src = `https://www.youtube-nocookie.com/embed/${box.dataset.film}?autoplay=1`;
+  f.title = "Voisynk demo"; f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+  box.replaceChildren(f);
+  f.focus(); // the button is gone: keyboard focus moves to the player
+});
+
+/* ---------- the setup windows move only when on screen ---------- */
+onScreen(el("steps"), (yes) => el("steps").classList.toggle("in-view", yes), 0.3);

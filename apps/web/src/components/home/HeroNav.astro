@@ -1,0 +1,24 @@
+---
+// The hero's nav (mockups/index.html, the hero's .nav): the home page's banner. It sits outside <main>, laid over
+// the top of the hero (.hero-head in home.css), which keeps its room. TopBar.astro repeats it once the hero is gone.
+import { facts } from "../../data/facts";
+
+const links = [
+  { href: "#how", text: "How it works" },
+  { href: "#features", text: "Features" },
+  { href: "#privacy", text: "Privacy" },
+  { href: "#faq", text: "FAQ" },
+  { href: "/help/", text: "Help" },
+  { href: facts.repo, text: "GitHub" },
+];
+---
+<header class="hero-head">
+  <div class="wrap nav">
+    <a class="logo" href="/"><img src="/mac/voisynk.png" alt="" />Voisynk</a>
+    <nav aria-label="Main">
+      {links.map((l) => <a href={l.href}>{l.text}</a>)}
+      <button class="theme" type="button" id="theme-cycle" aria-label="Appearance: match the system"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" /></svg></button>
+      <a class="cta" href={facts.download}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11" /><path d="m7 10.5 5 5 5-5" /><path d="M5 20h14" /></svg>Download</a>
+    </nav>
+  </div>
+</header>

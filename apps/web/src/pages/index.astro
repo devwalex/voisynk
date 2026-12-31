@@ -1,7 +1,14 @@
 ---
 import Base from "../layouts/Base.astro";
 import TopBar from "../components/home/TopBar.astro";
+import HeroNav from "../components/home/HeroNav.astro";
 import Hero from "../components/home/Hero.astro";
+import BigRead from "../components/home/BigRead.astro";
+import Film from "../components/home/Film.astro";
+import Features from "../components/home/Features.astro";
+import PrivacyTiles from "../components/home/PrivacyTiles.astro";
+import Steps from "../components/home/Steps.astro";
+import Faq from "../components/home/Faq.astro";
 import Footer from "../components/Footer.astro";
 import "../styles/home.css";
 ---
@@ -11,10 +18,17 @@ import "../styles/home.css";
   path="/"
 >
   <TopBar />
-  {/* The hero is the start of the main content; the skip link lands on its words (#main, in Hero.astro),
-      past the hero's own nav. The sections follow the hero inside <main>. */}
+  {/* The hero's nav is the banner, laid over the hero's top. <main> starts with the hero, and the skip link
+      lands on its words (#main, in Hero.astro). The sections follow it, as main > section.wrap. */}
+  <HeroNav />
   <main>
     <Hero />
+    <BigRead />
+    <Film />
+    <Features />
+    <PrivacyTiles />
+    <Steps />
+    <Faq />
   </main>
   <Footer variant="home" />
   <script>import "../scripts/site.ts"; import "../scripts/home.ts";</script>

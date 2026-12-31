@@ -22,7 +22,7 @@ const og = new URL("/og.png", facts.site).href;
     <meta name="description" content={description} />
     <link rel="canonical" href={url} />
     {noindex && <meta name="robots" content="noindex" />}
-    <script is:inline>document.documentElement.dataset.theme = localStorage.getItem("theme") || "system";</script>
+    <script is:inline>document.documentElement.dataset.theme = localStorage.getItem("theme") || "system"; document.documentElement.classList.add("js");</script>
     <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/favicon.ico" sizes="48x48" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />

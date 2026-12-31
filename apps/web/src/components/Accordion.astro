@@ -1,7 +1,8 @@
 ---
-// Questions that open one at a time: Help's problems now, the home FAQ in Task 11. Answers are
+// Questions that open and close: Help's problems and the home FAQ. Answers are
 // trusted HTML written in this repo. Each button names its answer (aria-controls). The behaviour
-// is setupAccordions in scripts/accordion.ts. From qa() in mockups/build_pages.py and index.html.
+// is setupAccordions in scripts/accordion.ts. An item's id is its address: on Help it's the question's wrapper,
+// on the home page the question itself. From qa() in mockups/build_pages.py and index.html.
 interface Props {
   items: { id?: string; q: string; a: string }[];
   variant: "help" | "home";
@@ -20,7 +21,7 @@ const answerId = (item: Props["items"][number], i: number) => `${variant}-${item
 ) : (
   <div class="faq">
     {items.map((item, i) => (
-      <div class="qa"><h3><button type="button" aria-expanded="false" aria-controls={answerId(item, i)}>{item.q}<span class="pm" aria-hidden="true"></span></button></h3><div class="a" id={answerId(item, i)}><div set:html={item.a} /></div></div>
+      <div class="qa" id={item.id}><h3><button type="button" aria-expanded="false" aria-controls={answerId(item, i)}>{item.q}<span class="pm" aria-hidden="true"></span></button></h3><div class="a" id={answerId(item, i)}><div set:html={item.a} /></div></div>
     ))}
   </div>
 )}

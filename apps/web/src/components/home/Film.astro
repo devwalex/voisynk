@@ -1,0 +1,14 @@
+---
+// The demo film (mockups/index.html 659–667): a poster until Play is pressed. Nothing loads from YouTube before
+// then (spec §4, §5.4): home.ts swaps in the player for the id in data-film. Styled in home.css.
+import { facts } from "../../data/facts";
+---
+<section class="wrap reveal" id="film">
+  <div class="film-head"><h2>Watch Voisynk read.</h2><p class="lead">A short tour of Voisynk, with sound.</p></div>
+  <div class="film" id="film-box" data-film={facts.film.id}>
+    <img src="/demo.jpg" alt="" width="640" height="360" loading="lazy" decoding="async" />
+    <button class="film-play" type="button" id="film-play"><span class="pi"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg></span>Watch the demo</button>
+    <span class="film-note">Sound on</span>
+  </div>
+  <p class="film-alt">The video loads from YouTube only when you press play. <a href={facts.film.watch}>Open it on YouTube<svg class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5" /><path d="M6 5h5v5" /></svg></a></p>
+</section>

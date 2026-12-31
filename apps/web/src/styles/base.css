@@ -128,8 +128,10 @@ a:hover > .arr { transform: translate(2px, -2px); }
 .foot-col a::after { content: ""; position: absolute; left: 0; right: 0; bottom: 3px; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: right; transition: transform .35s cubic-bezier(.16,1,.3,1); }
 .foot-col a:hover::after { transform: scaleX(1); transform-origin: left; }
 .foot-col a:has(.arr)::after { right: 18px; }
-.reveal { opacity: 0; transform: translateY(24px); transition: opacity .8s cubic-bezier(.16,1,.3,1), transform .8s cubic-bezier(.16,1,.3,1); }
-.reveal.shown { opacity: 1; transform: none; }
+/* sections rise in as they arrive (home.ts adds .shown); hidden only once the page's script runs (.js, set in
+   <head>), so a visitor without it still sees everything */
+.js .reveal { opacity: 0; transform: translateY(24px); transition: opacity .8s cubic-bezier(.16,1,.3,1), transform .8s cubic-bezier(.16,1,.3,1); }
+.js .reveal.shown { opacity: 1; transform: none; }
 .topbar { position: fixed; inset: 0 0 auto; z-index: 40; height: 64px; display: flex; align-items: center; background: color-mix(in srgb, var(--bg) 78%, transparent); -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); border-bottom: 1px solid var(--line); transform: translateY(-100%); transition: transform .45s cubic-bezier(.16,1,.3,1); }
 .topbar.show { transform: none; }
 .topbar .wrap { width: 100%; display: flex; align-items: center; justify-content: space-between; }
@@ -170,7 +172,7 @@ a:hover > .arr { transform: translate(2px, -2px); }
   .foot-grid { grid-template-columns: 1fr 1fr; }
   .foot-brand { grid-column: 1 / -1; }
 }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } .reveal { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } .js .reveal { opacity: 1; transform: none; } }
 
 /* the skip link: off screen until it has focus */
 .skip { position: absolute; left: -999px; }
