@@ -143,7 +143,7 @@ a:hover > .arr { transform: translate(2px, -2px); }
 .topbar .links a.cta .ico { width: 16px; height: 16px; }
 
 /* the bar along the top (Help, What's new, Privacy, Not found) */
-/* (here and in .topbar the -webkit- backdrop-filter comes first: the build's CSS minifier keeps only the last of the pair) */
+/* (here and in .topbar the -webkit- backdrop-filter comes first: with the build's cssTarget (astro.config.mjs) the minifier then keeps both) */
 .site-nav { position: sticky; top: 0; z-index: 30; background: color-mix(in srgb, var(--bg) 80%, transparent); -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); border-bottom: 1px solid transparent; transition: border-color .3s; }
 .site-nav.scrolled { border-bottom-color: var(--line); }
 .site-nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 68px; }
