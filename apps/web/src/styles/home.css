@@ -45,6 +45,7 @@
 .hero-copy:focus { outline: none; }
 h1 { margin: 0 auto; font-size: clamp(2.6rem, 7vw, 5.75rem); line-height: 1.02; letter-spacing: -0.04em; font-weight: 700; }
 h1 .l1, h1 .l2 { display: block; }
+h1 .l1 { text-wrap: balance; }
 h1 .l2 { color: var(--hero-l2); }
 h1 .w { position: relative; display: inline-block; z-index: 0; transition: color .12s linear; }
 h1 .w.on { color: #0b1220; }
