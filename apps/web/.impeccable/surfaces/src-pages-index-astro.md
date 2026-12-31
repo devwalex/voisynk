@@ -3,6 +3,7 @@ version: 1
 slug: "src-pages-index-astro"
 primary_target: "src/pages/index.astro"
 related_targets: []
+seed: 07d5ff4b11b2b94c
 ---
 
 # Surface: the home page (src/pages/index.astro), and the sub-pages that share its world
