@@ -1,0 +1,32 @@
+/* Help, What's new, Privacy and Not found: the home page's world, set for reading */
+
+.logo { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 650; font-size: 18px; letter-spacing: -0.02em; color: var(--ink); }
+.logo img { width: 30px; height: 30px; }
+
+/* a word lit by the highlight (the page titles, and the 404 line) */
+.rw { position: relative; display: inline-block; z-index: 0; }
+.rw::before { content: ""; position: absolute; z-index: -1; inset: .06em -.05em .02em; border-radius: .08em; background: var(--mark); opacity: 0; transform: scaleX(.6); transition: opacity .12s linear, transform .18s cubic-bezier(.16,1,.3,1); }
+.rw.on { color: #0b1220; } .rw.on::before { opacity: 1; transform: none; }
+
+/* Not found */
+.lost { min-height: calc(100vh - 68px); display: grid; place-items: center; text-align: center; padding: 60px 20px; position: relative; overflow: hidden; background: var(--head-bg); }
+.lost .code { font-size: 15px; font-weight: 650; color: var(--ink-3); letter-spacing: .02em; }
+.lost h1 { margin: 14px auto 0; font-size: clamp(2.4rem, 6vw, 4.6rem); line-height: 1.04; letter-spacing: -0.04em; color: var(--ink); max-width: 13em; }
+.lost .gap { display: inline-block; width: 3.2em; height: .9em; vertical-align: -.08em; border-radius: .14em; border: 3px dashed var(--ink-3); opacity: .7; transition: border-color .3s, background .3s; }
+.lost .gap.on { border-color: #e0a800; background: color-mix(in srgb, var(--mark) 35%, transparent); }
+.lost p { margin: 20px auto 0; max-width: 30em; font-size: 19px; }
+.lost .buttons { margin-top: 30px; display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+.btn-dark { background: var(--ink); color: var(--bg); }
+.btn-line { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
+.lost .links { margin-top: 36px; display: flex; justify-content: center; gap: 8px 22px; flex-wrap: wrap; font-size: 15px; }
+.lost .links a { color: var(--ink-2); text-decoration: none; font-weight: 500; }
+.lost .links a:hover { color: var(--link); }
+
+/* the sub-pages' tints, and their compact final call */
+:root { --head-bg: radial-gradient(700px 300px at 85% 0%, rgba(11,130,251,.16), transparent 70%), linear-gradient(#eef4ff, var(--bg)); --note-bg: #eef5ff; --note-line: #d5e5ff; }
+:root[data-theme="dark"] { --head-bg: radial-gradient(700px 300px at 85% 0%, rgba(11,130,251,.32), transparent 70%), linear-gradient(#071739, var(--bg)); --note-bg: #0b1730; --note-line: #16305e; }
+@media (prefers-color-scheme: dark) { :root[data-theme="system"] { --head-bg: radial-gradient(700px 300px at 85% 0%, rgba(11,130,251,.32), transparent 70%), linear-gradient(#071739, var(--bg)); --note-bg: #0b1730; --note-line: #16305e; } }
+.final h2 { margin: 0; font-size: clamp(32px, 4.4vw, 56px); line-height: 1.05; letter-spacing: -0.035em; font-weight: 700; }
+.buttons { margin-top: 30px; display: flex; justify-content: center; flex-wrap: wrap; gap: 12px; }
+.fine { margin: 18px 0 0; font-size: 14px; } .fine span + span::before { content: "·"; margin: 0 10px; }
+.closing { margin-top: 0; }

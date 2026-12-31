@@ -1,0 +1,20 @@
+---
+// Drawn keycaps, as printed on a Mac keyboard, joined by "+". Markup from KEY in mockups/index.html
+// (and its ⌘ command key); styles (.key, .plus) in base.css.
+type Key = "option" | "shift" | "space" | "command";
+interface Props {
+  keys: Key[];
+}
+const { keys } = Astro.props;
+const symbol: Record<Key, string | null> = { option: "⌥", shift: "⇧", command: "⌘", space: null };
+---
+{keys.map((k, i) => (
+  <Fragment>
+    {i > 0 && <span class="plus">+</span>}
+    {symbol[k] ? (
+      <span class="key"><span class="s">{symbol[k]}</span><span class="n">{k}</span></span>
+    ) : (
+      <span class="key wide"><span class="n">{k}</span></span>
+    )}
+  </Fragment>
+))}
