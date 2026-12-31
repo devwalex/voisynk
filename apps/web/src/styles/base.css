@@ -26,7 +26,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #060a14; --card: #0d1322; --line: #1b2336;
-  --ink: #f2f5fb; --ink-2: #b4bdcd; --ink-3: #7d879b; --unlit: #2b3447; --link: #0b82fb;
+  --ink: #f2f5fb; --ink-2: #b4bdcd; --ink-3: #858fa3; --unlit: #2b3447; --link: #0b82fb;
   --hero-bg: radial-gradient(900px 520px at 50% 82%, rgba(11,130,251,.5), transparent 70%), radial-gradient(700px 380px at 50% 0%, rgba(0,84,223,.4), transparent 75%), linear-gradient(to bottom, #040a1c 0%, #071739 60%, #0a2f86 84%, var(--bg) 100%);
   --hero-ink: #ffffff; --hero-ink-2: rgba(255,255,255,.72); --hero-ink-3: rgba(255,255,255,.55); --hero-l2: #9fc8ff;
   --dust: 190, 220, 255;
@@ -41,7 +41,7 @@
   :root[data-theme="system"] {
     color-scheme: dark;
     --bg: #060a14; --card: #0d1322; --line: #1b2336;
-    --ink: #f2f5fb; --ink-2: #b4bdcd; --ink-3: #7d879b; --unlit: #2b3447; --link: #0b82fb;
+    --ink: #f2f5fb; --ink-2: #b4bdcd; --ink-3: #858fa3; --unlit: #2b3447; --link: #0b82fb;
     --hero-bg: radial-gradient(900px 520px at 50% 82%, rgba(11,130,251,.5), transparent 70%), radial-gradient(700px 380px at 50% 0%, rgba(0,84,223,.4), transparent 75%), linear-gradient(to bottom, #040a1c 0%, #071739 60%, #0a2f86 84%, var(--bg) 100%);
     --hero-ink: #ffffff; --hero-ink-2: rgba(255,255,255,.72); --hero-ink-3: rgba(255,255,255,.55); --hero-l2: #9fc8ff;
     --dust: 190, 220, 255;
