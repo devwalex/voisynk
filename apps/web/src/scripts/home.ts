@@ -244,16 +244,17 @@ tabGroup.addEventListener("focusin", (e) => { if ((e.target as HTMLElement).matc
 tabGroup.addEventListener("focusout", (e) => { if (!tabGroup.contains(e.relatedTarget as Node | null)) release("keys"); });
 
 /* ---------- headline reads itself ---------- */
-// Hero.astro renders the headline's words as .w spans; "Hear it" reads them again.
+// Hero.astro renders the headline's words as .w spans. Once after load they light with simulated timing;
+// "Hear it" plays the real voice (hear.ts), which stops this reading, or keeps it from starting.
 const hw = [...document.querySelectorAll<HTMLElement>("#headline .w")];
-if (!reduce) document.fonts.ready.then(() => setTimeout(readHeadline, 900));
-let hrun = 0;
+let hrun = 0, voiced = false;
+if (!reduce) document.fonts.ready.then(() => setTimeout(() => { if (!voiced) readHeadline(); }, 900));
 async function readHeadline() {
   const id = ++hrun; el("hear-label").textContent = "Reading…"; el("hear").classList.add("hearing");
   for (const w of hw) { if (id !== hrun) return; hw.forEach((x) => x.classList.remove("on")); w.classList.add("on"); await wait(dur(w.textContent) + 80); }
   hw.forEach((x) => x.classList.remove("on")); el("hear-label").textContent = "Hear it"; el("hear").classList.remove("hearing");
 }
-el("hear").addEventListener("click", readHeadline);
+document.addEventListener("hero:voice", () => { voiced = true; hrun++; hw.forEach((x) => x.classList.remove("on")); });
 
 /* ---------- small things that respond ---------- */
 // the Dock magnifies under the pointer, as on a Mac
