@@ -19,7 +19,7 @@ const links = [
 ---
 <header class="site-nav" id="nav">
   <div class="wrap">
-    <a class="logo" href="/"><img src="/mac/voisynk.png" alt="" />Voisynk</a>
+    <a class="logo" href="/"><img src="/mac/voisynk.webp" alt="" />Voisynk</a>
     <nav aria-label="Main">
       {links.map((l) => <a href={l.href} aria-current={l.page && l.page === current ? "page" : undefined}>{l.text}</a>)}
       <button class="theme" type="button" id="theme-cycle" aria-label="Appearance"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" /></svg></button>
