@@ -1,0 +1,28 @@
+---
+// The reading bar drawn with numbers, and the legend that names each part. Hovering one lights
+// the other (scripts/pages.ts).
+import { facts } from "../data/facts";
+import { numberWord } from "../lib/words";
+const first = facts.speeds[0];
+const last = facts.speeds[facts.speeds.length - 1];
+const chev = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2.4", style: "width:11px;height:11px" } as const;
+const line = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" } as const;
+---
+<div class="rbar-fig" role="img" aria-label="The reading bar: previous sentence, play and pause, next sentence, stop, speed and voice, each numbered one to six.">
+  <div class="rb" id="rb" aria-hidden="true">
+    <span class="b" data-n="1"><span class="n">1</span><svg {...line}><path d="M6 5v14"/><path d="M18 6 9 12l9 6z"/></svg></span>
+    <span class="b pp" data-n="2"><span class="n">2</span><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></span>
+    <span class="b" data-n="3"><span class="n">3</span><svg {...line}><path d="M18 5v14"/><path d="M6 6l9 6-9 6z"/></svg></span>
+    <span class="b" data-n="4"><span class="n">4</span><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></span>
+    <span class="pill" data-n="5"><span class="n">5</span>1.25×<svg {...chev}><path d="m6 9 6 6 6-6"/></svg></span>
+    <span class="pill" data-n="6"><span class="n">6</span>{facts.voices[0]}<svg {...chev}><path d="m6 9 6 6 6-6"/></svg></span>
+  </div>
+</div>
+<ul class="legend" id="legend">
+  <li tabindex="0" data-n="1"><span class="n">1</span><span><b>Previous sentence</b>. Or press <span class="k">←</span></span></li>
+  <li tabindex="0" data-n="2"><span class="n">2</span><span><b>Play</b> and <b>Pause</b></span></li>
+  <li tabindex="0" data-n="3"><span class="n">3</span><span><b>Next sentence</b>. Or press <span class="k">→</span></span></li>
+  <li tabindex="0" data-n="4"><span class="n">4</span><span><b>Stop</b> reading</span></li>
+  <li tabindex="0" data-n="5"><span class="n">5</span><span><b>Speed</b>, from {first} to {last}</span></li>
+  <li tabindex="0" data-n="6"><span class="n">6</span><span><b>Voice</b>: one of {numberWord(facts.voices.length)}</span></li>
+</ul>

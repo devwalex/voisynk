@@ -1,0 +1,64 @@
+---
+// What's new, built from CHANGELOG.md.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createMarkdownProcessor } from "@astrojs/markdown-remark";
+import Base from "../layouts/Base.astro";
+import SiteNav from "../components/SiteNav.astro";
+import Footer from "../components/Footer.astro";
+import ReadingTitle from "../components/ReadingTitle.astro";
+import "../styles/pages.css";
+import { facts } from "../data/facts";
+import { parseChangelog } from "../lib/changelog";
+
+// Relative to the working directory: Astro builds with apps/web as it, and import.meta.url points into the built chunk, not the source.
+const markdown = readFileSync(resolve(process.cwd(), "../../CHANGELOG.md"), "utf8");
+const processor = await createMarkdownProcessor();
+const releases = await Promise.all(
+  parseChangelog(markdown).map(async (r) => ({ ...r, html: (await processor.render(r.body)).code })),
+);
+const arrow = { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round" } as const;
+---
+<Base title="What’s new · Voisynk" description="Every version of Voisynk, newest first. Voisynk shows the same notes in Settings → Updates before it installs one." path="/changelog/">
+  <SiteNav current="changelog" />
+  <main id="main">
+    <ReadingTitle title="What’s new" lead="Every version of Voisynk, newest first. Voisynk shows the same notes in Settings → Updates before it installs one.">
+      <span class="chip"><span class="dot"></span>Latest: {facts.version}</span>
+      <a class="chip" href={`${facts.repo}/releases`}>Releases on GitHub<svg class="arr" {...arrow} aria-hidden="true"><path d="M5 11 11 5"/><path d="M6 5h5v5"/></svg></a>
+    </ReadingTitle>
+    <div class="wrap" style="padding-top:56px;padding-bottom:clamp(80px,10vw,140px)">
+      <div class="releases">
+        {releases.map((r, i) => (
+          <article class="release" id={`v${r.version}`}>
+            <div class="when">
+              <span class="v">{r.version}</span>
+              {r.date && <div class="date">{r.date}</div>}
+              {i === releases.length - 1 && <span class="tag">First release</span>}
+            </div>
+            <div class="rcard">
+              <h2>Voisynk, version {r.version}</h2>
+              <Fragment set:html={r.html} />
+              <div class="foot2">
+                {r.version === facts.version && <a href={facts.download}>Download {r.version}</a>}
+                <a href={`${facts.repo}/releases/tag/v${r.version}`}>Release on GitHub<svg class="arr" {...arrow} aria-hidden="true"><path d="M5 11 11 5"/><path d="M6 5h5v5"/></svg></a>
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+      <div class="upd">
+        <div><h2>You don’t need to come back here</h2><p>Voisynk checks for a new version when it opens and every 6 hours. When there is one, it shows these notes and asks before installing. Turn checking off in Settings → Updates.</p></div>
+        <div class="setwin" style="margin:0">
+          <div class="bar"><span class="lights"><i></i><i></i><i></i></span>Updates</div>
+          <div class="pane on" style="padding:14px"><div class="grp">
+            <div class="row"><span>Voisynk {facts.version}</span></div>
+            <div class="row"><span>Check for updates automatically</span><span class="sw on"></span></div>
+            <div class="row"><span>Voisynk is up to date</span><span class="sel">Check now</span></div>
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </main>
+  <Footer variant="compact" />
+  <script>import "../scripts/site.ts"; import "../scripts/pages.ts";</script>
+</Base>

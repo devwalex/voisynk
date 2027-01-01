@@ -1,0 +1,74 @@
+---
+// The six feature cards, each with a live bit of the app. The little windows are
+// pictures (spec §6): aria-hidden, with the card's own words as their description, so their buttons stay out of
+// the tab order (tabindex -1) and answer only the pointer. home.ts makes them live. Styled in home.css.
+import { facts } from "../../data/facts";
+import { numberWord } from "../../lib/words";
+import Keys from "../Keys.astro";
+import { fieldLabel, menuLabel, spoken } from "../../lib/shortcut";
+
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+// the accent each voice speaks with, as Settings → Voice lists them
+const accent: Record<string, string> = { Heart: "American", Bella: "American", Nicole: "American", Michael: "American", Emma: "British", George: "British" };
+const colours = [
+  { c: "#ffe066", name: "Yellow" },
+  { c: "#7fd8ff", name: "Blue" },
+  { c: "#9dfa9d", name: "Green" },
+  { c: "#ffa8d6", name: "Pink" },
+];
+const styles = [
+  { s: "fill", name: "Fill" },
+  { s: "underline", name: "Underline" },
+  { s: "outline", name: "Outline" },
+];
+const first = facts.speeds[0], last = facts.speeds[facts.speeds.length - 1];
+const one = facts.speeds.indexOf("1×");
+const { read, pick } = facts.shortcuts;
+---
+<section class="wrap reveal" id="features">
+  <h2>Made for the way you read.</h2>
+  <p class="lead">The small things that make listening feel natural.</p>
+  <div class="feats">
+    <article class="feat">
+      <div class="fart" aria-hidden="true"><div class="hlpick">
+        <p class="hlline">Read it <span class="hw" id="hw">aloud</span> and follow along.</p>
+        <div class="segs" id="hlsegs">{styles.map((b, i) => <button type="button" tabindex="-1" class={i === 0 ? "on" : undefined} data-s={b.s}>{b.name}</button>)}</div>
+        <div class="dots" id="hldots">{colours.map((d, i) => <button type="button" tabindex="-1" style={`--c:${d.c}`} class={i === 0 ? "on" : undefined} aria-label={d.name}></button>)}<span>any colour</span></div>
+      </div></div>
+      <h3>Your highlight, your way</h3><p>Fill, underline or outline, in any colour, with a soft band on the sentence being read. Try it in the card.</p>
+    </article>
+    <article class="feat">
+      <div class="fart" aria-hidden="true"><ul class="voices" id="voices">
+        {facts.voices.map((v, i) => (
+          <li class={i === 0 ? "on" : undefined}><b>{v}</b><span>{accent[v]}</span>{i === 0 && <i class="wave"><i></i><i></i><i></i><i></i><i></i></i>}</li>
+        ))}
+      </ul></div>
+      <h3>{cap(numberWord(facts.voices.length))} natural voices</h3><p>American and British, women and men. Choose one in Settings, and change it any time.</p>
+    </article>
+    <article class="feat">
+      <div class="fart" aria-hidden="true"><div class="speeds" id="speeds" data-start={one}><i class="thumb" id="thumb"></i>{facts.speeds.map((s, i) => <button type="button" tabindex="-1" class={i === one ? "on" : undefined}>{s}</button>)}</div></div>
+      <h3>At the speed you like</h3><p>From {first} to {last}, changed from the reading bar while it reads.</p>
+    </article>
+    <article class="feat">
+      <div class="fart" aria-hidden="true"><div class="panel">
+        <div class="ptop"><span class="lights"><i></i><i></i><i></i></span><span>Voisynk</span></div>
+        <p>Some apps keep their words to themselves. <span class="pw">Voisynk</span> shows the text here instead, highlighted as it reads.</p>
+      </div></div>
+      <h3>A panel when an app won’t show it</h3><p>Some apps don’t let others see where their words are. Voisynk shows the text in its panel, and you can click any word there.</p>
+    </article>
+    <article class="feat">
+      <div class="fart" aria-hidden="true"><div class="clip">
+        <div class="cmenu"><div>Read selection <span>{menuLabel(read)}</span></div><div>Pick from screen <span>{menuLabel(pick)}</span></div><div class="hl">Read clipboard</div></div>
+        <Keys keys={["command", "c"]} />
+      </div></div>
+      <h3>Read what you copied</h3><p>Copy anything, then choose Read clipboard from Voisynk in the menu bar.</p>
+    </article>
+    <article class="feat">
+      <div class="fart" aria-hidden="true"><div class="keys">
+        <div class="krow"><span>Read selection</span><span class="kfield">{fieldLabel(read)}</span></div>
+        <div class="krow"><span>Pick from screen</span><span class="kfield rec" id="krec"><b>⌃ ⌥ R</b><em>Type a shortcut</em></span></div>
+      </div></div>
+      <h3>Your own shortcuts</h3><p>Keep {spoken(read, false)}, or set the keys you like in Settings.</p>
+    </article>
+  </div>
+</section>

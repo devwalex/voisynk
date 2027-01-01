@@ -1,0 +1,120 @@
+---
+// Help.
+import Base from "../layouts/Base.astro";
+import SiteNav from "../components/SiteNav.astro";
+import Footer from "../components/Footer.astro";
+import ReadingTitle from "../components/ReadingTitle.astro";
+import Toc from "../components/Toc.astro";
+import Accordion from "../components/Accordion.astro";
+import CopyField from "../components/CopyField.astro";
+import SettingsWindow from "../components/SettingsWindow.astro";
+import ReadingBarFigure from "../components/ReadingBarFigure.astro";
+import "../styles/pages.css";
+import { facts } from "../data/facts";
+
+const items: [string, string][] = [
+  ["start", "Getting started"],
+  ["ways", "Ways to read"],
+  ["bar", "The reading bar"],
+  ["settings", "Settings"],
+  ["permissions", "The two permissions"],
+  ["problems", "If something goes wrong"],
+  ["uninstall", "Uninstalling"],
+];
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const go = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2.2", "stroke-linecap": "round", "stroke-linejoin": "round" } as const;
+const info = { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round" } as const;
+const problems = [
+  { id: "q-shortcut", q: "Nothing happens when I press the shortcut.", a: "<p>Check that Voisynk is allowed in System Settings → Privacy &amp; Security → Accessibility. A coloured dot on Voisynk’s menu bar icon means something needs your attention: click the icon to see what.</p><p>If another app uses the same keys, choose another shortcut in Voisynk’s Settings → General.</p>" },
+  { id: "q-highlight", q: "The highlight doesn’t show on the text.", a: "<p>Some apps don’t let other apps see where their words are. Voisynk then shows the text in its panel, with the highlight there. Picking the text off the screen (⌥⇧Space) works in more apps.</p>" },
+  { q: "How do I change the voice or the speed?", a: "<p>With the voice and speed buttons on the <a href='#bar'>reading bar</a>. How the highlight looks is in Settings → Highlight.</p>" },
+  { q: "Voisynk showed an error.", a: "<p>Most errors say what to do next. If one keeps coming back, choose <strong>Report this problem</strong> in the message. You see everything in the report before it’s sent, it never includes what you read, and nothing is sent unless you click Send. <a href='/privacy/#reports'>What a report holds</a></p>" },
+  { q: "Something else?", a: `<p><a href='${facts.issues}'>Tell us about it on GitHub</a>. Apps where the highlight doesn’t show on the text are especially useful to hear about.</p>` },
+];
+---
+<Base title="Help · Voisynk" description="Everything about using Voisynk, in plain words: getting started, ways to read, the reading bar, settings, permissions, problems and uninstalling." path="/help/">
+  <SiteNav current="help" />
+  <main id="main">
+    <ReadingTitle title="How can we help?" lead="Everything about using Voisynk, in plain words. Can’t find it here? Ask on GitHub and we’ll answer." />
+    <div class="wrap doc">
+      <Toc items={items}><p class="help-more">Still stuck? <a href={facts.issues}>Ask on GitHub</a></p></Toc>
+      <div class="prose">
+        <div class="cards3" style="margin-bottom:64px">
+          <a class="qcard" href="#uninstall"><svg class="go" {...go} aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>Uninstalling</b><span>One click removes everything.</span></a>
+          <a class="qcard" href="#q-shortcut"><svg class="go" {...go} aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>Nothing happens</b><span>When you press the shortcut.</span></a>
+          <a class="qcard" href="#q-highlight"><svg class="go" {...go} aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><b>No highlight on the text</b><span>Why some apps show the panel instead.</span></a>
+        </div>
+
+        <section id="start">
+          <h2>Getting started</h2>
+          <p class="lede">Voisynk takes a few minutes to set up. After that it waits in the menu bar until you need it.</p>
+          <h3>What you need</h3>
+          <ul>
+            <li>A Mac with {facts.chip}, on {facts.macos}.</li>
+            <li>An internet connection the first time you open it. After that, Voisynk works offline.</li>
+            <li>{cap(facts.freeSpace)} of free space.</li>
+          </ul>
+          <h3>Install</h3>
+          <ol class="steps-list">
+            <li><b>Download Voisynk and open the file.</b>Drag Voisynk into your Applications folder.</li>
+            <li><b>Open Voisynk.</b>The first time, macOS asks if you’re sure you want to open an app downloaded from the internet. Click <strong>Open</strong>. After that it lives in the menu bar at the top of your screen, not in the Dock.</li>
+            <li><b>Follow setup.</b>It asks for two permissions, lets you choose where Voisynk’s panel shows and which shortcuts to use, and lets you try it. The voice downloads while you go: {facts.voiceSize}, once.</li>
+          </ol>
+          <div class="note"><svg {...info} aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg><p>When there’s a new version, Voisynk asks before installing it. You can read what changed on <a href="/changelog/">What’s new</a>.</p></div>
+        </section>
+
+        <section id="ways">
+          <h2>Ways to read</h2>
+          <p>Every way starts from Voisynk’s icon in the menu bar, and the common ones have a shortcut too.</p>
+          <div class="table">
+            <div class="tr th"><span>To</span><span>Do this</span></div>
+            <div class="tr"><span>Read what you selected</span><span>Select text, then press <span class="k"><small>⌥</small>option</span> <span class="k">space</span> <span class="or">or</span> choose <strong>Read selection</strong></span></div>
+            <div class="tr"><span>Read text off the screen</span><span>Press <span class="k"><small>⌥</small>option</span> <span class="k"><small>⇧</small>shift</span> <span class="k">space</span> <span class="or">or</span> choose <strong>Pick from screen</strong>, then drag a box around the text. It works on pictures, and on PDFs that won’t let you select the words.</span></div>
+            <div class="tr"><span>Read what you copied</span><span>Choose <strong>Read clipboard</strong></span></div>
+            <div class="tr"><span>Jump to a word</span><span>While Voisynk reads, hold <span class="k"><small>⌥</small>option</span> and click a word in the text. In the panel, just click it.</span></div>
+          </div>
+          <p style="margin-top:16px">Voisynk starts reading as soon as you pick the text. To start it yourself instead, turn off <strong>Start reading as soon as text is picked</strong> in Settings → General.</p>
+        </section>
+
+        <section id="bar">
+          <h2>The reading bar</h2>
+          <p>While Voisynk reads, a small bar sits on your screen. Point at a part, or tab to it, to find it below.</p>
+          <ReadingBarFigure />
+          <div class="note"><svg {...info} aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg><p>Where an app can’t show the highlight, the panel shows the text above these buttons, highlighted there. Click any word in it to read from that word.</p></div>
+        </section>
+
+        <section id="settings">
+          <h2>Settings</h2>
+          <p>Open Settings from Voisynk’s icon in the menu bar. It has five sections.</p>
+          <SettingsWindow />
+        </section>
+
+        <section id="permissions">
+          <h2>The two permissions</h2>
+          <p>macOS asks you to allow these once, during setup.</p>
+          <ul>
+            <li><strong>Accessibility</strong> lets Voisynk read the text you select, and highlight the words in the app you’re reading.</li>
+            <li><strong>Screen Recording</strong> lets it read text off the screen when you pick it with <span class="k"><small>⌥</small>option</span> <span class="k"><small>⇧</small>shift</span> <span class="k">space</span>. Nothing is recorded or kept: it looks once at the part you pick.</li>
+          </ul>
+          <p>You can turn either off at any time in System Settings → Privacy &amp; Security. Voisynk tells you when a feature needs one.</p>
+          <p>On macOS 27, the first time you pick text off the screen, macOS also asks once whether Voisynk may look at the screen directly. Allow it, and it won’t ask again.</p>
+        </section>
+
+        <section id="problems">
+          <h2>If something goes wrong</h2>
+          <Accordion variant="help" items={problems} />
+        </section>
+
+        <section id="uninstall">
+          <h2>Uninstalling</h2>
+          <p>Open Voisynk’s Settings, go to General, and click <strong>Uninstall…</strong> at the bottom. It asks once, then removes Voisynk, its voice, its settings and its two permissions, and moves the app to the Trash.</p>
+          <p>Already deleted the app? Paste this into Terminal to remove everything it left behind:</p>
+          <CopyField text={facts.uninstallCommand} command />
+          <p>It runs the same uninstall as the button.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+  <Footer variant="compact" />
+  <script>import "../scripts/site.ts"; import "../scripts/pages.ts";</script>
+</Base>

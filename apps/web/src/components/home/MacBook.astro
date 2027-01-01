@@ -1,0 +1,114 @@
+---
+// The drawn MacBook and its three scenes. The laptop is a picture: hidden from
+// screen readers, with one sentence in its place. The scene buttons below it are real buttons, one
+// pressed at a time (plain toggles, not a tab list: the scenes are a picture, not panels). home.ts scales the
+// 1120×700 screen into the lid and plays the scenes; styled in home.css.
+---
+<div class="wrap stage" id="how">
+  <p class="visually-hidden">A MacBook showing Voisynk reading in Notes: the spoken word is highlighted in yellow, and a small reading bar sits below the text.</p>
+  <div class="laptop" aria-hidden="true">
+    <div class="lid">
+      <div class="viewport" id="viewport">
+        <div class="screen" id="screen">
+          <div class="notch"></div>
+          <div class="menubar" id="menubar">
+            <div class="left">
+              <i class="sf apple" aria-hidden="true"></i><b id="appname">Notes</b><span>File</span><span>Edit</span><span>Format</span><span>View</span><span>Window</span><span>Help</span>
+            </div>
+            <div class="right">
+              <span class="tray" id="tray">{/* Voisynk's own menu-bar glyph (assets/brand/menu-bar) */}<svg viewBox="0 0 18 18"><g transform="translate(-1.4 -1.2) scale(.077)" fill="#fff"><path d="M55 91 H68 C80 91 90 97 97 110 L133 180 H169 C174 180 176 184 174 188 L155 224 C149 235 139 241 127 241 C114 241 102 235 95 224 L38 115 C32 103 41 91 55 91 Z"/><rect x="136" y="65" width="98" height="22" rx="11"/><rect x="132" y="101" width="88" height="22" rx="11"/><rect x="132" y="137" width="74" height="21" rx="10.5"/></g></svg></span>
+              <span><i class="sf" style="--i:var(--battery-100percent);width:25px;height:12px"></i></span>
+              <span><i class="sf" style="--i:var(--speaker-wave-2-fill);width:18px;height:14px"></i></span>
+              <span><i class="sf" style="--i:var(--wifi);width:17px;height:13px"></i></span>
+              <span><i class="sf" style="--i:var(--magnifyingglass);width:14px;height:14px"></i></span>
+              <span><i class="sf" style="--i:var(--switch-2);width:15px;height:14px"></i></span>
+              <span class="time">Wed 3 Dec&nbsp;&nbsp;9:41</span>
+            </div>
+          </div>
+          <div class="menu" id="menu">
+            <div class="it" data-item="read">Read selection <span>⌥Space</span></div>
+            <div class="it" data-item="pick">Pick from screen <span>⌥⇧Space</span></div>
+            <div class="it">Read clipboard</div>
+            <hr>
+            <div class="it">Settings…</div>
+            <hr>
+            <div class="it">Quit Voisynk</div>
+          </div>
+
+          <div class="win" id="notes">
+            <div class="side">
+              <span class="lights"><i></i><i></i><i></i></span>
+              <div class="sh">iCloud</div>
+              <div class="f"><i class="sf" style="--i:var(--folder)"></i>All iCloud<em>14</em></div>
+              <div class="f sel"><i class="sf" style="--i:var(--folder)"></i>Notes<em>9</em></div>
+              <div class="f"><i class="sf" style="--i:var(--folder)"></i>Reading<em>4</em></div>
+              <div class="f"><i class="sf" style="--i:var(--folder)"></i>Recipes<em>1</em></div>
+            </div>
+            <div class="list">
+              <div class="top"><b>Notes</b><span class="tool"><i class="sf" style="--i:var(--list-bullet)"></i><i class="sf" style="--i:var(--square-and-pencil)"></i></span></div>
+              <div class="sh6">Today</div>
+              <div class="item sel"><b>The quiet hour</b>9:38&nbsp; Some of the best reading…</div>
+              <div class="item"><b>Groceries</b>8:02&nbsp; Oat milk, lemons, flour</div>
+              <div class="sh6">Previous 7 days</div>
+              <div class="item"><b>Book notes</b>Monday&nbsp; Chapter four starts…</div>
+              <div class="item"><b>Trip ideas</b>Sunday&nbsp; Lisbon in spring</div>
+            </div>
+            <article>
+              <div class="top">
+                <span class="tool"><i class="sf" style="--i:var(--textformat)"></i><i class="sf" style="--i:var(--checklist)"></i><i class="sf" style="--i:var(--tablecells)"></i><i class="sf" style="--i:var(--paperclip)"></i></span>
+                <span class="tool"><i class="sf" style="--i:var(--square-and-arrow-up)"></i><i class="sf" style="--i:var(--magnifyingglass)"></i></span>
+              </div>
+              <div class="date">3 December 2026 at 9:38</div>
+              <div class="nt">The quiet hour</div>
+              <p class="para hl-host" id="p1"><span class="txt">Some of the best reading happens in the quiet hour before the day begins. A cup of tea, a long article, and nobody asking for anything. With Voisynk the words are read aloud while you follow along, so your eyes and ears stay on the same line.</span></p>
+            </article>
+          </div>
+
+          <div class="win hide" id="preview">
+            <div class="bar"><span class="lights"><i></i><i></i><i></i></span><span class="name">recipe-card.jpg<small>1 of 1</small></span>
+              <span class="tools"><span class="tool"><i class="sf" style="--i:var(--info-circle)"></i></span><span class="tool"><i class="sf" style="--i:var(--minus-magnifyingglass)"></i><i class="sf" style="--i:var(--plus-magnifyingglass)"></i></span><span class="tool"><i class="sf" style="--i:var(--square-and-arrow-up)"></i><i class="sf" style="--i:var(--pencil-tip-crop-circle)"></i><i class="sf" style="--i:var(--magnifyingglass)"></i></span></span></div>
+            <div class="canvas">
+              <div class="photo hl-host" id="photo"><div class="txt"><div class="pt">Grandma’s lemon cake</div><p>Beat the butter and sugar until pale. Add the eggs one at a time, then fold in the flour, the zest of two lemons and a pinch of salt.</p></div></div>
+            </div>
+          </div>
+
+          <div class="crop" id="crop"></div>
+          <div class="hint" id="hint"></div>
+          <div class="rbar" id="rbar">
+            <span class="b" title="Previous sentence"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5v14"/><path d="M18 6 9 12l9 6z"/></svg></span>
+            <span class="pp" title="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></span>
+            <span class="b" title="Next sentence"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5v14"/><path d="M6 6l9 6-9 6z"/></svg></span>
+            <span class="b" title="Stop"><svg viewBox="0 0 24 24" fill="currentColor" style="width:15px;height:15px"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></span>
+            <span class="chip">1.25×<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" style="width:11px;height:11px"><path d="m6 9 6 6 6-6"/></svg></span>
+            <span class="chip">Heart<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" style="width:11px;height:11px"><path d="m6 9 6 6 6-6"/></svg></span>
+          </div>
+          {/* Voisynk is a menu-bar app: it never sits in the Dock */}
+          <div class="dock" id="dock">
+            <span class="app on"><img src="/mac/finder.webp" alt=""><span class="tip">Finder</span></span>
+            <span class="app"><img src="/mac/safari.webp" alt=""><span class="tip">Safari</span></span>
+            <span class="app"><img src="/mac/mail.webp" alt=""><span class="tip">Mail</span></span>
+            <span class="app"><img src="/mac/messages.webp" alt=""><span class="tip">Messages</span></span>
+            <span class="app"><img src="/mac/photos.webp" alt=""><span class="tip">Photos</span></span>
+            <span class="app"><img src="/mac/calendar.webp" alt=""><span class="tip">Calendar</span></span>
+            <span class="app on" id="dock-notes"><img src="/mac/notes.webp" alt=""><span class="tip">Notes</span></span>
+            <span class="app" id="dock-preview"><img src="/mac/preview.webp" alt=""><span class="tip">Preview</span></span>
+            <span class="app"><img src="/mac/books.webp" alt=""><span class="tip">Books</span></span>
+            <span class="app"><img src="/mac/music.webp" alt=""><span class="tip">Music</span></span>
+            <span class="app"><img src="/mac/settings.webp" alt=""><span class="tip">System Settings</span></span>
+            <span class="sep"></span>
+            <span class="app"><img src="/mac/downloads-folder.webp" alt=""><span class="tip">Downloads</span></span>
+            <span class="app"><img src="/mac/trash.webp" alt=""><span class="tip">Trash</span></span>
+          </div>
+          <svg class="cursor" id="cursor" viewBox="0 0 22 22"><path d="M4 2.5v15.2l3.8-3.6 2.6 6 2.6-1.1-2.6-5.9H16z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        </div>
+      </div>
+    </div>
+    <div class="base"></div>
+  </div>
+  <div class="tabs" role="group" aria-label="Ways to read">
+    <button type="button" aria-pressed="true" data-scene="0">Read a selection<span class="prog"></span></button>
+    <button type="button" aria-pressed="false" data-scene="1">Pick text off the screen<span class="prog"></span></button>
+    <button type="button" aria-pressed="false" data-scene="2">Jump to any word<span class="prog"></span></button>
+  </div>
+  <p class="caption" id="caption"></p>
+</div>

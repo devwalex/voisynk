@@ -1,0 +1,25 @@
+---
+// Drawn keycaps, as printed on a Mac keyboard, joined by "+". A letter key
+// (as in the ⌘ + C caps of the shortcut card) shows the letter alone, centred. Styles (.key, .plus) in base.css.
+type Named = "option" | "shift" | "space" | "command";
+type Letter = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z";
+type Key = Named | Letter;
+interface Props {
+  keys: Key[];
+}
+const { keys } = Astro.props;
+const symbol: Record<Named, string | null> = { option: "⌥", shift: "⇧", command: "⌘", space: null };
+const named = (k: Key): k is Named => k in symbol;
+---
+{keys.map((k, i) => (
+  <Fragment>
+    {i > 0 && <span class="plus">+</span>}
+    {!named(k) ? (
+      <span class="key"><span class="n" style="align-self:center;margin-top:auto;font-size:14px">{k.toUpperCase()}</span></span>
+    ) : symbol[k] ? (
+      <span class="key"><span class="s">{symbol[k]}</span><span class="n">{k}</span></span>
+    ) : (
+      <span class="key wide"><span class="n">{k}</span></span>
+    )}
+  </Fragment>
+))}

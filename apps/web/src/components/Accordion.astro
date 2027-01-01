@@ -1,0 +1,27 @@
+---
+// Questions that open and close: Help's problems and the home FAQ. Answers are
+// trusted HTML written in this repo. Each button names its answer (aria-controls). The behaviour
+// is setupAccordions in scripts/accordion.ts. An item's id is its address: on Help it's the question's wrapper,
+// on the home page the question itself.
+interface Props {
+  items: { id?: string; q: string; a: string }[];
+  variant: "help" | "home";
+}
+const { items, variant } = Astro.props;
+const answerId = (item: Props["items"][number], i: number) => `${variant}-${item.id ?? "q" + i}-a`;
+---
+{variant === "help" ? (
+  <div class="faq2">
+    {items.map((item, i) => (
+      <div id={item.id}>
+        <div class="qa"><h3><button type="button" aria-expanded="false" aria-controls={answerId(item, i)}>{item.q}<span class="pm" aria-hidden="true"></span></button></h3><div class="a" id={answerId(item, i)}><div><div class="in" set:html={item.a} /></div></div></div>
+      </div>
+    ))}
+  </div>
+) : (
+  <div class="faq">
+    {items.map((item, i) => (
+      <div class="qa" id={item.id}><h3><button type="button" aria-expanded="false" aria-controls={answerId(item, i)}>{item.q}<span class="pm" aria-hidden="true"></span></button></h3><div class="a" id={answerId(item, i)}><div set:html={item.a} /></div></div>
+    ))}
+  </div>
+)}

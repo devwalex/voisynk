@@ -1,0 +1,29 @@
+---
+// The sub-pages' bar along the top: logo, links, the theme button and Download.
+// Its bar, links and buttons are styled in base.css; the logo (.logo) is
+// styled by each page's own stylesheet (pages.css, and home.css on the home page). site.ts draws its line and
+// runs the theme button.
+import { facts } from "../data/facts";
+
+interface Props {
+  current?: "help" | "changelog" | "privacy";
+}
+const { current } = Astro.props;
+const links = [
+  { href: "/#features", text: "Features" },
+  { href: "/help/", text: "Help", page: "help" },
+  { href: "/changelog/", text: "What’s new", page: "changelog" },
+  { href: "/privacy/", text: "Privacy", page: "privacy" },
+  { href: facts.repo, text: "GitHub" },
+];
+---
+<header class="site-nav" id="nav">
+  <div class="wrap">
+    <a class="logo" href="/"><img src="/mac/voisynk.webp" alt="" />Voisynk</a>
+    <nav aria-label="Main">
+      {links.map((l) => <a href={l.href} aria-current={l.page && l.page === current ? "page" : undefined}>{l.text}</a>)}
+      <button class="theme" type="button" id="theme-cycle" aria-label="Appearance"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" /></svg></button>
+      <a class="cta" href={facts.download}><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11" /><path d="m7 10.5 5 5 5-5" /><path d="M5 20h14" /></svg>Download</a>
+    </nav>
+  </div>
+</header>

@@ -1,0 +1,10 @@
+---
+// A line of text with a Copy button; the button says "Copied" for a moment (behaviour in
+// scripts/pages.ts).
+interface Props {
+  text: string;
+  command?: boolean;
+}
+const { text, command } = Astro.props;
+---
+<div class:list={["path", { cmd: command }]}><span>{text}</span><button class="copy" type="button" data-copy={text}>Copy</button><span class="visually-hidden" role="status" aria-live="polite"></span></div>

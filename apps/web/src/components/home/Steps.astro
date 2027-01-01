@@ -1,0 +1,68 @@
+---
+// "Ready in a few minutes": the four install steps, each a drawn window on a little desktop. The
+// drawings are pictures (aria-hidden); each step's own words describe them, and their titles are
+// <div class="st">, not headings. home.ts moves them only while they're on screen (.in-view). Styled in home.css.
+import { facts } from "../../data/facts";
+import { spoken } from "../../lib/shortcut";
+
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+// the voice download, drawn part way: 72% of it, as the bar's resting width in home.css
+const got = `${Math.round(facts.voiceMB * 0.72)} of ${facts.voiceMB} MB`;
+---
+<section class="wrap reveal" id="start">
+  <h2>Ready in a few minutes.</h2>
+  <div class="steps" id="steps">
+    <div class="step">
+      <div class="art" aria-hidden="true">
+        <div class="mini dmg">
+          <div class="tb"><span class="lights"><i></i><i></i><i></i></span>Voisynk</div>
+          <div class="face">
+            <div class="icon src"><img src="/mac/voisynk.webp" alt="" /><span>Voisynk</span></div>
+            <div class="icon dst"><img src="/mac/applications-folder.webp" alt="" /><span>Applications</span></div>
+            <div class="ghost"><img src="/mac/voisynk.webp" alt="" /><svg viewBox="0 0 22 22"><path d="M4 2.5v15.2l3.8-3.6 2.6 6 2.6-1.1-2.6-5.9H16z" fill="#111" stroke="#fff" stroke-width="1.4" stroke-linejoin="round" /></svg></div>
+          </div>
+        </div>
+      </div>
+      <div class="txt"><h3>1. Download it and drag it into Applications</h3><p>The download is {facts.downloadSize}.</p></div>
+    </div>
+    <div class="step">
+      <div class="art" aria-hidden="true">
+        <div class="first-open"><div class="ss-alert"><img src="/mac/voisynk.webp" alt="" /><b>“Voisynk” is an app downloaded from the Internet. Are you sure you want to open it?</b><p>Apple checked it for malicious software and none was detected.</p><span class="bt def">Open</span><span class="bt">Cancel</span></div></div>
+      </div>
+      <div class="txt"><h3>2. Open it</h3><p>The first time, macOS asks if you’re sure you want to open an app downloaded from the internet. Click Open, and setup starts by itself.</p></div>
+    </div>
+    <div class="step">
+      <div class="art" aria-hidden="true">
+        <div class="mini setup">
+          <div class="tb"><span class="lights"><i></i><i></i><i></i></span></div>
+          <div class="pad">
+            <p class="count">Step 2 of 5</p>
+            <div class="st">Let Voisynk see your text</div>
+            <p class="soft">macOS asks you to allow these once. Open Settings, turn on Voisynk, then come back here.</p>
+            <div class="group">
+              <div class="row"><div>Accessibility<small>To read the text you select</small></div><span class="ok">Allowed</span></div>
+              <div class="row"><div>Screen Recording<small>To read text you pick on the screen</small></div><span class="swap"><span class="abutton now">Open Settings</span><span class="ok later">Allowed</span></span></div>
+            </div>
+          </div>
+          <div class="foot"><span class="abutton">Back</span><span class="abutton primary">Continue</span></div>
+        </div>
+      </div>
+      <div class="txt"><h3>3. Allow two permissions</h3><p>Setup walks you through it, so Voisynk can find the words you select and pick text off the screen.</p></div>
+    </div>
+    <div class="step">
+      <div class="art" aria-hidden="true">
+        <div class="mini setup">
+          <div class="tb"><span class="lights"><i></i><i></i><i></i></span></div>
+          <div class="pad">
+            <p class="count">Step 5 of 5</p>
+            <div class="st">Try it</div>
+            <p class="soft">Select this sentence and press {spoken(facts.shortcuts.read, false)}.</p>
+            <div class="group"><div class="voice"><span>Downloading the voice</span><span class="bar"><i></i></span><span class="num">{got}</span></div></div>
+          </div>
+          <div class="foot"><span class="abutton">Back</span><span class="abutton primary">Finish</span></div>
+        </div>
+      </div>
+      <div class="txt"><h3>4. Let it fetch the voice once</h3><p>{cap(facts.voiceSize)}, one time. After that, Voisynk reads offline.</p></div>
+    </div>
+  </div>
+</section>

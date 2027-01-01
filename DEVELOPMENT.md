@@ -115,4 +115,22 @@ To try an update without publishing anything, `npm run release -w apps/desktop -
 
 Notarization: set `APPLE_SIGNING_IDENTITY` to the Developer ID certificate ("Developer ID Application: …", from `security find-identity -v -p codesigning`), and `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_PATH` to an App Store Connect API key (its .p8 file stays outside the repo). The app and the disk image are then signed and notarized as they're built, and the build stops unless Gatekeeper accepts the disk image as Notarized Developer ID; without the key, the build says it isn't notarized and carries on. The first signing asks for the Mac's login password: Always Allow lets `codesign` use the Developer ID key from then on.
 
+### The website
+
+`apps/web` is voisynk.app: a static Astro site. `npm run dev -w apps/web` serves it while you work; `npm run build -w apps/web && npm run preview -w apps/web` serves the built site at http://localhost:4321/.
+
+It's hosted on Cloudflare Pages, which builds it from GitHub on every push to main. Once, in the Cloudflare dashboard:
+1. Workers & Pages → Create → Pages → Connect to Git, and pick `devwalex/voisynk`.
+2. Build settings: Framework preset "None"; Build command `npm run build -w apps/web`; Build output directory `apps/web/dist`; Root directory left empty (the repo root, so the workspace installs from the root `package-lock.json`). Node comes from `.node-version`.
+3. Settings → Build → Build watch paths, Include: `apps/web/*`, `CHANGELOG.md`, `apps/desktop/src-tauri/tauri.conf.json`, `package-lock.json`, `.node-version`, so the site rebuilds only when something it shows changes.
+4. Metrics → Web Analytics → Enable. Cloudflare adds its beacon to every page from the next deployment; nothing in the code changes. The Privacy page describes it, so keep the two in step.
+5. At launch, with release 0.1.0 (the Download button needs it): Custom domains → Set up a domain → `voisynk.app`.
+
+The site reads the version from `tauri.conf.json` and What's new from `CHANGELOG.md`, so merging a release PR rebuilds it with no other change.
+
+Downloads are counted by GitHub. `Voisynk.dmg` counts new downloads; `Voisynk.app.tar.gz` counts updates installed by the app:
+```bash
+curl -s https://api.github.com/repos/devwalex/voisynk/releases | grep -E '"name"|download_count'
+```
+
 `experiments/day3-timing/generate-all.sh` still generates audio ahead of time into `experiments/day3-timing/out/` (gitignored); the page no longer needs it.

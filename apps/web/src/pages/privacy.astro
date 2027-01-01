@@ -1,0 +1,99 @@
+---
+// Privacy.
+import Base from "../layouts/Base.astro";
+import SiteNav from "../components/SiteNav.astro";
+import Footer from "../components/Footer.astro";
+import ReadingTitle from "../components/ReadingTitle.astro";
+import Toc from "../components/Toc.astro";
+import "../styles/pages.css";
+import { facts } from "../data/facts";
+
+const items: [string, string][] = [
+  ["short", "The short version"],
+  ["stays", "What stays on your computer"],
+  ["online", "When Voisynk goes online"],
+  ["reports", "Problem reports"],
+  ["permissions", "Permissions"],
+  ["website", "This website"],
+  ["changes", "Changes and questions"],
+];
+const short = [
+  "No account, and no sign-up",
+  "No tracking or analytics in the app",
+  "The voice runs on your computer",
+  "What you read is never sent anywhere",
+  "Reports are sent only when you click Send",
+  "Open source: anyone can check this",
+];
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+const icon = { fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" } as const;
+---
+<Base title="Privacy · Voisynk" description="Voisynk sends nothing about you or what you read. This page says exactly when it goes online, and what goes with it." path="/privacy/">
+  <SiteNav current="privacy" />
+  <main id="main">
+    <ReadingTitle title="Privacy" lead="Voisynk sends nothing about you or what you read. This page says exactly when it goes online, and what goes with it." meta="Last updated: 1 January 2027" />
+    <div class="wrap doc">
+      <Toc items={items} />
+      <div class="prose">
+        <section id="short" class="short">
+          <h2>The short version</h2>
+          <ul>
+            {short.map((t) => (
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>{t}</li>
+            ))}
+          </ul>
+        </section>
+
+        <section id="stays">
+          <h2>What stays on your computer</h2>
+          <p>Everything you read, the voice that reads it, your settings, and the app’s log all stay on your computer. The voice runs on it, not on a server, so Voisynk works offline once setup is done.</p>
+          <p>The log helps when something goes wrong. It stays in your Library folder, and nothing reads it but you, unless you choose to send a problem report.</p>
+        </section>
+
+        <section id="online">
+          <h2>When Voisynk goes online</h2>
+          <p>Only these three times, and never with what you read.</p>
+          <ul class="trips">
+            <li><span class="i"><svg viewBox="0 0 24 24" {...icon} aria-hidden="true"><path d="M12 4v11"/><path d="m7 10.5 5 5 5-5"/><path d="M5 20h14"/></svg></span><div><b>Once, during setup, to download the voice</b><p>{cap(facts.voiceSize)}: the Kokoro voice from Hugging Face, and the parts that make it speak, from GitHub and pypi.org (a public library of free software).</p><small>Those sites see your IP address and the files asked for, as with any download.</small></div></li>
+            <li><span class="i"><svg viewBox="0 0 24 24" {...icon} aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></span><div><b>To check for a new version</b><p>At launch and every 6 hours, Voisynk asks GitHub for the latest version number. It asks before installing anything.</p><small>Turn it off in Settings → Updates.</small></div></li>
+            <li><span class="i"><svg viewBox="0 0 24 24" {...icon} aria-hidden="true"><path d="M22 2 11 13"/><path d="m22 2-7 20-4-9-9-4z"/></svg></span><div><b>When you send a problem report</b><p>Only when you click Send, after you’ve seen what’s in it. <a href="#reports">What a report holds</a></p><small>Reports go to Sentry, the service we use to collect them.</small></div></li>
+          </ul>
+        </section>
+
+        <section id="reports">
+          <h2>Problem reports</h2>
+          <p>When Voisynk shows an error, it offers <strong>Report this problem</strong>. The report window shows everything that would be sent, and you can add a note. Nothing is sent unless you click Send.</p>
+          <p>A report holds:</p>
+          <div class="holds"><span>The error message</span><span>Up to 80 lines of the log before it</span><span>Voisynk and macOS versions</span><span>Your Mac’s model and chip</span><span>Your note, if you write one</span></div>
+          <p class="after-holds">It never holds what you read: in the log lines, anything you read is replaced with <code>[text]</code> before you see the report.</p>
+          <div class="holds"><span class="no">What you read</span><span class="no">Your name or email</span><span class="no">An account</span></div>
+        </section>
+
+        <section id="permissions">
+          <h2>Permissions</h2>
+          <p><strong>Accessibility</strong> lets Voisynk read the text you select and highlight the words where you’re reading. <strong>Screen Recording</strong> lets it read text you pick off the screen. Nothing is recorded or kept: it looks once at the part you pick.</p>
+          <p>You can turn either off at any time in System Settings → Privacy &amp; Security.</p>
+        </section>
+
+        <section id="website">
+          <h2>This website</h2>
+          <ul>
+            <li>No cookies, and nothing that follows you from site to site.</li>
+            <li>Visits are counted with Cloudflare Web Analytics: which pages are read, the site that sent you here, your country, and your kind of device and browser. It stores nothing on your device, and Cloudflare says it doesn’t use this to identify you or follow you to other sites.</li>
+            <li>The demo video loads from YouTube only when you press play. From then, YouTube’s own privacy policy applies.</li>
+            <li>Downloads come from GitHub.</li>
+            <li>The site is hosted on Cloudflare Pages. Cloudflare keeps standard server logs.</li>
+          </ul>
+        </section>
+
+        <section id="changes">
+          <h2>Changes and questions</h2>
+          <p>If any of this changes, this page and <a href="/changelog/">What’s new</a> will say so, with the date at the top.</p>
+          <p>Questions? <a href={facts.issues}>Ask on GitHub</a>. Voisynk is open source, so you can also <a href={facts.repo}>read the code</a> and check every word here.</p>
+        </section>
+      </div>
+    </div>
+  </main>
+  <Footer variant="compact" />
+  <script>import "../scripts/site.ts"; import "../scripts/pages.ts";</script>
+</Base>

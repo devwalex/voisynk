@@ -1,0 +1,16 @@
+---
+// A sub-page's title block. The title's words are wrapped for the highlight, which pages.ts
+// walks once.
+interface Props {
+  title: string;
+  lead: string;
+  meta?: string;
+}
+const { title, lead, meta } = Astro.props;
+const words = title.split(" ");
+---
+<section class="page-head"><div class="wrap">
+  <h1 class="reads">{words.map((w, i) => (<><span class="rw">{w}</span>{i < words.length - 1 && " "}</>))}</h1>
+  <p class="lead">{lead}</p>
+  {(meta || Astro.slots.has("default")) && <div class="meta">{meta && <span class="chip">{meta}</span>}<slot /></div>}
+</div></section>

@@ -1,0 +1,9 @@
+---
+// A drawn switch that really switches (scripts/tabs.ts keeps .on and aria-checked in step).
+interface Props {
+  label: string;
+  on?: boolean;
+}
+const { label, on = false } = Astro.props;
+---
+<button type="button" class:list={["sw", { on }]} role="switch" aria-checked={on ? "true" : "false"} aria-label={label}></button>

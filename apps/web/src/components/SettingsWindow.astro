@@ -1,0 +1,53 @@
+---
+// The drawn Settings window, one tab per section, for the Help page. Tabs follow the ARIA tabs
+// pattern; the behaviour is setupSettingsWindows in scripts/pages.ts. It includes the Uninstall
+// group, as the app has it (spec §2).
+import Switch from "./Switch.astro";
+import { facts } from "../data/facts";
+const tabs = [
+  ["general", "General"],
+  ["highlight", "Highlight"],
+  ["voice", "Voice"],
+  ["perm", "Permissions"],
+  ["updates", "Updates"],
+] as const;
+---
+<div class="setwin">
+  <div class="bar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>Settings</div>
+  <div class="tabs2" role="tablist" aria-label="Settings sections">
+    {tabs.map(([p, label], i) => (
+      <button type="button" role="tab" id={`set-tab-${p}`} aria-controls={`set-pane-${p}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1} data-p={p}>{label}</button>
+    ))}
+  </div>
+  <div class="pane on" role="tabpanel" id="set-pane-general" aria-labelledby="set-tab-general" data-p="general"><div class="grp">
+    <div class="row"><span>Read selection</span><span class="kf">⌥ Space</span></div>
+    <div class="row"><span>Pick from screen</span><span class="kf">⌥ ⇧ Space</span></div>
+    <div class="row"><span>Start reading as soon as text is picked</span><Switch label="Start reading as soon as text is picked" on /></div>
+    <div class="row"><span>Show the panel</span><span class="pos" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i class="on"></i></span></div>
+    <div class="row"><span>Launch at Startup</span><Switch label="Launch at Startup" on /></div>
+  </div><p class="caption2">Your shortcuts, whether reading starts by itself, where the panel sits, and whether Voisynk opens when you start your Mac.</p>
+  <div class="grp-title">Uninstall</div>
+  <div class="grp">
+    <div class="row"><span>Uninstall Voisynk<small>Removes Voisynk, its voice and everything it saved.</small></span><span class="sel">Uninstall…</span></div>
+  </div></div>
+  <div class="pane" role="tabpanel" id="set-pane-highlight" aria-labelledby="set-tab-highlight" data-p="highlight"><div class="grp">
+    <div class="row"><span>Highlight the spoken word</span><Switch label="Highlight the spoken word" on /></div>
+    <div class="row"><span>Style</span><span class="sel">Fill</span></div>
+    <div class="row"><span>Colour</span><span class="swatch"></span></div>
+    <div class="row"><span>Show a band over the sentence</span><Switch label="Show a band over the sentence" on /></div>
+  </div><p class="caption2">Fill, underline or outline, in any colour, with or without a band over the sentence being read.</p></div>
+  <div class="pane" role="tabpanel" id="set-pane-voice" aria-labelledby="set-tab-voice" data-p="voice"><div class="grp">
+    <div class="row"><span class="okd">Ready</span></div>
+    <div class="row"><span>Runs on</span><span class="sel">Auto</span></div>
+    <div class="row"><span>Model<small>Natural-sounding English voices · {facts.voices.length} voices · {facts.modelSize}</small></span><span class="sel">Kokoro</span></div>
+  </div><p class="caption2">The voice’s state, what it runs on, and the model. Pick the voice itself from the reading bar.</p></div>
+  <div class="pane" role="tabpanel" id="set-pane-perm" aria-labelledby="set-tab-perm" data-p="perm"><div class="grp">
+    <div class="row"><span>Accessibility<small>To read the text you select</small></span><span class="okd">Allowed</span></div>
+    <div class="row"><span>Screen Recording<small>To read text you pick on the screen</small></span><span class="okd">Allowed</span></div>
+  </div><p class="caption2">Whether each permission is on, with a button to open System Settings when it isn’t.</p></div>
+  <div class="pane" role="tabpanel" id="set-pane-updates" aria-labelledby="set-tab-updates" data-p="updates"><div class="grp">
+    <div class="row"><span>Voisynk {facts.version}</span></div>
+    <div class="row"><span>Check for updates automatically</span><Switch label="Check for updates automatically" on /></div>
+    <div class="row"><span>Voisynk is up to date</span><span class="sel">Check now</span></div>
+  </div><p class="caption2">Voisynk checks at launch and every 6 hours, and asks before installing. Turn checking off here.</p></div>
+</div>

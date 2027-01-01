@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-22T15:44:00.910Z",
+        "reason": "Agent: Inter is in the home page design the user approved on 2026-12-03, and stands in for the macOS system font in the drawn windows"
+      }
+    ]
+  }
+}

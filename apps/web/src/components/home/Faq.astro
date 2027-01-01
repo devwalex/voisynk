@@ -1,0 +1,25 @@
+---
+// The home FAQ, through Accordion's "home" variant. Each question has its own
+// address (/#q-free and so on), which opens it. Styled in home.css.
+import { facts } from "../../data/facts";
+import { numberWord } from "../../lib/words";
+import Accordion from "../Accordion.astro";
+import { spoken } from "../../lib/shortcut";
+
+const first = facts.speeds[0], last = facts.speeds[facts.speeds.length - 1];
+const items = [
+  { id: "q-free", q: "Is it really free?", a: "<p>Yes. Every feature is free, with no account and no subscription. Voisynk is open source under the MIT licence, so anyone can check how it works.</p>" },
+  { id: "q-uninstall", q: "How do I uninstall it?", a: `<p>Open Voisynk’s Settings, go to General, and click Uninstall… at the bottom. It removes Voisynk, its voice, its settings and its permissions in one step. <a href="/help/#uninstall">More on uninstalling</a></p>` },
+  { id: "q-apps", q: "Which apps does the highlight work in?", a: "<p>Most apps, including Safari, Mail, Notes and Pages. Where an app can’t show the highlight, a small panel shows the text with the highlight instead.</p>" },
+  { id: "q-pictures", q: "Can it read PDFs and pictures?", a: `<p>Yes. Press ${spoken(facts.shortcuts.pick)}, or choose Pick from screen in the menu bar, and draw a box around the text. It works on photos, screenshots and PDFs that won’t let you select the words.</p>` },
+  { id: "q-offline", q: "Does it work offline?", a: `<p>Yes. Setup downloads the voice once, ${facts.voiceSize}. After that Voisynk reads without an internet connection.</p>` },
+  { id: "q-change", q: "Can I change the voice, the speed or the highlight?", a: `<p>Yes. Choose from ${numberWord(facts.voices.length)} voices, change the speed from ${first} to ${last} from the reading bar, and pick the highlight’s style and colour in Settings.</p>` },
+  { id: "q-macs", q: "Which Macs can run it?", a: `<p>A Mac with ${facts.chip} on ${facts.macos}, with ${facts.freeSpace} of free space.</p>` },
+  { id: "q-windows", q: "Is there a Windows or Linux version?", a: "<p>Not yet. Both are planned.</p>" },
+];
+---
+<section class="wrap reveal" id="faq">
+  <h2 class="center">Frequently asked questions</h2>
+  <p class="lead center">Something else? <a href={facts.issues}>Ask on GitHub<svg class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5" /><path d="M6 5h5v5" /></svg></a></p>
+  <Accordion variant="home" items={items} />
+</section>

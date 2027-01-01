@@ -1,0 +1,13 @@
+---
+// The compact bar that slides in once the hero has gone by. It repeats the hero's
+// own nav, so it stays out of the reading order and the tab order. Styled in base.css; home.ts slides it in.
+import { facts } from "../../data/facts";
+
+const links = [
+  { href: "#how", text: "How it works" },
+  { href: "#features", text: "Features" },
+  { href: "#privacy", text: "Privacy" },
+  { href: "#faq", text: "FAQ" },
+];
+---
+<div class="topbar" id="topbar" aria-hidden="true"><div class="wrap"><a class="logo" href="/" tabindex="-1"><img src="/mac/voisynk.webp" alt="" />Voisynk</a><div class="links">{links.map((l) => <a href={l.href} tabindex="-1">{l.text}</a>)}<a class="cta" href={facts.download} tabindex="-1"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11" /><path d="m7 10.5 5 5 5-5" /><path d="M5 20h14" /></svg>Download</a></div></div></div>

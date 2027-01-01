@@ -6,6 +6,7 @@
     "core",
     "interfaces/browser",
     "apps/desktop",
+    "apps/web",
     "experiments/day3-timing/web"
   ],
   "scripts": {

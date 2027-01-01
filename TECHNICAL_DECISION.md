@@ -1671,3 +1671,49 @@ After the notarized fresh-Mac test, the user said the README's uninstall steps w
 - It checks that the app is really Voisynk: the name, Voisynk's bundle identifier, and not a symlink. An app moved while it runs, where its executable path can't be resolved, is refused, and so is one not named Voisynk*.app (the user sees "Couldn't uninstall Voisynk. Try again."). A copy installed somewhere other than Applications is accepted. A translocated copy (opened from the disk image or Downloads without moving) gets "Move Voisynk to Applications, open it from there, then try again.", with the technical reason in the log.
 - It stops a running Voisynk and its engine only, matching the engine's own path and not any Python.
 - It deletes only the listed paths, never a pattern.
+
+# 52. The website (2026-12-29)
+
+Voisynk needs a home on the web before the first release. The user asked for "a clean website unique and very slick". The README already links voisynk.app, and the user owns the domain. The design was worked out as mockups with the impeccable process. The user approved the home page on 2026-12-03 and the full set on 2026-12-29. The full spec is `docs/superpowers/specs/2026-12-29-website-design.md`; the look is recorded in `apps/web/DESIGN.md`.
+
+**1. Astro, static, no framework.**
+- `apps/web` is an Astro 7 site with static output: four pages (Home, Help, What's new, Privacy) and a 404. The interactive parts are small scripts, with no UI framework.
+- `astro check` needs TypeScript 5 or 6, so `apps/web` pins TypeScript 6 for itself. The rest of the repo stays on 7.
+- It is an npm workspace, so the root `npm test` and `npm run typecheck` cover it.
+
+**2. The mockups were the source.**
+- The approved mockups set the layout, type, colour, motion and copy. The build follows them, and they are deleted once it's done.
+- The styles are three global stylesheets, not per-component styles, because the scenes' scripts create elements as they run (highlight marks, hints, keycaps), and scoped styles don't reach those.
+
+**3. What changed from the mockups.**
+- The Open Anyway guide went: releases are signed and notarized since PR #40, so macOS asks only "Are you sure you want to open it?". Home's install steps and Help say "click Open".
+- Help's drawn Settings window gained the Uninstall group, as the app has it (PR #41). The words match the app: "Trash", not "Bin".
+- "Hear it" plays Voisynk's real voice, not simulated timing.
+
+**4. Facts in one file.**
+- Every fact a page shows comes from `src/data/facts.ts`: version, sizes, requirements, shortcuts, voices, speeds, the download address and the uninstall command.
+- The version is read from `tauri.conf.json` at build time, so a release changes nothing in the site. The shortcuts are tested against the app's own shortcut code.
+- What's new is built from `CHANGELOG.md` at the repo root.
+
+**5. No outside requests until the visitor acts.**
+- No page contacts another site on load. The film loads `youtube-nocookie.com` only when Play is pressed, with a local poster until then. The download comes from GitHub when clicked.
+- Fonts and pictures are on the site itself.
+- `test/built.test.ts` checks the built pages for this, and for the facts and every internal link.
+- The one exception is the visit counter (item 8), which Cloudflare adds when it serves the pages.
+
+**6. The hero voice is Voisynk's own.**
+- The hero's "Hear it" plays a recording made with Voisynk's engine (Kokoro, the af_heart voice), with the timing of each word, so the highlight follows the real voice.
+- `apps/web/scripts/hero-voice.sh` makes both files: `public/hero/hero.m4a` and `src/data/hero-words.json`. Rerun it when the hero's words change.
+
+**7. What the checks found.**
+- Speed: the first Lighthouse mobile run gave the home page 33. The footer's moving dust ran from the start, off screen, and the app icons were large pictures. The dust now moves only while it's on screen and the page is visible, and the icons are WebP (638 KB down to 97 KB). The home page now scores 99, at 269 KB without the film.
+- Contrast: dark mode's third text colour was lightened (`#858fa3`), for the Help table headers.
+- Phones: Help's column and drawn reading bar overflowed at 390 px. The column now shrinks, and the reading bar is drawn smaller there.
+- Lighthouse mobile: Home 99, 96, 100, 100; Help 100 on all four. Home's one accessibility finding is the words not yet read in the big reading section below the hero, which are pale by design.
+- The impeccable finish review checked the build against the mockups and found it matched. Its fixes are in. What's left is recorded with a reason in `.impeccable/config.json`.
+
+**8. Hosting and visit counts (decided by the user, 2027-01-01).**
+- The site is hosted on Cloudflare Pages, built from GitHub on every push to main. The setup is in DEVELOPMENT.md.
+- The user wanted to see visits to the site, not the app. Cloudflare Web Analytics counts them: it is free, uses no cookies and stores nothing on the visitor's device. It is switched on in the Pages project, and Cloudflare adds its small script to each page, so nothing in the code changes. Vercel was considered: its free plan limits how many visits its analytics records, counting clicks needs the paid plan, and the free plan is for non-commercial use only.
+- The Privacy page names Cloudflare Pages as the host and says what the analytics counts. "No tracking" still holds for the app.
+- Downloads are counted by GitHub, per release file: `Voisynk.dmg` for new downloads, the update archive for updates.
