@@ -1,4 +1,4 @@
-// The home page's behaviour, from mockups/index.html's script. Runs on import, after site.ts (which runs the
+// The home page's behaviour. Runs on import, after site.ts (which runs the
 // appearance switch and the theme button's turn).
 // Part 1 (the hero): the dust, the drawn MacBook (its scaling, Voisynk's highlight, the three scenes, the menu-bar
 // glyph, the scene tabs), the headline that reads itself once, the Dock's magnification and the compact top bar.

@@ -100,7 +100,7 @@ a { color: inherit; }
 .seg button[aria-pressed="true"] { background: rgba(255,255,255,.14); color: #fff; }
 .seg button:focus-visible { outline: 2px solid var(--bright); }
 .seg svg { width: 15px; height: 15px; }
-/* the column titles are h2s (a page can end on an h2), drawn as the mockups' h4s */
+/* the column titles are h2s (a page can end on an h2), drawn at h4 size */
 .foot-col .foot-h { margin: 4px 0 16px; color: #fff; font-size: 15px; font-weight: 600; line-height: inherit; letter-spacing: normal; }
 .foot-col a { display: block; padding: 5px 0; font-size: 15px; text-decoration: none; color: rgba(255,255,255,.66); transition: color .2s; }
 .foot-col a:hover { color: #fff; }

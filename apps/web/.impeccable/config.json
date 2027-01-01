@@ -8,24 +8,6 @@
         "value": "inter",
         "createdAt": "2026-12-22T15:44:00.910Z",
         "reason": "Agent: Inter is in the home page design the user approved on 2026-12-03, and stands in for the macOS system font in the drawn windows"
-      },
-      {
-        "rule": "cramped-padding",
-        "value": "*",
-        "files": [
-          "mockups/index.html"
-        ],
-        "createdAt": "2026-12-22T15:44:00.949Z",
-        "reason": "Agent: flagged boxes are stages holding absolutely placed drawn Mac windows, and the FAQ list's divider rows; no text sits on an edge"
-      },
-      {
-        "rule": "cramped-padding",
-        "value": "*",
-        "files": [
-          "mockups/help.html"
-        ],
-        "createdAt": "2026-12-22T15:44:00.966Z",
-        "reason": "Agent: flagged box is the FAQ list, whose rows start at a divider by design"
       }
     ]
   }

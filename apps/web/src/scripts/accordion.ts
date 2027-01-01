@@ -1,4 +1,4 @@
-// Questions that open and close (Help's problems, the home FAQ). From mockups/pages.js and index.html.
+// Questions that open and close (Help's problems, the home FAQ).
 import { reduce } from "./util";
 
 /** Opens a question, and says so to assistive technology. */

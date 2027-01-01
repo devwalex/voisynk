@@ -2,7 +2,7 @@
 // Questions that open and close: Help's problems and the home FAQ. Answers are
 // trusted HTML written in this repo. Each button names its answer (aria-controls). The behaviour
 // is setupAccordions in scripts/accordion.ts. An item's id is its address: on Help it's the question's wrapper,
-// on the home page the question itself. From qa() in mockups/build_pages.py and index.html.
+// on the home page the question itself.
 interface Props {
   items: { id?: string; q: string; a: string }[];
   variant: "help" | "home";

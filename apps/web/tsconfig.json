@@ -2,5 +2,5 @@
   "extends": "astro/tsconfigs/base",
   "compilerOptions": { "resolveJsonModule": true },
   "include": [".astro/types.d.ts", "src/**/*", "test/**/*", "scripts/**/*"],
-  "exclude": ["dist", "mockups"]
+  "exclude": ["dist"]
 }

@@ -1,5 +1,4 @@
 // What every page shares: the appearance switch, the nav's line, the footer's dust. Runs on import.
-// From mockups/pages.js (the same as mockups/index.html's appearance code).
 
 import { reduce, $ } from "./util";
 

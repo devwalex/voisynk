@@ -1,5 +1,5 @@
 // The sub-pages' behaviour (Help, What's new, Privacy, Not found). Runs on import; each part
-// runs only where its element exists. From mockups/pages.js.
+// runs only where its element exists.
 
 import { reduce, wait, $ } from "./util";
 import { setupAccordions } from "./accordion";

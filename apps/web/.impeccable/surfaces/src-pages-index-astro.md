@@ -22,4 +22,4 @@ Mode: Persuade (home). Help, What's new and Privacy are Read; they share this wo
 
 ## Reference
 
-The approved mockups: apps/web/mockups/ (index, help, changelog, privacy, 404). Spec: docs/superpowers/specs/2026-12-29-website-design.md.
+The approved comps were the HTML files in apps/web/mockups (index, help, changelog, privacy, 404), removed once the site was built; they are in git at 728411d. Spec: docs/superpowers/specs/2026-12-29-website-design.md.
