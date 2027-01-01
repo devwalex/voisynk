@@ -42,6 +42,8 @@ describe("the built site", () => {
     expect(broken).toEqual([]);
   });
 
+  // The built pages load nothing from another site. Cloudflare Pages adds its Web Analytics beacon when it serves
+  // them (switched on in the Pages project, not in this code); the Privacy page says so.
   it("asks nothing of another site until the visitor acts", () => {
     const outside: string[] = [];
     for (const file of filesIn(dist).filter((f) => /\.(html|css)$/.test(f))) {

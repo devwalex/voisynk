@@ -1697,8 +1697,9 @@ Voisynk needs a home on the web before the first release. The user asked for "a 
 
 **5. No outside requests until the visitor acts.**
 - No page contacts another site on load. The film loads `youtube-nocookie.com` only when Play is pressed, with a local poster until then. The download comes from GitHub when clicked.
-- Fonts and pictures are on the site itself. There is no analytics.
+- Fonts and pictures are on the site itself.
 - `test/built.test.ts` checks the built pages for this, and for the facts and every internal link.
+- The one exception is the visit counter (item 8), which Cloudflare adds when it serves the pages.
 
 **6. The hero voice is Voisynk's own.**
 - The hero's "Hear it" plays a recording made with Voisynk's engine (Kokoro, the af_heart voice), with the timing of each word, so the highlight follows the real voice.
@@ -1710,3 +1711,9 @@ Voisynk needs a home on the web before the first release. The user asked for "a 
 - Phones: Help's column and drawn reading bar overflowed at 390 px. The column now shrinks, and the reading bar is drawn smaller there.
 - Lighthouse mobile: Home 99, 96, 100, 100; Help 100 on all four. Home's one accessibility finding is the words not yet read in the big reading section below the hero, which are pale by design.
 - The impeccable finish review checked the build against the mockups and found it matched. Its fixes are in. What's left is recorded with a reason in `.impeccable/config.json`.
+
+**8. Hosting and visit counts (decided by the user, 2027-01-01).**
+- The site is hosted on Cloudflare Pages, built from GitHub on every push to main. The setup is in DEVELOPMENT.md.
+- The user wanted to see visits to the site, not the app. Cloudflare Web Analytics counts them: it is free, uses no cookies and stores nothing on the visitor's device. It is switched on in the Pages project, and Cloudflare adds its small script to each page, so nothing in the code changes. Vercel was considered: its free plan limits how many visits its analytics records, counting clicks needs the paid plan, and the free plan is for non-commercial use only.
+- The Privacy page names Cloudflare Pages as the host and says what the analytics counts. "No tracking" still holds for the app.
+- Downloads are counted by GitHub, per release file: `Voisynk.dmg` for new downloads, the update archive for updates.
