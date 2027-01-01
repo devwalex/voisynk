@@ -104,16 +104,22 @@ Once, before the first release:
    ```bash
    security add-generic-password -s voisynk-github-token -a "$USER" -w  # paste the token
    ```
+3. The repo public (GitHub → Settings → General → Danger Zone → Change visibility). The download, the app's update check and the uninstall command all fetch from the releases without signing in.
 
 Each release:
-1. Through a PR: `npm run set-version -w apps/desktop -- 0.2.0`, and a `## 0.2.0` section in `CHANGELOG.md`, whose text becomes the release's notes (Settings shows them too).
-2. Once it's merged, on main: `npm run release -w apps/desktop`. It checks that everything is in place, builds and signs the app and its update, and publishes `Voisynk.dmg`, `Voisynk.app.tar.gz` and `latest.json` as the newest release. If it stops partway, run it again: it finishes the draft it left.
+1. Through a PR: `npm run set-version -w apps/desktop -- 0.2.0`, and a `## 0.2.0 · 14 February 2027` section (the version, then the day it goes out) in `CHANGELOG.md`, whose text becomes the release's notes (Settings shows them too).
+2. Once it's merged, on main, with the Developer ID, the notarization key and the Sentry key set (see Notarization below, and "Report this problem" above):
+   ```bash
+   APPLE_SIGNING_IDENTITY="Developer ID Application: …" APPLE_API_ISSUER=… APPLE_API_KEY=… APPLE_API_KEY_PATH=… \
+   VOISYNK_SENTRY_DSN="https://…" npm run release -w apps/desktop
+   ```
+   It checks that everything is in place, and stops without any of those three: a release must open on any Mac and be able to report problems. Then it builds, signs and notarizes the app and its update, and publishes `Voisynk.dmg`, `Voisynk.app.tar.gz`, `latest.json` and `uninstall.sh` as the newest release. If it stops partway, run it again: it finishes the draft it left.
 
 `https://github.com/devwalex/voisynk/releases/latest/download/Voisynk.dmg` is always the newest installer.
 
 To try an update without publishing anything, `npm run release -w apps/desktop -- --local http://127.0.0.1:8765` builds a test app that checks that address instead of GitHub, and prints how to serve its update there.
 
-Notarization: set `APPLE_SIGNING_IDENTITY` to the Developer ID certificate ("Developer ID Application: …", from `security find-identity -v -p codesigning`), and `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_PATH` to an App Store Connect API key (its .p8 file stays outside the repo). The app and the disk image are then signed and notarized as they're built, and the build stops unless Gatekeeper accepts the disk image as Notarized Developer ID; without the key, the build says it isn't notarized and carries on. The first signing asks for the Mac's login password: Always Allow lets `codesign` use the Developer ID key from then on.
+Notarization: set `APPLE_SIGNING_IDENTITY` to the Developer ID certificate ("Developer ID Application: …", from `security find-identity -v -p codesigning`), and `APPLE_API_ISSUER`, `APPLE_API_KEY` and `APPLE_API_KEY_PATH` to an App Store Connect API key (its .p8 file stays outside the repo). The app and the disk image are then signed and notarized as they're built, and the build stops unless Gatekeeper accepts the disk image as Notarized Developer ID; without the key, `npm run package` says it isn't notarized and carries on (`npm run release` won't start without it). The first signing asks for the Mac's login password: Always Allow lets `codesign` use the Developer ID key from then on.
 
 ### The website
 

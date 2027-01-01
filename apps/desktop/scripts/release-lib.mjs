@@ -22,6 +22,9 @@ export function feed({ version, notes, date, signature, base = `https://github.c
   };
 }
 
+/** A Sentry key (DSN) as Sentry shows it, "https://<key>@<host>/<project>": the shape report.rs's Dsn::parse reads. */
+const SENTRY_KEY = /^https:\/\/[^@/\s]+@[^/\s]+\/\S+$/;
+
 /** What stops a release, from what the script found (an empty list: go ahead). */
 export function problems(found) {
   const tag = `v${found.version}`;
@@ -38,11 +41,19 @@ export function problems(found) {
     );
   }
   if (found.notes === null) stops.push(`CHANGELOG.md has no "## ${found.version}" section.`);
-  if (!found.signingIdentity) stops.push(`No "${found.identity}" signing certificate in the keychain (README: Building Voisynk.app).`);
-  if (!found.updateKey) stops.push("No update key at ~/.tauri/voisynk-updater.key (README: Making a release).");
-  if (!found.updateKeyPassword) stops.push('No "voisynk-updater-key" password in the keychain (README: Making a release).');
-  if (!found.githubToken) stops.push('No "voisynk-github-token" in the keychain (README: Making a release).');
-  if (found.githubError) stops.push(`GitHub refused the token (${found.githubError}): make a new one (README: Making a release).`);
+  if (!found.identity.startsWith("Developer ID Application:")) {
+    stops.push(`Set APPLE_SIGNING_IDENTITY to the Developer ID certificate ("Developer ID Application: …"): a release signed with "${found.identity}" won't open on other Macs (DEVELOPMENT.md: Making a release).`);
+  } else if (!found.signingIdentity) stops.push(`No "${found.identity}" signing certificate in the keychain (DEVELOPMENT.md: Building Voisynk.app).`);
+  if (!found.notarization) {
+    stops.push("Set APPLE_API_ISSUER, APPLE_API_KEY and APPLE_API_KEY_PATH (the App Store Connect API key, its file in place): without them the release isn't notarized (DEVELOPMENT.md: Making a release).");
+  }
+  if (!SENTRY_KEY.test(found.sentryKey ?? "")) {
+    stops.push('Set VOISYNK_SENTRY_DSN to the Sentry project\'s key ("https://…@…/…"): without it the release can\'t report problems (DEVELOPMENT.md: Making a release).');
+  }
+  if (!found.updateKey) stops.push("No update key at ~/.tauri/voisynk-updater.key (DEVELOPMENT.md: Making a release).");
+  if (!found.updateKeyPassword) stops.push('No "voisynk-updater-key" password in the keychain (DEVELOPMENT.md: Making a release).');
+  if (!found.githubToken) stops.push('No "voisynk-github-token" in the keychain (DEVELOPMENT.md: Making a release).');
+  if (found.githubError) stops.push(`GitHub refused the token (${found.githubError}): make a new one (DEVELOPMENT.md: Making a release).`);
   return stops;
 }
 

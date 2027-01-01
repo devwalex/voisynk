@@ -80,6 +80,12 @@
         ],
         "createdAt": "2026-12-31T22:51:23.350Z",
         "reason": "Agent: the missing word's highlight box is drawn flush on purpose (the gap the highlight stops on)"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "georgia",
+        "createdAt": "2027-01-01T13:05:38.988Z",
+        "reason": "The photographed printed page in the hero's pick-from-screen scene (.photo in home.css) is serif so it reads as print"
       }
     ]
   }
