@@ -4,7 +4,7 @@
 //
 // npm run release -- --local http://127.0.0.1:8765: a test release on this Mac, nothing published. The app built
 // checks that address for updates, and the folder printed at the end holds what to serve there.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -113,12 +113,19 @@ if (!local) {
 
 // 2. Build: the app, its update archive and signature, and the disk image.
 const feedAddress = local ? `${local}/latest.json` : null;
-const built = spawnSync(join(desktop, "scripts/package.sh"), {
-  cwd: desktop,
-  stdio: "inherit",
-  env: { ...process.env, APPLE_SIGNING_IDENTITY: identity, ...(feedAddress ? { VOISYNK_UPDATE_FEED: feedAddress } : {}) },
+// Waited for without blocking: a blocking wait of the build's ten minutes or so keeps Node from closing the connection
+// the checks left open to GitHub, and the first request after it (creating the release) goes out on that dead
+// connection and fails as "fetch failed".
+const built = await new Promise((done) => {
+  const child = spawn(join(desktop, "scripts/package.sh"), {
+    cwd: desktop,
+    stdio: "inherit",
+    env: { ...process.env, APPLE_SIGNING_IDENTITY: identity, ...(feedAddress ? { VOISYNK_UPDATE_FEED: feedAddress } : {}) },
+  });
+  child.once("error", () => done(1));
+  child.once("close", (status) => done(status));
 });
-if (built.status !== 0) stop("The build failed (above).");
+if (built !== 0) stop("The build failed (above).");
 const app = join(bundle, "macos/Voisynk.app");
 const archive = join(bundle, "macos/Voisynk.app.tar.gz");
 const dmg = join(bundle, `dmg/Voisynk_${version}_aarch64.dmg`);
@@ -176,7 +183,7 @@ try {
   console.log(`\nVoisynk ${version} is out: ${published.html_url}`);
 } catch (err) {
   stop([
-    `Publishing stopped: ${err instanceof Error ? err.message : err}`,
+    `Publishing stopped: ${err instanceof Error ? err.message : err}${err?.cause ? ` (${err.cause.code ?? err.cause.message ?? err.cause})` : ""}`,
     `Nothing is published yet. The tag ${tag} and the draft release, if they were made, are left: run npm run release again to finish.`,
   ]);
 }
