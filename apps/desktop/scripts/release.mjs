@@ -1,5 +1,5 @@
 // npm run release (from apps/desktop): builds Voisynk, signs its update, and publishes it as the newest GitHub
-// release, which every copy of Voisynk then offers. Run it on main once the version's PR is merged (README: Making a
+// release, which every copy of Voisynk then offers. Run it on main once the version's PR is merged (DEVELOPMENT.md: Making a
 // release). What it decides is in release-lib.mjs.
 //
 // npm run release -- --local http://127.0.0.1:8765: a test release on this Mac, nothing published. The app built
@@ -62,7 +62,7 @@ const token = local ? null : keychain("voisynk-github-token");
 
 // 1. Checks, before building anything.
 let draft = null;
-if (local && !updateKey) stop("No update key at ~/.tauri/voisynk-updater.key (README: Making a release).");
+if (local && !updateKey) stop("No update key at ~/.tauri/voisynk-updater.key (DEVELOPMENT.md: Making a release).");
 if (!local) {
   try {
     git("fetch", "--quiet", "--tags", "origin", "main");
