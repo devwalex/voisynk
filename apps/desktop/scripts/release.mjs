@@ -99,6 +99,9 @@ if (!local) {
     notes,
     identity,
     signingIdentity: signing.includes(`"${identity}"`),
+    // notarization's App Store Connect key: only whether it's there (its file is never opened here)
+    notarization: Boolean(process.env.APPLE_API_ISSUER && process.env.APPLE_API_KEY && process.env.APPLE_API_KEY_PATH && existsSync(process.env.APPLE_API_KEY_PATH)),
+    sentryKey: process.env.VOISYNK_SENTRY_DSN ?? null,
     updateKey,
     updateKeyPassword: keychain("voisynk-updater-key") !== null,
     githubToken: token !== null,

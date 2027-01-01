@@ -57,8 +57,10 @@ describe("problems", () => {
     released: false,
     tagCommit: null,
     notes: "- x",
-    identity: "Voisynk Local",
+    identity: "Developer ID Application: Test (ABCDE12345)",
     signingIdentity: true,
+    notarization: true,
+    sentryKey: "https://abc123@o1.ingest.sentry.io/456",
     updateKey: true,
     updateKeyPassword: true,
     githubToken: true,
@@ -78,13 +80,29 @@ describe("problems", () => {
       "The tag v0.2.0 is at another commit (0123456), not main's (abc): delete it (git push --delete origin v0.2.0; git tag -d v0.2.0) and any draft release for it, or release from that commit.",
     ]);
     expect(problems({ ...ready, notes: null })).toEqual(['CHANGELOG.md has no "## 0.2.0" section.']);
-    expect(problems({ ...ready, signingIdentity: false })).toEqual(['No "Voisynk Local" signing certificate in the keychain (README: Building Voisynk.app).']);
-    expect(problems({ ...ready, updateKey: false })).toEqual(["No update key at ~/.tauri/voisynk-updater.key (README: Making a release)."]);
-    expect(problems({ ...ready, updateKeyPassword: false })).toEqual(['No "voisynk-updater-key" password in the keychain (README: Making a release).']);
-    expect(problems({ ...ready, githubToken: false })).toEqual(['No "voisynk-github-token" in the keychain (README: Making a release).']);
-    expect(problems({ ...ready, githubError: "401 Bad credentials" })).toEqual([
-      "GitHub refused the token (401 Bad credentials): make a new one (README: Making a release).",
+    expect(problems({ ...ready, signingIdentity: false })).toEqual([
+      'No "Developer ID Application: Test (ABCDE12345)" signing certificate in the keychain (DEVELOPMENT.md: Building Voisynk.app).',
     ]);
+    expect(problems({ ...ready, identity: "Voisynk Local" })).toEqual([
+      'Set APPLE_SIGNING_IDENTITY to the Developer ID certificate ("Developer ID Application: …"): a release signed with "Voisynk Local" won\'t open on other Macs (DEVELOPMENT.md: Making a release).',
+    ]);
+    expect(problems({ ...ready, notarization: false })).toEqual([
+      "Set APPLE_API_ISSUER, APPLE_API_KEY and APPLE_API_KEY_PATH (the App Store Connect API key, its file in place): without them the release isn't notarized (DEVELOPMENT.md: Making a release).",
+    ]);
+    expect(problems({ ...ready, updateKey: false })).toEqual(["No update key at ~/.tauri/voisynk-updater.key (DEVELOPMENT.md: Making a release)."]);
+    expect(problems({ ...ready, updateKeyPassword: false })).toEqual(['No "voisynk-updater-key" password in the keychain (DEVELOPMENT.md: Making a release).']);
+    expect(problems({ ...ready, githubToken: false })).toEqual(['No "voisynk-github-token" in the keychain (DEVELOPMENT.md: Making a release).']);
+    expect(problems({ ...ready, githubError: "401 Bad credentials" })).toEqual([
+      "GitHub refused the token (401 Bad credentials): make a new one (DEVELOPMENT.md: Making a release).",
+    ]);
+  });
+
+  it("won't publish without the Sentry key, or with something that isn't one", () => {
+    const stop = 'Set VOISYNK_SENTRY_DSN to the Sentry project\'s key ("https://…@…/…"): without it the release can\'t report problems (DEVELOPMENT.md: Making a release).';
+    for (const sentryKey of [null, "", "https://o1.ingest.sentry.io/456", "abc123@o1.ingest.sentry.io/456", "https://abc123@o1.ingest.sentry.io/"]) {
+      expect(problems({ ...ready, sentryKey })).toEqual([stop]);
+    }
+    expect(problems({ ...ready, sentryKey: "https://abc123@sentry.example.com/sentry/7" })).toEqual([]);
   });
 
   it("finishes a release left partway: its tag at main's commit, and no published release yet", () => {
