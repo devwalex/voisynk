@@ -4,7 +4,9 @@ import sitemap from "@astrojs/sitemap";
 
 export default defineConfig({
   site: "https://voisynk.app",
-  trailingSlash: "always",
+  // "ignore", not "always": with "always", the preview server answered /help or /nope with its own bare error instead of
+  // the site's 404 page. Links and canonical addresses still end in a slash; Cloudflare Pages redirects /help to /help/.
+  trailingSlash: "ignore",
   build: { format: "directory" },
   integrations: [sitemap()],
   // facts.ts reads the app's version from apps/desktop; let the dev server serve it
